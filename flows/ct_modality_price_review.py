@@ -239,9 +239,27 @@ def render_ct_modality_price_review(client):
                     mname = raw_name.get("name") or mcode
                 else:
                     mname = mcode
-                hint = (f"Extract prices ONLY for the modality named '{mname}' (code: {mcode}). "
-                        f"If the document lists prices for multiple modalities or service types, "
-                        f"only return the ones for this specific modality.")
+                _nights_str = str(nights) if nights else "unknown"
+                hint = (
+                    f"Extract prices ONLY for the modality named '{mname}' (code: {mcode}). "
+                    f"If the document lists prices for multiple modalities or service types, "
+                    f"only return the ones for this specific modality.\n\n"
+                    f"CRITICAL — PER-NIGHT PRICING: This tour is {_nights_str} nights. "
+                    f"If the document states prices as 'per night' or 'per unit per night', "
+                    f"you MUST multiply every price by {_nights_str} before entering it. "
+                    f"Example: $1500/night × {_nights_str} nights = ${1500 * int(nights) if nights else '?'} total. "
+                    f"The final numbers in price_list must be the TOTAL STAY price, never the nightly rate.\n\n"
+                    f"CRITICAL — CABIN/ROOM OCCUPANCY MAPPING: If this is a cruise or hotel and the "
+                    f"document lists prices by CABIN TYPE (e.g. 'Single Cabin', 'Double Cabin') rather "
+                    f"than by group size:\n"
+                    f"  - 'Single Cabin' rate → singlePrice (this is already a per-person price for 1 person)\n"
+                    f"  - 'Double Cabin' rate → divide by 2 to get the per-person doublePrice "
+                    f"(a double cabin price covers 2 people, so per-person = cabin total / 2)\n"
+                    f"  - If the document does NOT list a Triple or Quadruple cabin type, set "
+                    f"triplePrice=0 and quadruplePrice=0. NEVER copy the double cabin price into "
+                    f"triple or quadruple just because those fields exist.\n\n"
+                    f"Apply both rules together: multiply by nights AND divide cabin rates by occupancy."
+                )
                 with st.spinner(f"AI extracting prices for modality **{mcode}**…"):
                     try:
                         result = extract_modality_data(raw_text, human_hint=hint, tour_nights=nights)
