@@ -2773,21 +2773,19 @@ def build_closed_tour_payloads(
             _consistent_supplements, notes=_supplement_notes,
             voucher_notes=_free_supplement_voucher_notes)
 
-        # CANCELLATION POLICY (product owner, 2026-09-04): the document's own extracted
-        # cancellation_policy_tiers is deliberately NOT read here anymore - see
-        # _MIN_FULL_REFUND_NOTICE_DAYS's module-level comment for the full history. Passing None
-        # always yields Momira's own flat 30-day/100%-refund house standard
-        # (CancellationRange()'s own default), regardless of what the supplier's contract states.
-        cancellation_tiers = _cancellation_ranges_from_tiers(None)
+        # CANCELLATION POLICY (updated 2026-11-30, product owner): use the document's own
+        # extracted tiers when the supplier's contract states them. The floor in
+        # _cancellation_ranges_from_tiers ensures no 100%-refund tier sits at fewer than 30 days.
+        # If the document states nothing (empty list), falls back to the flat 30-day/100% default.
+        _doc_tiers = extracted_dmc_data.get("cancellation_policy_tiers") or []
+        cancellation_tiers = _cancellation_ranges_from_tiers(_doc_tiers if _doc_tiers else None)
         cancellation_ranges = (
             [CancellationRange(days=d, percentage=p) for d, p in cancellation_tiers]
             if cancellation_tiers else [CancellationRange()]
         )
 
-        # CANCELLATION POLICY (product owner, 2026-09-04): the document's own extracted
-        # cancellation_policy_text is deliberately NOT read here either (see
-        # _cancellation_voucher_text's own docstring) - voucherRemarks always gets Momira's own
-        # standing 30-day/100%-refund wording, never the supplier's stated terms.
+        # Voucher text: use the document's extracted plain-text summary when tiers were stated,
+        # otherwise fall back to Momira's standard wording.
         # strip_stray_html applied to every plain-text field below EXCEPT included/excluded AND
         # description - those are deliberately HTML. included/excluded because Travel
         # Compositor's own API expects `<ul><li>` there (see that field's own extraction rule /
