@@ -25,7 +25,7 @@ import streamlit as st
 from flows.flow_ui_helpers import load_momira_suppliers as _load_momira_suppliers
 from list_response_utils import normalize_list_response
 
-MODULE_BUILD = "2026-11-28-audit-doc-compare"
+MODULE_BUILD = "2026-11-30-doc-compare-no-supplier"
 
 _KEY = "cta_"
 _WRAPPER_KEYS = ("closedTour", "closedTours", "items", "data", "results", "content")
@@ -158,104 +158,109 @@ def _audit_option(option: dict, tour_code: str) -> list[str]:
 
 # ── Mode B: document comparison ────────────────────────────────────────────────
 
-def _render_doc_compare(client, supplier_id, supplier_label):
-    """Load all tours, ask for a document, compare AI-extracted prices vs TC."""
+def _find_tour_across_suppliers(client, tour_code: str):
+    """Search all Momira suppliers for a closed tour with the given code.
+
+    Returns (supplier_id, tour_dict) or (None, None) if not found.
+    """
+    suppliers = _load_momira_suppliers(client)
+    for s in (suppliers or []):
+        sid = s["id"]
+        try:
+            tour = client.get_closed_tour(sid, tour_code)
+            if isinstance(tour, dict) and "error" not in tour and tour.get("code"):
+                return sid, tour
+        except Exception:
+            pass
+    return None, None
+
+
+def _render_doc_compare(client):
+    """Tour code + document on one screen — no supplier selection needed."""
     from document_reader import extract_raw_text
     from ai_extractor import extract_modality_data
 
-    st.markdown("### Document price comparison")
+    st.markdown("### Price comparison against document")
     st.caption(
-        "Upload the supplier's price document. The AI reads prices for each "
-        "existing modality and compares them against what is currently live in TC."
+        "Enter the ClosedTour code and upload the supplier's price document. "
+        "The AI extracts prices from the document and compares them with what is live in TC."
     )
 
-    # ── Load tours ────────────────────────────────────────────────────────────
-    if f"{_KEY}dc_tours" not in st.session_state or \
-            st.session_state.get(f"{_KEY}dc_supplier") != supplier_id:
-        if st.button("Load existing tours", key=f"{_KEY}dc_load", type="primary"):
-            with st.spinner("Loading closed tours…"):
-                try:
-                    raw = client.get_closed_tours(supplier_id, first=0, limit=200)
-                    tours = normalize_list_response(raw, _WRAPPER_KEYS)
-                except Exception as e:
-                    st.error(f"Failed to load: {e}"); return
-            st.session_state[f"{_KEY}dc_tours"] = tours
-            st.session_state[f"{_KEY}dc_supplier"] = supplier_id
-            st.session_state.pop(f"{_KEY}dc_raw_text", None)
-            st.session_state.pop(f"{_KEY}dc_results", None)
-            st.rerun()
-        return
+    # ── Tour code + document on one screen ────────────────────────────────────
+    if f"{_KEY}dc_results" not in st.session_state:
+        tour_code_input = st.text_input(
+            "ClosedTour code",
+            key=f"{_KEY}dc_code",
+            placeholder="e.g. VN-HALONG-3D",
+        ).strip().upper()
 
-    tours = st.session_state[f"{_KEY}dc_tours"]
-    if not tours:
-        st.info("No closed tours found for this supplier."); return
-
-    total_mods = sum(len(t.get("modalityCodes") or []) for t in tours)
-    st.info(f"**{len(tours)}** tour(s), **{total_mods}** modality/ies loaded.")
-
-    # ── Document upload ───────────────────────────────────────────────────────
-    if f"{_KEY}dc_raw_text" not in st.session_state:
         uploaded = st.file_uploader(
-            "Upload price document (PDF, Word, Excel, …)",
+            "Price document (PDF, Word, Excel, …)",
             key=f"{_KEY}dc_upload",
             accept_multiple_files=False,
         )
-        if st.button("Extract & compare", key=f"{_KEY}dc_extract",
-                     type="primary", disabled=not uploaded):
-            suffix = os.path.splitext(uploaded.name)[1]
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(uploaded.getbuffer())
-                tmp_path = tmp.name
-            with st.spinner("Reading document…"):
-                doc_text = extract_raw_text(tmp_path)
-            if not doc_text or not doc_text.strip():
-                st.error("Could not extract text from the document. Try a different format.")
-                return
-            st.session_state[f"{_KEY}dc_raw_text"] = doc_text
-            st.session_state.pop(f"{_KEY}dc_results", None)
-            st.rerun()
-        return
 
-    raw_text = st.session_state[f"{_KEY}dc_raw_text"]
+        ready = bool(tour_code_input and uploaded)
+        if not st.button("Extract & compare", key=f"{_KEY}dc_go",
+                         type="primary", disabled=not ready):
+            return
 
-    # ── AI extraction (cached) ────────────────────────────────────────────────
-    if f"{_KEY}dc_results" not in st.session_state:
+        # Read document
+        suffix = os.path.splitext(uploaded.name)[1]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(uploaded.getbuffer())
+            tmp_path = tmp.name
+        with st.spinner("Reading document…"):
+            doc_text = extract_raw_text(tmp_path)
+        if not doc_text or not doc_text.strip():
+            st.error("Could not extract text from the document. Try a different format.")
+            return
+
+        # Find tour across suppliers
+        with st.spinner(f"Locating tour **{tour_code_input}** in TC…"):
+            sid, tour = _find_tour_across_suppliers(client, tour_code_input)
+        if not sid:
+            st.error(f"Tour code **{tour_code_input}** not found in any Momira supplier.")
+            return
+
+        modality_codes = tour.get("modalityCodes") or []
+        nights = tour.get("nights")
+
+        # AI extraction + live fetch per modality
         results = []
         prog = st.progress(0, text="Running AI extraction…")
-        all_mods = [(t, mcode)
-                    for t in tours
-                    for mcode in (t.get("modalityCodes") or [])]
-        for idx, (tour, mcode) in enumerate(all_mods):
-            tcode = tour.get("code") or ""
-            nights = tour.get("nights")
-            # Fetch live option for comparison
+        for idx, mcode in enumerate(modality_codes):
             try:
-                live_opt = client.get_closed_tour_option(supplier_id, tcode, mcode)
+                live_opt = client.get_closed_tour_option(sid, tour_code_input, mcode)
                 if not isinstance(live_opt, dict) or "error" in live_opt:
                     live_opt = {}
             except Exception:
                 live_opt = {}
-            # AI extraction
             hint = (f"Extract prices ONLY for the modality/service named '{mcode}' "
-                    f"(tour code: {tcode}). Focus on per-person occupancy prices "
+                    f"(tour code: {tour_code_input}). Focus on per-person occupancy prices "
                     f"(single/double/triple/quadruple room).")
             try:
-                ai_data = extract_modality_data(raw_text, human_hint=hint,
+                ai_data = extract_modality_data(doc_text, human_hint=hint,
                                                 tour_nights=nights)
                 ai_err = None
             except Exception as e:
                 ai_data = {}
                 ai_err = str(e)
             results.append({
-                "tour_code": tcode, "mcode": mcode,
+                "tour_code": tour_code_input, "mcode": mcode,
                 "live_opt": live_opt, "ai_data": ai_data, "ai_err": ai_err,
             })
-            prog.progress((idx + 1) / max(len(all_mods), 1))
+            prog.progress((idx + 1) / max(len(modality_codes), 1))
         prog.empty()
+
         st.session_state[f"{_KEY}dc_results"] = results
+        st.session_state[f"{_KEY}dc_tour_code"] = tour_code_input
         st.rerun()
 
     results = st.session_state[f"{_KEY}dc_results"]
+    shown_code = st.session_state.get(f"{_KEY}dc_tour_code", "")
+    if shown_code:
+        st.info(f"Tour code: **{shown_code}**")
 
     # ── Display comparison ────────────────────────────────────────────────────
     st.markdown("---")
@@ -358,9 +363,9 @@ def _render_doc_compare(client, supplier_id, supplier_label):
     else:
         st.warning(f"**{diffs_total}** price difference(s) found across modalities.")
 
-    if st.button("🔄 Upload a different document", key=f"{_KEY}dc_reset"):
-        st.session_state.pop(f"{_KEY}dc_raw_text", None)
-        st.session_state.pop(f"{_KEY}dc_results", None)
+    if st.button("🔄 Check a different tour / document", key=f"{_KEY}dc_reset"):
+        for k in (f"{_KEY}dc_raw_text", f"{_KEY}dc_results", f"{_KEY}dc_tour_code"):
+            st.session_state.pop(k, None)
         st.rerun()
 
 
@@ -376,7 +381,21 @@ def render_closedtour_audit(client):
 
     st.subheader("ClosedTour Audit")
 
-    # Supplier selection
+    # Mode selection — shown first, before supplier
+    mode = st.radio(
+        "Audit mode",
+        ["Audit all (basic info + price checks)", "Audit existing modalities (compare with document)"],
+        key=f"{_KEY}mode",
+        help="'Audit all' runs the full two-phase check on every tour for a supplier. "
+             "'Compare with document' takes a tour code + document and compares prices "
+             "against what is live in TC — no supplier selection needed."
+    )
+
+    if mode.startswith("Audit existing"):
+        _render_doc_compare(client)
+        return
+
+    # ── Audit all: supplier selection ─────────────────────────────────────────
     suppliers = _load_momira_suppliers(client)
     if not suppliers:
         st.warning("No active suppliers found.")
@@ -389,20 +408,6 @@ def render_closedtour_audit(client):
         key=f"{_KEY}supplier",
     )
     supplier_id = supplier_options[selected]
-
-    # Mode selection
-    mode = st.radio(
-        "Audit mode",
-        ["Audit all (basic info + price checks)", "Audit existing modalities (compare with document)"],
-        key=f"{_KEY}mode",
-        help="'Audit all' runs the full two-phase check on every tour. "
-             "'Compare with document' loads existing modalities and checks whether "
-             "their prices match a supplier document you upload."
-    )
-
-    if mode.startswith("Audit existing"):
-        _render_doc_compare(client, supplier_id, selected)
-        return
 
     st.caption("Two-phase check: basic tour information, then prices and modalities.")
 
