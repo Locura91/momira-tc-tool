@@ -3118,6 +3118,8 @@ if st.session_state.extracted:
             # Clear any stale modality review data so Step 5b re-fetches fresh from TC.
             st.session_state.ct_modality_review_started = True
             st.session_state.ct_live_modalities = None
+            st.session_state.ct_5b_ai_done = False
+            st.session_state.ct_5b_ai = {}
             st.session_state.payloads = None
         else:
             # CONFIRMED BUG FIX (audit CRITICAL #3, 2026-09-01): used to fall back to a fresh,
@@ -3169,10 +3171,8 @@ if st.session_state.extracted:
 
     # ── Step 5b: Modality / Pricing Review (update_tour only) ─────────────────
     # Shown after the user clicks Continue on the tour-level review. Fetches each live modality
-    # from TC and shows its prices, operational days and stop-sales for confirmation before the
-    # final payload is built. This is the second AI-assisted review call the user requested:
-    # "prices with the operational dates and all the information are way more important, and
-    # therefore we need a separate AI call so we are more precise and get these numbers correct."
+    # from TC, then runs AI extraction from the document (if one was uploaded) to propose updated
+    # prices. Human reviews and edits before confirming.
     if _hide_modality_sections and st.session_state.get("ct_modality_review_started"):
         st.markdown("---")
         st.header("Step 5b — Modality & Pricing Review")
@@ -3181,6 +3181,17 @@ if st.session_state.extracted:
 
         _ft = st.session_state.get("fetched_tour") or {}
         _live_mcodes = _ft.get("modalityCodes") or []
+        _5b_nights = _ft.get("nights") or nights
+
+        # Extract document text from raw_preview (strip the "Source(s): ...\n\n" header)
+        _raw_preview = st.session_state.get("raw_preview") or ""
+        _in_review_mode_5b = _raw_preview.startswith("(No new document")
+        _5b_doc_text = ""
+        if not _in_review_mode_5b and _raw_preview:
+            # raw_preview format: "Source(s): ...\n\n<actual text>"
+            _sep = "\n\n"
+            _sep_idx = _raw_preview.find(_sep)
+            _5b_doc_text = _raw_preview[_sep_idx + len(_sep):] if _sep_idx != -1 else _raw_preview
 
         if not _live_mcodes:
             st.warning("No modality codes found on the live tour — cannot fetch pricing details. "
@@ -3201,7 +3212,30 @@ if st.session_state.extracted:
                             _fetched_mods.append({"code": _mcode, "data": {}, "raw": {}, "error": str(_e)})
                 st.session_state.ct_live_modalities = _fetched_mods
 
+            # AI extraction from document (run once, cache per-modality)
+            if _5b_doc_text and not st.session_state.get("ct_5b_ai_done"):
+                _5b_ai = {}
+                for _mod in st.session_state.ct_live_modalities or []:
+                    _mc = _mod["code"]
+                    _hint = (f"Extract prices ONLY for the modality/service named '{_mc}'. "
+                             f"If the document lists prices for multiple modalities or service types, "
+                             f"only return the ones for this specific modality.")
+                    with st.spinner(f"AI extracting prices for modality **{_mc}** from document…"):
+                        try:
+                            from ai_extractor import extract_modality_data as _extract_mod
+                            _5b_ai[_mc] = {"data": _extract_mod(_5b_doc_text, human_hint=_hint,
+                                                                 tour_nights=_5b_nights), "error": None}
+                        except Exception as _ex:
+                            _5b_ai[_mc] = {"data": {}, "error": str(_ex)}
+                st.session_state.ct_5b_ai = _5b_ai
+                st.session_state.ct_5b_ai_done = True
+                st.rerun()
+
+            _5b_ai = st.session_state.get("ct_5b_ai") or {}
             _live_mods = st.session_state.ct_live_modalities or []
+            _5b_occ_keys = ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice")
+            _5b_occ_labels = {"singlePrice": "Single", "doublePrice": "Double",
+                              "triplePrice": "Triple", "quadruplePrice": "Quadruple"}
 
             for _mi, _mod in enumerate(_live_mods):
                 _mcode = _mod["code"]
@@ -3218,7 +3252,7 @@ if st.session_state.extracted:
                         st.caption("This modality will be skipped — only the tour-level update will be published.")
                         continue
 
-                    # ── Price list (read-only display with issue flags) ──────────
+                    # ── Current TC prices (read-only) ───────────────────────────
                     _pl = _mdata.get("price_list") or []
                     if not _pl:
                         st.warning(f"⚠️ No pricing defined for modality `{_mcode}`.")
@@ -3233,7 +3267,7 @@ if st.session_state.extracted:
                             _send = _entry.get("endDate") or "?"
                             _pb = _entry.get("price") or {}
                             _prices = {}
-                            for _occ in ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice"):
+                            for _occ in _5b_occ_keys:
                                 _mv = _pb.get(_occ)
                                 _prices[_occ] = (_mv.get("amount") if isinstance(_mv, dict) else _mv)
                             _price_str = "  |  ".join(
@@ -3245,6 +3279,50 @@ if st.session_state.extracted:
                             st.markdown(f"{_icon} **{_sname}** ({_sstart} → {_send}):  {_price_str}")
                             if _expired:
                                 st.caption(f"⚠️ Season expired on {_send} — update the end date before publishing.")
+
+                    # ── Proposed prices from document (editable) ────────────────
+                    if _5b_doc_text:
+                        st.markdown("---")
+                        _ai_entry = _5b_ai.get(_mcode) or {}
+                        _ai_err = _ai_entry.get("error")
+                        _ai_data = _ai_entry.get("data") or {}
+                        if _ai_err:
+                            st.warning(f"AI extraction error: {_ai_err}")
+                        else:
+                            from builder import normalize_price_list, fix_touching_season_boundaries
+                            _ai_pl_raw = fix_touching_season_boundaries(_ai_data.get("price_list") or [])
+                            _ai_pl = normalize_price_list(_ai_pl_raw, currency)
+                            if not _ai_pl:
+                                st.warning("⚠️ AI found no prices in the document for this modality.")
+                            else:
+                                if _ai_data.get("pricing_notes"):
+                                    st.info(f"📝 AI note: {_ai_data['pricing_notes']}")
+                                st.markdown("**Proposed prices from document** _(edit before applying)_:")
+                                _edited_pl = []
+                                for _si, _row in enumerate(_ai_pl):
+                                    _sname2 = _row.get("name") or f"Season {_si + 1}"
+                                    _s2 = _row.get("startDate", "")
+                                    _e2 = _row.get("endDate", "")
+                                    st.markdown(f"**{_sname2}** ({_s2} → {_e2})")
+                                    _edited_row = dict(_row)
+                                    _new_prices = {}
+                                    _cols = st.columns(4)
+                                    for _ci, _occ_key in enumerate(_5b_occ_keys):
+                                        _mv2 = (_row.get("price") or {}).get(_occ_key)
+                                        _cur_val = (_mv2.get("amount") if isinstance(_mv2, dict) else _mv2) or 0.0
+                                        _ekey = f"ct5b_edit_{_mi}_{_si}_{_occ_key}"
+                                        _new_val = _cols[_ci].number_input(
+                                            _5b_occ_labels[_occ_key],
+                                            value=float(_cur_val),
+                                            min_value=0.0, step=1.0, format="%.2f",
+                                            key=_ekey
+                                        )
+                                        _new_prices[_occ_key] = _new_val
+                                    _price_obj = {_ok: {"amount": _v, "currencyCode": currency}
+                                                  for _ok, _v in _new_prices.items()}
+                                    _edited_row["price"] = _price_obj
+                                    _edited_pl.append(_edited_row)
+                                st.session_state[f"ct5b_pl_{_mi}"] = _edited_pl
 
                     # ── Operational days ────────────────────────────────────────
                     _op_days = _mdata.get("operational_days") or []
@@ -3290,6 +3368,10 @@ if st.session_state.extracted:
                     _or_key = f"ct_mod_or_{_mi}"
                     _mod["data"]["operational_days"] = st.session_state.get(f"{_op_days_key}_ms", _mod["data"].get("operational_days", []))
                     _mod["data"]["on_request"] = st.session_state.get(f"{_or_key}_cb", False)
+                    # Apply proposed prices from document if the user edited them
+                    _proposed_pl = st.session_state.get(f"ct5b_pl_{_mi}")
+                    if _proposed_pl:
+                        _mod["data"]["price_list"] = _proposed_pl
             # Build the tour-level payload
             with st.spinner("Building payload..."):
                 try:
