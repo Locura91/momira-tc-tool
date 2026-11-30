@@ -290,6 +290,19 @@ def render_ct_modality_price_review(client):
                     if ai_data.get("pricing_notes"):
                         st.info(f"📝 AI note: {ai_data['pricing_notes']}")
 
+                # Merge vs Replace toggle — default to Merge so existing seasons are kept
+                merge_key = f"ctpr_merge_{mi}"
+                if merge_key not in st.session_state:
+                    st.session_state[merge_key] = True
+                do_merge = st.checkbox(
+                    "➕ Merge: keep existing seasons, add only the new ones from document",
+                    value=st.session_state[merge_key], key=f"{merge_key}_cb",
+                    help="Checked = new seasons from document are ADDED to the existing price list "
+                         "(existing seasons untouched). Unchecked = existing seasons are REPLACED "
+                         "entirely by the document's seasons."
+                )
+                st.session_state[merge_key] = do_merge
+
                 st.markdown("**Proposed prices from document** _(edit below before applying)_:")
 
                 # For each proposed season row, render editable price fields
@@ -321,6 +334,24 @@ def render_ct_modality_price_review(client):
                     edited_row["price"] = price_obj
                     edited_pl.append(edited_row)
 
+                # Build the final price list: merge or replace
+                if do_merge:
+                    existing_pl = live_pl  # already fetched above (read-only display)
+                    # Append only new seasons (no overlapping start dates)
+                    existing_starts = {r.get("startDate") for r in existing_pl}
+                    merged_pl = list(existing_pl)
+                    for row in edited_pl:
+                        if row.get("startDate") not in existing_starts:
+                            merged_pl.append(row)
+                    final_pl = merged_pl
+                    if len(final_pl) > len(existing_pl):
+                        st.caption(f"✅ {len(final_pl) - len(existing_pl)} new season(s) will be added "
+                                   f"to the {len(existing_pl)} existing one(s).")
+                    else:
+                        st.caption("ℹ️ No new seasons to add — all document dates already exist in TC.")
+                else:
+                    final_pl = edited_pl
+
                 # Operational days (from live, editable)
                 live_op_days = mod["data"].get("operational_days") or list(WEEKDAY_NAMES)
                 op_key = f"ctpr_op_{mi}"
@@ -340,10 +371,10 @@ def render_ct_modality_price_review(client):
                     "On Request", value=st.session_state[or_key], key=f"{or_key}_cb"
                 )
 
-                # Store edited price list for apply step
-                st.session_state[f"ctpr_pl_{mi}"] = edited_pl
+                # Store final price list for apply step
+                st.session_state[f"ctpr_pl_{mi}"] = final_pl
 
-                if not edited_pl:
+                if not final_pl:
                     all_ready = False
 
         st.markdown("---")
