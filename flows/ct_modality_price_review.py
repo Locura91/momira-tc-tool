@@ -244,6 +244,11 @@ def render_ct_modality_price_review(client):
                     f"Extract prices ONLY for the modality named '{mname}' (code: {mcode}). "
                     f"If the document lists prices for multiple modalities or service types, "
                     f"only return the ones for this specific modality.\n\n"
+                    f"CRITICAL — MULTIPLE DURATION COLUMNS: If the document has columns for different "
+                    f"durations (e.g. '4 nights' and '3 nights'), you MUST use ONLY the {_nights_str}-night "
+                    f"column. Do NOT create separate price_list rows for each duration column. "
+                    f"Each date range must appear EXACTLY ONCE in the price_list. "
+                    f"If you are unsure which column matches, pick the one closest to {_nights_str} nights.\n\n"
                     f"CRITICAL — PER-NIGHT PRICING: This tour is {_nights_str} nights. "
                     f"If the document states prices as 'per night' or 'per unit per night', "
                     f"you MUST multiply every price by {_nights_str} before entering it. "
@@ -299,7 +304,37 @@ def render_ct_modality_price_review(client):
 
                 # ── AI-proposed price_list (editable) ──────────────────────
                 ai_pl_raw = fix_touching_season_boundaries(ai_data.get("price_list") or [])
-                ai_pl = normalize_price_list(ai_pl_raw, currency)
+                ai_pl_normalized = normalize_price_list(ai_pl_raw, currency)
+
+                # Deduplicate rows with identical (startDate, endDate).
+                # When duplicates exist (e.g. AI created one row per duration column),
+                # prefer the row whose name mentions the tour's night count; otherwise keep first.
+                _seen_ranges = {}
+                _dup_removed = []
+                for _row in ai_pl_normalized:
+                    _key = (_row.get("startDate"), _row.get("endDate"))
+                    if _key not in _seen_ranges:
+                        _seen_ranges[_key] = _row
+                    else:
+                        # Prefer row whose name contains the tour night count
+                        _existing = _seen_ranges[_key]
+                        _existing_name = (_existing.get("name") or "").lower()
+                        _new_name = (_row.get("name") or "").lower()
+                        _nights_match = str(nights) if nights else ""
+                        if _nights_match and _nights_match in _new_name and _nights_match not in _existing_name:
+                            _dup_removed.append(_existing.get("name") or str(_key))
+                            _seen_ranges[_key] = _row
+                        else:
+                            _dup_removed.append(_row.get("name") or str(_key))
+                ai_pl = list(_seen_ranges.values())
+
+                if _dup_removed:
+                    st.warning(
+                        f"⚠️ Duplicate date ranges detected and removed: "
+                        f"{', '.join(_dup_removed)}. "
+                        f"The document likely has multiple duration columns — only the "
+                        f"{_nights_str}-night prices are kept. Review and correct if needed."
+                    )
 
                 if not ai_pl:
                     st.warning("⚠️ AI found no prices in the document for this modality. "
