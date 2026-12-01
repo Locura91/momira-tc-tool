@@ -260,13 +260,16 @@ def render_ct_modality_price_review(client, force_action=None):
                     f"triplePrice=0 and quadruplePrice=0. NEVER copy the double cabin price into "
                     f"triple or quadruple just because those fields exist.\n\n"
                     f"Apply both rules together: multiply by nights AND divide cabin rates by occupancy.\n\n"
-                    f"CRITICAL — PAX-TIER COLLAPSE RULE: Travel Compositor stores ONE price_list entry "
+                    f"CRITICAL — PAX-TIER MAPPING RULE: Travel Compositor stores ONE price_list entry "
                     f"per season (date range), with 4 occupancy slots (singlePrice/doublePrice/triplePrice/"
-                    f"quadruplePrice). If the document shows separate rows for '2 Pax', '3 Pax', '4 Pax' "
-                    f"all with the SAME date range, do NOT create separate price_list entries for each. "
-                    f"Instead create ONE entry with the pax tiers mapped to occupancy slots: "
-                    f"2-pax rate → doublePrice, 3-pax rate → triplePrice, 4-pax rate → quadruplePrice. "
-                    f"The 5-9 pax tier is informational only — do not create a row for it.\n\n"
+                    f"quadruplePrice). The document shows prices by group size — '2 Pax', '3-4 Pax', "
+                    f"'5-9 Pax' etc. Map them to occupancy slots as follows:\n"
+                    f"  - 2-pax rate → doublePrice ONLY (do NOT put it in singlePrice/triple/quad)\n"
+                    f"  - 3-pax rate → triplePrice ONLY\n"
+                    f"  - 4-pax rate → quadruplePrice ONLY\n"
+                    f"  - 5+ pax tier → informational only, do not create a row for it\n"
+                    f"Create ONE entry per date range (not one per pax tier). "
+                    f"NEVER copy the same price into all 4 slots — each slot must have its own value.\n\n"
                     f"CRITICAL — SINGLE PRICE RULE (minPax={min_pax}): "
                     + (
                         f"singlePrice = doublePrice × {min_pax}. "
@@ -358,7 +361,10 @@ def render_ct_modality_price_review(client, force_action=None):
                 _dup_removed = []
                 for (_sd, _ed), _rows in _range_groups.items():
                     _pax_counts_in_group = [_pax_count_from_name(r.get("name")) for r in _rows]
-                    _has_pax_tiers = sum(1 for p in _pax_counts_in_group if p is not None) >= 2
+                    # Trigger pax-tier mapping even for a SINGLE pax-named row (e.g. "2 Pax" alone):
+                    # the AI often fills all 4 slots with the same value — we must map only the
+                    # correct slot and derive single = double × minPax.
+                    _has_pax_tiers = any(p is not None for p in _pax_counts_in_group)
 
                     if _has_pax_tiers:
                         # Collapse: build one row from the pax tiers
@@ -384,13 +390,16 @@ def render_ct_modality_price_review(client, force_action=None):
                             if _season_name is None:
                                 # Use the date range as season name, not "2 Pax"
                                 _season_name = f"{_sd} – {_ed}"
-                        # Fill any missing occupancy slots with 0
-                        for _ok in _OCC_KEYS:
-                            if _ok not in _merged_price:
-                                _merged_price[_ok] = {"amount": 0.0, "currencyCode": currency}
-                        # singlePrice = doublePrice × minPax
+                        # singlePrice = doublePrice × minPax (always computed, never from document)
                         _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
                         _merged_price["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2), "currencyCode": currency}
+                        # Fill missing triple/quad from doublePrice (CLAUDE.md default: quad = double)
+                        _tp = (_merged_price.get("triplePrice") or {}).get("amount") or 0.0
+                        if _tp == 0.0:
+                            _merged_price["triplePrice"] = {"amount": _dp, "currencyCode": currency}
+                        _qp = (_merged_price.get("quadruplePrice") or {}).get("amount") or 0.0
+                        if _qp == 0.0:
+                            _merged_price["quadruplePrice"] = {"amount": _dp, "currencyCode": currency}
                         ai_pl.append({"startDate": _sd, "endDate": _ed, "name": _season_name, "price": _merged_price})
                     else:
                         # No pax tiers: keep rows as-is (normal occupancy or duration duplicate)
@@ -412,10 +421,10 @@ def render_ct_modality_price_review(client, force_action=None):
 
                 if _collapsed_note:
                     st.info(
-                        f"ℹ️ **Pax-tier rows collapsed**: the document lists prices by group size "
-                        f"(2 Pax, 3 Pax, 4 Pax). These are merged into one season row per date range: "
-                        f"2-pax rate → Double, 3-pax rate → Triple, 4-pax rate → Quadruple. "
-                        f"Single = Double × {min_pax} (minPax={min_pax})."
+                        f"ℹ️ **Pax-tier mapping applied**: document prices by group size are mapped "
+                        f"to occupancy slots — 2-pax → Double, 3-pax → Triple, 4-pax → Quadruple. "
+                        f"Single = Double × {min_pax} (minPax={min_pax}). "
+                        f"Verify Triple and Quadruple prices match the document."
                     )
                 if _dup_removed:
                     st.warning(
@@ -424,6 +433,9 @@ def render_ct_modality_price_review(client, force_action=None):
                     )
 
                 # ── Enforce singlePrice = doublePrice × minPax (all rows) ──
+                import datetime as _dt
+                _today_str = _dt.date.today().isoformat()
+                _past_dates_clamped = False
                 for _row in ai_pl:
                     _p = _row.get("price") or {}
                     _dp_obj = _p.get("doublePrice")
@@ -431,6 +443,16 @@ def render_ct_modality_price_review(client, force_action=None):
                     _sp_correct = round(_dp_amt * max(min_pax, 1), 2)
                     _p["singlePrice"] = {"amount": _sp_correct, "currencyCode": currency}
                     _row["price"] = _p
+                    # Clamp start date to today — a new modality cannot start in the past
+                    if _row.get("startDate") and _row["startDate"] < _today_str:
+                        _row["startDate"] = _today_str
+                        _past_dates_clamped = True
+                if _past_dates_clamped:
+                    st.warning(
+                        f"📅 **Start date(s) adjusted to today ({_today_str})**: "
+                        f"the document had start date(s) in the past. A new modality cannot "
+                        f"start before today — adjust the end date below if needed."
+                    )
 
                 if not ai_pl:
                     st.warning("⚠️ AI found no prices in the document for this modality. "
