@@ -33,13 +33,18 @@ _WRAPPER_KEYS = ("closedTour", "closedTours", "items", "data", "results", "conte
 
 # ── Phase 1: basic info ────────────────────────────────────────────────────────
 
+_CANCEL_KEYWORDS = ("cancell", "cancel", "refund", "no-show", "no show", "stornierung",
+                    "annulation", "annulering", "reembolso")
+
+
 def _audit_basic_info(tour: dict) -> list[str]:
     issues = []
     code = tour.get("code") or "(no code)"
     name = tour.get("name") or ""
+    ds = tour.get("datasheets") or {}
+    en_ds = ds.get("EN") or {}
     if not name:
-        ds = tour.get("datasheets") or {}
-        name = (ds.get("EN") or {}).get("name", "")
+        name = en_ds.get("name", "")
     if not name:
         issues.append(f"[{code}] Missing tour name")
     if not tour.get("currency"):
@@ -56,6 +61,45 @@ def _audit_basic_info(tour: dict) -> list[str]:
     modality_codes = tour.get("modalityCodes") or []
     if not modality_codes:
         issues.append(f"[{code}] No modalities/options defined")
+
+    # Image check
+    images = tour.get("images") or []
+    if not images:
+        issues.append(f"[{code}] NO IMAGES — tour has no images attached")
+
+    # Cancellation ranges check
+    cancellation = tour.get("cancellationRanges") or tour.get("cancellation") or []
+    if not cancellation:
+        issues.append(f"[{code}] No cancellation ranges defined")
+
+    # Itinerary meal check
+    itinerary = en_ds.get("itinerary") or []
+    if itinerary:
+        for idx, day in enumerate(itinerary, 1):
+            day_text = ""
+            if isinstance(day, dict):
+                day_text = (day.get("description") or day.get("text") or
+                            day.get("content") or str(day))
+            elif isinstance(day, str):
+                day_text = day
+            # Flag days with no meal codes at all (B/D/L) unless it looks like arrival/departure
+            has_meal = any(f"({c}" in day_text or f" {c})" in day_text or f",{c}" in day_text
+                           or f"{c}," in day_text or f"({c}," in day_text
+                           for c in ("B", "D", "L"))
+            if not has_meal:
+                issues.append(f"[{code}] Day {idx}: no meal codes (B/D/L) found in itinerary")
+
+    # Remarks check — flag if any remark text contains cancellation keywords
+    # (cancellation should be in cancellationRanges, not remarks)
+    remarks = en_ds.get("remarks") or []
+    for rm in remarks:
+        rm_text = (rm if isinstance(rm, str) else str(rm)).lower()
+        if any(kw in rm_text for kw in _CANCEL_KEYWORDS):
+            issues.append(
+                f"[{code}] Remark contains cancellation text — move to cancellationRanges: "
+                f'"{(rm if isinstance(rm, str) else str(rm))[:80]}…"'
+            )
+
     return issues
 
 

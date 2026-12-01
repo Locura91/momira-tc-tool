@@ -81,61 +81,30 @@ def render_ct_modality_price_review(client):
     step = _s("ctpr_step", 1)
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 1 — Supplier
+    # STEP 1 — Tour code (supplier auto-resolved)
     # ══════════════════════════════════════════════════════════════════════════
     if step == 1:
-        st.subheader("Step 1 — Select supplier")
-        if not _s("ctpr_suppliers"):
-            with st.spinner("Loading suppliers…"):
-                try:
-                    st.session_state.ctpr_suppliers = momira_active_suppliers(client.get_all_suppliers())
-                except Exception as e:
-                    st.error(f"Could not load suppliers: {e}")
-                    return
+        st.subheader("Step 1 — Enter ClosedTour code")
 
-        suppliers = _s("ctpr_suppliers", [])
-        if not suppliers:
-            st.error("No Momira_ suppliers found.")
-            return
-
-        opts = {f"{s.get('commercialName') or s.get('legalName')} — ID {s.get('id')}": s for s in suppliers}
-        label = st.selectbox("Supplier", list(opts.keys()), key="ctpr_sup_select")
-        sup = opts[label]
-
-        if st.button("➡️ Continue", type="primary", key="ctpr_step1_cont"):
-            st.session_state.ctpr_supplier_id = str(sup.get("id"))
-            st.session_state.ctpr_supplier_name = sup.get("commercialName") or sup.get("legalName") or str(sup.get("id"))
-            st.session_state.ctpr_step = 2
-            st.rerun()
-        return
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # STEP 2 — Tour code
-    # ══════════════════════════════════════════════════════════════════════════
-    if step == 2:
-        supplier_id = _s("ctpr_supplier_id")
-        st.subheader("Step 2 — Enter ClosedTour code")
-        st.caption(f"Supplier: **{_s('ctpr_supplier_name')}**")
-
-        tour_code = st.text_input("ClosedTour code (providerCode / tour code in TC)",
+        tour_code = st.text_input("ClosedTour code",
                                    value=_s("ctpr_tour_code_input", ""),
                                    key="ctpr_tour_code_input",
-                                   placeholder="e.g. EGY-14")
+                                   placeholder="e.g. PIK-2")
 
-        if st.button("🔍 Fetch tour from TC", type="primary", disabled=not tour_code.strip(), key="ctpr_fetch_tour"):
-            with st.spinner(f"Fetching tour {tour_code.strip()}…"):
-                try:
-                    fetched = client.get_closed_tour(supplier_id, tour_code.strip())
-                except Exception as e:
-                    fetched = {"error": str(e)}
+        if st.button("🔍 Find tour in TC", type="primary", disabled=not tour_code.strip(), key="ctpr_fetch_tour"):
+            from flows.closedtour_audit import _find_tour_across_suppliers
+            with st.spinner(f"Searching all suppliers for **{tour_code.strip()}**…"):
+                sid, fetched = _find_tour_across_suppliers(client, tour_code.strip())
 
-            if not fetched or "error" in fetched:
-                st.error(f"Could not fetch tour `{tour_code.strip()}`: {fetched.get('error') if fetched else 'no response'}")
+            if not fetched:
+                st.error(f"Tour code **{tour_code.strip()}** not found in any Momira supplier.")
             else:
                 mcodes = fetched.get("modalityCodes") or []
                 if not mcodes:
                     st.warning("Tour found but has no modality codes — nothing to review.")
                 else:
+                    st.session_state.ctpr_supplier_id = str(sid)
+                    st.session_state.ctpr_supplier_name = str(sid)
                     st.session_state.ctpr_fetched_tour = fetched
                     st.session_state.ctpr_tour_code = tour_code.strip()
                     st.session_state.ctpr_provider_code = fetched.get("providerCode") or tour_code.strip()
@@ -148,21 +117,21 @@ def render_ct_modality_price_review(client):
             ft = _s("ctpr_fetched_tour")
             mcodes = _s("ctpr_modality_codes", [])
             st.success(f"✅ Found: **{ft.get('name') or tour_code}**  |  {len(mcodes)} modality/modalities: `{'`, `'.join(mcodes)}`")
-            st.caption(f"Nights: {ft.get('nights') or '?'}  |  Currency: {ft.get('currency') or '?'}  |  Supplier code: {ft.get('supplier') or '?'}")
+            st.caption(f"Nights: {ft.get('nights') or '?'}  |  Currency: {ft.get('currency') or '?'}  |  Supplier: {_s('ctpr_supplier_id') or '?'}")
 
-            if st.button("➡️ Continue to document upload", type="primary", key="ctpr_step2_cont"):
-                st.session_state.ctpr_step = 3
+            if st.button("➡️ Continue to document upload", type="primary", key="ctpr_step1_cont"):
+                st.session_state.ctpr_step = 2
                 st.rerun()
         return
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 3 — Document upload
+    # STEP 2 — Document upload
     # ══════════════════════════════════════════════════════════════════════════
-    if step == 3:
+    if step == 2:
         supplier_id = _s("ctpr_supplier_id")
         tour_code = _s("ctpr_tour_code")
-        st.subheader("Step 3 — Upload pricing document")
-        st.caption(f"Supplier: **{_s('ctpr_supplier_name')}** · Tour: **{tour_code}** · "
+        st.subheader("Step 2 — Upload pricing document")
+        st.caption(f"Tour: **{tour_code}** · "
                    f"Modalities: `{'`, `'.join(_s('ctpr_modality_codes', []))}`")
 
         url = st.text_input("Document URL (optional)", value="", key="ctpr_doc_url",
@@ -194,14 +163,14 @@ def render_ct_modality_price_review(client):
                 return
 
             st.session_state.ctpr_raw_text = "\n\n".join(combined)
-            st.session_state.ctpr_step = 4
+            st.session_state.ctpr_step = 3
             st.rerun()
         return
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 4 — AI extraction + review
+    # STEP 3 — AI extraction + review
     # ══════════════════════════════════════════════════════════════════════════
-    if step == 4:
+    if step == 3:
         supplier_id = _s("ctpr_supplier_id")
         tour_code = _s("ctpr_tour_code")
         provider_code = _s("ctpr_provider_code") or tour_code
@@ -210,8 +179,8 @@ def render_ct_modality_price_review(client):
         currency = _s("ctpr_currency", "EUR")
         raw_text = _s("ctpr_raw_text", "")
 
-        st.subheader("Step 4 — Review proposed prices")
-        st.caption(f"Supplier: **{_s('ctpr_supplier_name')}** · Tour: **{tour_code}** · Currency: **{currency}**")
+        st.subheader("Step 3 — Review proposed prices")
+        st.caption(f"Tour: **{tour_code}** · Currency: **{currency}**")
 
         # ── Fetch live modalities (cached) ─────────────────────────────────
         if not _s("ctpr_live_mods"):
@@ -437,20 +406,20 @@ def render_ct_modality_price_review(client):
 
         if st.button("✅ Apply prices to TC", type="primary",
                      disabled=not all_ready, key="ctpr_apply"):
-            st.session_state.ctpr_step = 5
+            st.session_state.ctpr_step = 4
             st.rerun()
         return
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 5 — Apply
+    # STEP 4 — Apply
     # ══════════════════════════════════════════════════════════════════════════
-    if step == 5:
+    if step == 4:
         supplier_id = _s("ctpr_supplier_id")
         tour_code = _s("ctpr_tour_code")
         provider_code = _s("ctpr_provider_code") or tour_code
         live_mods = _s("ctpr_live_mods", [])
 
-        st.subheader("Step 5 — Applying prices to Travel Compositor")
+        st.subheader("Step 4 — Applying prices to Travel Compositor")
 
         results = []
         for mi, mod in enumerate(live_mods):

@@ -880,24 +880,23 @@ def _cancellation_ranges_from_tiers(tiers):
     if not cleaned:
         return None
 
-    # CONFIRMED STANDING RULE (product owner, 2026-08-24): "if no specific [policy is]
-    # mentioned, leave the standardized Cancellation policy to 30 days or prior for 100%
-    # refund. It cannot be better than this." Momira's 30-day/100%-refund default (see
-    # _DEFAULT_CANCELLATION_VOUCHER_TEXT / CancellationRange()'s own default) is a FLOOR, not
-    # just a fallback for when nothing was typed - a value asking for full refund on SHORTER
-    # notice than 30 days must not be applied as typed, since that undercuts the house standard.
-    # A value that is stricter (more days required, or a lower refund at the same days) is
-    # honored as-is - only a 100%-refund tier priced at fewer than 30 days gets pushed out to 30.
-    floored = [
-        (_MIN_FULL_REFUND_NOTICE_DAYS if refund_pct >= 100.0 and days < _MIN_FULL_REFUND_NOTICE_DAYS else days,
-         refund_pct)
-        for days, refund_pct in cleaned
-    ]
-    # Flooring two different tiers up to the same day count would otherwise publish two
-    # contradictory ranges for day 30 - keep the more generous (higher) refund for that day.
+    # CONFIRMED STANDING RULE (product owner, 2026-08-24, updated 2026-12-01):
+    # Nothing is refundable within 30 days of departure. ALL tiers with days <= 30
+    # collapse into a single entry: (30 days, 0% refund). Tiers with days > 30 are
+    # kept as stated in the document, except that any 100%-refund tier must be at
+    # least 31 days out (floor: push days < 31 up to 31 for 100%-refund tiers).
+    within_30 = [(d, r) for d, r in cleaned if d <= _MIN_FULL_REFUND_NOTICE_DAYS]
+    above_30 = [(d, r) for d, r in cleaned if d > _MIN_FULL_REFUND_NOTICE_DAYS]
+
     merged_by_day = {}
-    for days, refund_pct in floored:
-        merged_by_day[days] = max(refund_pct, merged_by_day.get(days, -1.0))
+    # All within-30-day tiers → single 0%-refund entry at day 30
+    if within_30:
+        merged_by_day[_MIN_FULL_REFUND_NOTICE_DAYS] = 0.0
+    for days, refund_pct in above_30:
+        # Floor: a 100%-refund tier must be at least 31 days out
+        effective_days = max(days, _MIN_FULL_REFUND_NOTICE_DAYS + 1) if refund_pct >= 100.0 else days
+        merged_by_day[effective_days] = max(refund_pct, merged_by_day.get(effective_days, -1.0))
+
     cleaned = sorted(merged_by_day.items(), key=lambda pair: pair[0], reverse=True)
     return cleaned
 
