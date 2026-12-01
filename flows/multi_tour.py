@@ -55,7 +55,7 @@ from ui_components import (
     render_stock_photo_picker, render_child_age_band, render_child_discount_editor,
     render_closedtour_supplements, render_currency_check, render_extra_child_notice,
     render_optional_time_input, render_stop_sales_editor,
-    _add_page_images_to_doc_pool, _safe_cell_str,
+    _add_page_images_to_doc_pool, _safe_cell_str, voice_input_widget,
 )
 
 from app_helpers import (
@@ -444,7 +444,9 @@ def render_multi_tour_flow(client, supplier_id, currency, on_request, release_da
         render_closedtour_supplements(data, f"mct_main{_ks}")
 
         st.markdown("**🤖 Tell AI what to fix**")
-        mct_clarify_q = st.text_input("Your message", key=f"mct_clarify_input_main{_ks}")
+        _voice_text_main = voice_input_widget("Voice input", f"mct_clarify_main{_ks}")
+        mct_clarify_q = st.text_input("Your message", key=f"mct_clarify_input_main{_ks}",
+                                      value=_voice_text_main if _voice_text_main and not st.session_state.get(f"mct_clarify_input_main{_ks}") else st.session_state.get(f"mct_clarify_input_main{_ks}", ""))
         if render_house_rule_shortcut(mct_clarify_q, "ClosedTour", f"mct_main{_ks}"):
             pass
         elif not mct_clarify_q.strip():
@@ -806,6 +808,8 @@ def render_multi_tour_flow(client, supplier_id, currency, on_request, release_da
                                   "End Date": _to_date(entry.get("endDate")), "Single": _amt("singlePrice"),
                                   "Double": _amt("doublePrice"), "Triple": _amt("triplePrice"), "Quadruple": _amt("quadruplePrice")})
         price_df = pd.DataFrame(price_df_rows)
+        for _dc in ("Start Date", "End Date"):
+            price_df[_dc] = pd.to_datetime(price_df[_dc], errors="coerce")
 
         def _save_mct_price_list(edited_df, data=data, currency=currency):
             def _row_to_entry(row):
@@ -849,7 +853,9 @@ def render_multi_tour_flow(client, supplier_id, currency, on_request, release_da
                        ", ".join(x.get("name", "(unnamed)") for x in _tour_supplements if isinstance(x, dict)))
 
         st.markdown(f"**🤖 Tell AI what to fix - {mod['code']}**")
-        mct_mod_clarify_q = st.text_input("Your message", key=f"mct_mod_clarify_input{_ks}_{midx}")
+        _voice_text_mod = voice_input_widget("Voice input", f"mct_mod_clarify{_ks}_{midx}")
+        mct_mod_clarify_q = st.text_input("Your message", key=f"mct_mod_clarify_input{_ks}_{midx}",
+                                          value=_voice_text_mod if _voice_text_mod and not st.session_state.get(f"mct_mod_clarify_input{_ks}_{midx}") else st.session_state.get(f"mct_mod_clarify_input{_ks}_{midx}", ""))
         if render_house_rule_shortcut(mct_mod_clarify_q, "ClosedTour", f"mct_mod{_ks}_{midx}"):
             pass
         elif not mct_mod_clarify_q.strip():

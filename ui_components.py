@@ -175,6 +175,50 @@ def editable_table(label, df, edit_key, on_save, num_rows="dynamic", column_conf
             st.rerun()
 
 
+def voice_input_widget(label: str, key: str) -> str:
+    """
+    Renders a mic button that captures audio and transcribes it via Claude.
+    Returns the transcribed text (or "" if nothing recorded yet).
+    The result is stored in session_state under `key + "_voice_text"` and
+    can be prepopulated into a downstream st.text_input via its `value` param.
+    """
+    import base64, anthropic as _anthropic
+
+    result_key = f"{key}_voice_text"
+
+    with st.expander("🎤 Use voice input", expanded=False):
+        audio = st.audio_input("Record your message", key=f"{key}_audio")
+        if audio is not None:
+            audio_bytes = audio.read()
+            if audio_bytes:
+                with st.spinner("Transcribing…"):
+                    try:
+                        b64 = base64.standard_b64encode(audio_bytes).decode()
+                        _client = _anthropic.Anthropic()
+                        resp = _client.messages.create(
+                            model="claude-haiku-4-5",
+                            max_tokens=512,
+                            messages=[{
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "Transcribe this audio exactly as spoken. Output only the transcribed text, nothing else."},
+                                    {"type": "document", "source": {"type": "base64", "media_type": audio.type or "audio/wav", "data": b64}},
+                                ],
+                            }],
+                        )
+                        st.session_state[result_key] = resp.content[0].text.strip()
+                    except Exception as e:
+                        st.warning(f"Transcription failed: {e}")
+
+        if st.session_state.get(result_key):
+            st.caption(f"Transcribed: *{st.session_state[result_key]}*")
+            if st.button("Clear transcription", key=f"{key}_voice_clear"):
+                st.session_state[result_key] = ""
+                st.rerun()
+
+    return st.session_state.get(result_key, "")
+
+
 def render_currency_check(currency, currency_options, state_key, widget_key):
     """
     A read-only Currency display shown right next to a Modality's own pricing - confirms

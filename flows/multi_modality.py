@@ -41,7 +41,7 @@ def _to_date(value):
         return None
 from ui_components import (
     editable_table, render_child_discount_editor, render_extra_child_notice,
-    render_stop_sales_editor, _safe_cell_str,
+    render_stop_sales_editor, _safe_cell_str, voice_input_widget,
 )
 
 from app_helpers import (
@@ -252,6 +252,8 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                                   "End Date": _to_date(entry.get("endDate")), "Single": _amt("singlePrice"),
                                   "Double": _amt("doublePrice"), "Triple": _amt("triplePrice"), "Quadruple": _amt("quadruplePrice")})
         price_df = pd.DataFrame(price_df_rows)
+        for _dc in ("Start Date", "End Date"):
+            price_df[_dc] = pd.to_datetime(price_df[_dc], errors="coerce")
 
         def _save_mm_price_list(edited_df, data=data, currency=currency):
             def _row_to_entry(row):
@@ -289,7 +291,9 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
         st.subheader(f"🤖 Tell AI what to fix - {current['code']}")
         st.caption("Ask a question, or tell it to fix something (e.g. 'the price should be x3 for 3 "
                   "nights, not the per-night rate'). Applies real changes when you ask for them.")
-        mm_clarify_q = st.text_input("Your message", key=f"mm_clarify_input_{idx}")
+        _voice_text_mm = voice_input_widget("Voice input", f"mm_clarify_{idx}")
+        mm_clarify_q = st.text_input("Your message", key=f"mm_clarify_input_{idx}",
+                                     value=_voice_text_mm if _voice_text_mm and not st.session_state.get(f"mm_clarify_input_{idx}") else st.session_state.get(f"mm_clarify_input_{idx}", ""))
         if render_house_rule_shortcut(mm_clarify_q, "ClosedTour", f"mm_{idx}"):
             pass
         elif not mm_clarify_q.strip():
