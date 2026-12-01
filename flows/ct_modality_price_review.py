@@ -353,9 +353,27 @@ def render_ct_modality_price_review(client, force_action=None):
                 # Step 1: normalize structure (currency, field names) but NOT dates
                 ai_pl_normalized = normalize_price_list(ai_data.get("price_list") or [], currency)
 
+                # Service-type keywords → separate modality in TC, skip from pax collapse
+                _SERVICE_TYPE_RE = _re.compile(
+                    r'seat.?in.?coach|coach|deluxe|standard|private|sharing|group|vip|economy|'
+                    r'cabin|suite|class|tier',
+                    _re.IGNORECASE,
+                )
+
+                def _is_service_type_row(name):
+                    """True if row name identifies a service variant (not a pax count)."""
+                    if not name:
+                        return False
+                    return bool(_SERVICE_TYPE_RE.search(name)) and _pax_count_from_name(name) is None
+
                 # Step 2: group by (startDate, endDate) and collapse pax-tier rows → one row per season
                 _range_groups = {}
+                _service_type_rows_skipped = []
                 for _row in ai_pl_normalized:
+                    rname = _row.get("name") or ""
+                    if _is_service_type_row(rname):
+                        _service_type_rows_skipped.append(rname)
+                        continue  # service variants = separate modalities, skip entirely
                     _key = (_row.get("startDate"), _row.get("endDate"))
                     _range_groups.setdefault(_key, []).append(_row)
 
@@ -374,8 +392,7 @@ def render_ct_modality_price_review(client, force_action=None):
                             _p = _row.get("price") or {}
                             if _pc and _pc in _PAX_TO_OCC and _pc <= 4:
                                 _occ = _PAX_TO_OCC[_pc]
-                                # Take first non-zero value across any slot (AI may put it in wrong slot)
-                                _amt = 0.0
+                                # Take first non-zero value across any slot
                                 _v = _p.get(_occ)
                                 _amt = (_v.get("amount") if isinstance(_v, dict) else _v) or 0.0
                                 if _amt == 0.0:
@@ -387,14 +404,13 @@ def render_ct_modality_price_review(client, force_action=None):
                                             break
                                 if _amt > 0:
                                     _merged_price[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
-                            # pax >= 5: informational only, skip
+                            # pax >= 5 or no pax count: informational only, skip
 
                         # singlePrice: if minPax >= 2, always = doublePrice × minPax
                         _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
                         if min_pax >= 2:
                             _merged_price["singlePrice"] = {"amount": round(_dp * min_pax, 2), "currencyCode": currency}
                         elif not (_merged_price.get("singlePrice") or {}).get("amount"):
-                            # minPax=1 and no explicit 1-pax row: single = double
                             _merged_price["singlePrice"] = {"amount": _dp, "currencyCode": currency}
 
                         ai_pl_pre_fix.append({
@@ -423,13 +439,18 @@ def render_ct_modality_price_review(client, force_action=None):
                 # Step 3: NOW fix touching season boundaries (safe — one row per season)
                 ai_pl = fix_touching_season_boundaries(ai_pl_pre_fix)
 
+                if _service_type_rows_skipped:
+                    st.info(
+                        f"ℹ️ Skipped service-type rows (need separate modalities in TC): "
+                        f"{', '.join(set(_service_type_rows_skipped))}"
+                    )
                 if _collapsed_note:
                     st.warning(
-                        f"⚠️ **Pax-tier mapping applied** — document prices by group size mapped to occupancy slots:\n\n"
+                        f"⚠️ **Pax-tier → Occupancy mapping applied**\n\n"
                         f"- 1-pax → **Single**, 2-pax → **Double**, 3-pax → **Triple**, 4-pax → **Quadruple**\n"
-                        f"- 5+ pax tiers: informational only, not entered\n"
+                        f"- 5+ pax: informational only, not entered\n"
                         f"- Single = Double × {min_pax} (minPax={min_pax})\n\n"
-                        f"**Verify all prices below against the document.** Any slot showing 0 needs manual input."
+                        f"**Verify all prices against the document.** Any slot showing 0 needs manual input."
                     )
                 if _dup_removed:
                     st.warning(
