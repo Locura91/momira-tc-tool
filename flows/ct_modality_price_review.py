@@ -117,6 +117,7 @@ def render_ct_modality_price_review(client, force_action=None):
                     st.session_state.ctpr_currency = fetched.get("currency") or "EUR"
                     st.session_state.ctpr_modality_codes = mcodes
                     st.session_state.ctpr_min_pax = fetched.get("minPax") or 1
+                    st.session_state.ctpr_max_pax = fetched.get("maxPax") or 4
                     st.rerun()
 
         if _s("ctpr_fetched_tour"):
@@ -199,7 +200,10 @@ def render_ct_modality_price_review(client, force_action=None):
         nights = _s("ctpr_nights")
         currency = _s("ctpr_currency", "EUR")
         min_pax = _s("ctpr_min_pax", 1)
+        max_pax = _s("ctpr_max_pax", 4)
         raw_text = _s("ctpr_raw_text", "")
+        # Occupancy slots to show, limited by maxPax (1→single only … 4+→all four)
+        _active_occ = _OCC_KEYS[:min(max(max_pax, 1), 4)]
 
         st.subheader("Step 3 — Review proposed prices")
         st.caption(f"Tour: **{tour_code}** · Currency: **{currency}**")
@@ -278,10 +282,12 @@ def render_ct_modality_price_review(client, force_action=None):
                         if min_pax >= 2 else
                         f"minPax=1: singlePrice from document if stated, else equal to doublePrice."
                     ) +
-                    f"\n\nAlso extract child discounts if stated in the document: "
-                    f"singleChildPercentageDiscount, doubleChildPercentageDiscount, "
-                    f"tripleChildPercentageDiscount, quadrupleChildPercentageDiscount "
-                    f"(each a percentage float, e.g. 20.0 for 20% off). Include these in the price object."
+                    f"\n\nCHILD PRICES: For each occupancy slot extract the child price as an absolute "
+                    f"amount (same currency as adult). Store as singleChildPrice, doubleChildPrice, "
+                    f"tripleChildPrice, quadrupleChildPrice inside the price object. "
+                    f"Rules: (1) document states child price directly → use it; "
+                    f"(2) document states child discount % (e.g. '20% off') → childPrice = adultPrice × (1 − discount/100); "
+                    f"(3) no child info → childPrice = adultPrice. NEVER leave child prices null."
                 )
                 with st.spinner(f"AI extracting prices for modality **{mcode}**…"):
                     try:
@@ -589,6 +595,17 @@ def render_ct_modality_price_review(client, force_action=None):
                     do_merge = False  # new modality always starts fresh
 
                 st.markdown("**Proposed prices from document** _(edit below before applying)_:")
+                st.caption(
+                    f"Showing {len(_active_occ)} occupancy slot(s) based on maxPax={max_pax}. "
+                    f"Adult + child price per person per occupancy type."
+                )
+
+                _CHILD_PRICE_KEYS = {
+                    "singlePrice":    "singleChildPrice",
+                    "doublePrice":    "doubleChildPrice",
+                    "triplePrice":    "tripleChildPrice",
+                    "quadruplePrice": "quadrupleChildPrice",
+                }
                 _CHILD_DISC_KEYS = {
                     "singlePrice":    "singleChildPercentageDiscount",
                     "doublePrice":    "doubleChildPercentageDiscount",
@@ -596,46 +613,70 @@ def render_ct_modality_price_review(client, force_action=None):
                     "quadruplePrice": "quadrupleChildPercentageDiscount",
                 }
 
-                # For each proposed season row, render editable price + child discount fields
+                # Header row
+                _hcols = st.columns([1.2] + [1, 1] * len(_active_occ))
+                _hcols[0].markdown("**Season**")
+                for _hi, _occ_key in enumerate(_active_occ):
+                    _hcols[1 + _hi * 2].markdown(f"**{_OCC_LABELS[_occ_key]} — Adult**")
+                    _hcols[2 + _hi * 2].markdown(f"**{_OCC_LABELS[_occ_key]} — Child**")
+
                 edited_pl = []
                 for si, row in enumerate(ai_pl):
                     s = row.get("startDate", "")
                     e = row.get("endDate", "")
                     sname = row.get("name") or f"Season {si + 1}"
-                    st.markdown(f"**{sname}** ({s} → {e})")
                     edited_row = dict(row)
                     new_prices = {}
                     _raw_price = row.get("price") or {}
-                    cols = st.columns(4)
-                    for ci, occ_key in enumerate(_OCC_KEYS):
-                        current_val = _price_from_row(row, occ_key)
-                        disc_key = _CHILD_DISC_KEYS[occ_key]
-                        _disc_raw = _raw_price.get(disc_key)
-                        current_disc = float(_disc_raw) if _disc_raw is not None else 0.0
-                        with cols[ci]:
-                            new_val = st.number_input(
-                                _OCC_LABELS[occ_key],
-                                value=float(current_val) if current_val is not None else 0.0,
+
+                    _rcols = st.columns([1.2] + [1, 1] * len(_active_occ))
+                    _rcols[0].markdown(f"{s}<br><small>→ {e}</small>", unsafe_allow_html=True)
+
+                    for _ri, occ_key in enumerate(_active_occ):
+                        adult_val = _price_from_row(row, occ_key)
+                        # Child price: from AI-extracted absolute child price field first
+                        _child_key = _CHILD_PRICE_KEYS[occ_key]
+                        _child_raw = _raw_price.get(_child_key)
+                        if _child_raw is not None:
+                            child_val = float(_child_raw.get("amount") if isinstance(_child_raw, dict) else _child_raw)
+                        else:
+                            # Fall back to adult price (no discount = same price)
+                            child_val = float(adult_val) if adult_val is not None else 0.0
+
+                        with _rcols[1 + _ri * 2]:
+                            new_adult = st.number_input(
+                                "Adult",
+                                value=float(adult_val) if adult_val is not None else 0.0,
                                 min_value=0.0, step=1.0, format="%.2f",
-                                key=f"ctpr_edit_{mi}_{si}_{occ_key}",
-                                help=f"Adult net price per person ({currency})"
+                                key=f"ctpr_adult_{mi}_{si}_{occ_key}",
+                                label_visibility="collapsed",
                             )
-                            new_disc = st.number_input(
-                                "Child disc %",
-                                value=current_disc,
-                                min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
-                                key=f"ctpr_disc_{mi}_{si}_{occ_key}",
-                                help="Child discount (age 2–12) as percentage, e.g. 20 = 20% off"
+                        with _rcols[2 + _ri * 2]:
+                            new_child = st.number_input(
+                                "Child",
+                                value=child_val,
+                                min_value=0.0, step=1.0, format="%.2f",
+                                key=f"ctpr_child_{mi}_{si}_{occ_key}",
+                                label_visibility="collapsed",
                             )
-                        new_prices[occ_key] = (new_val, new_disc)
+                        new_prices[occ_key] = (new_adult, new_child)
 
                     # Reconstruct price entry in TC format
+                    # Adult price → MoneyVO; child → ChildPercentageDiscount derived from prices
                     price_obj = {}
-                    for occ_key, (amt, disc) in new_prices.items():
-                        price_obj[occ_key] = {"amount": amt, "currencyCode": currency}
+                    for occ_key, (adult_amt, child_amt) in new_prices.items():
+                        price_obj[occ_key] = {"amount": adult_amt, "currencyCode": currency}
                         disc_key = _CHILD_DISC_KEYS[occ_key]
-                        if disc > 0:
-                            price_obj[disc_key] = disc
+                        if adult_amt > 0:
+                            child_disc_pct = max(0.0, round((1.0 - child_amt / adult_amt) * 100.0, 1))
+                        else:
+                            child_disc_pct = 0.0
+                        if child_disc_pct > 0:
+                            price_obj[disc_key] = child_disc_pct
+                    # Zero out inactive occupancy slots (above maxPax) so TC doesn't get stale data
+                    for _inactive_occ in _OCC_KEYS:
+                        if _inactive_occ not in _active_occ:
+                            price_obj[_inactive_occ] = {"amount": 0.0, "currencyCode": currency}
                     edited_row["price"] = price_obj
                     edited_pl.append(edited_row)
 
@@ -688,14 +729,14 @@ def render_ct_modality_price_review(client, force_action=None):
                     import json as _json
                     import anthropic as _anthropic
                     _client_ai = _anthropic.Anthropic()
-                    # Snapshot current edited prices to pass to AI
+                    # Snapshot current edited adult prices to pass to AI
                     _current_pl_snapshot = []
                     for _si, _row in enumerate(ai_pl):
                         _snap_row = dict(_row)
                         _snap_prices = {}
-                        for _occ_key in _OCC_KEYS:
-                            _edit_key = f"ctpr_edit_{mi}_{_si}_{_occ_key}"
-                            _snap_prices[_occ_key] = st.session_state.get(_edit_key,
+                        for _occ_key in _active_occ:
+                            _adult_key = f"ctpr_adult_{mi}_{_si}_{_occ_key}"
+                            _snap_prices[_occ_key] = st.session_state.get(_adult_key,
                                 _price_from_row(_row, _occ_key) or 0.0)
                         _snap_row["price"] = {k: {"amount": v, "currencyCode": currency}
                                                for k, v in _snap_prices.items()}
@@ -754,7 +795,8 @@ def render_ct_modality_price_review(client, force_action=None):
                             # Clear per-cell edits for this modality so they reload from new ai_pl
                             for _si2 in range(len(_current_pl_snapshot) + len(_new_pl) + 5):
                                 for _ok in _OCC_KEYS:
-                                    st.session_state.pop(f"ctpr_edit_{mi}_{_si2}_{_ok}", None)
+                                    st.session_state.pop(f"ctpr_adult_{mi}_{_si2}_{_ok}", None)
+                                    st.session_state.pop(f"ctpr_child_{mi}_{_si2}_{_ok}", None)
                             # Update operational days
                             st.session_state[f"{op_key}_ms"] = _new_op_days
                             st.session_state[ai_prompt_key] = ""
