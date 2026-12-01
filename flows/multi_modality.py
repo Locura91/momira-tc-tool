@@ -28,6 +28,17 @@ from ai_extractor import (
     friendly_error_message, min_pax_forces_on_request, min_pax_guaranteed_departure_note,
 )
 from date_format import to_iso_date as _iso, to_display_date as _disp
+from datetime import date as _date
+
+def _to_date(value):
+    """Parse any date value to datetime.date, or None if blank/invalid."""
+    iso = _iso(value)
+    if not iso:
+        return None
+    try:
+        return _date.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return None
 from ui_components import (
     editable_table, render_child_discount_editor, render_extra_child_notice,
     render_stop_sales_editor, _safe_cell_str,
@@ -237,8 +248,8 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                     return float(block) if block not in (None, "") else None
                 except (TypeError, ValueError):
                     return None
-            price_df_rows.append({"Name": entry.get("name", ""), "Start Date": _disp(entry.get("startDate", "")),
-                                  "End Date": _disp(entry.get("endDate", "")), "Single": _amt("singlePrice"),
+            price_df_rows.append({"Name": entry.get("name", ""), "Start Date": _to_date(entry.get("startDate")),
+                                  "End Date": _to_date(entry.get("endDate")), "Single": _amt("singlePrice"),
                                   "Double": _amt("doublePrice"), "Triple": _amt("triplePrice"), "Quadruple": _amt("quadruplePrice")})
         price_df = pd.DataFrame(price_df_rows)
 
@@ -267,7 +278,11 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                 key=lambda e: e.get("startDate", "")
             ))
 
-        editable_table(f"Pricing - {current['code']}", price_df, f"mm_pricing_{idx}", on_save=_save_mm_price_list)
+        _date_col_cfg = {
+            "Start Date": st.column_config.DateColumn("Start Date", format="DD/MM/YYYY"),
+            "End Date": st.column_config.DateColumn("End Date", format="DD/MM/YYYY"),
+        }
+        editable_table(f"Pricing - {current['code']}", price_df, f"mm_pricing_{idx}", on_save=_save_mm_price_list, column_config=_date_col_cfg)
         render_extra_child_notice(data, f"mm_{idx}")
         render_child_discount_editor(data, f"mm_{idx}", currency)
 

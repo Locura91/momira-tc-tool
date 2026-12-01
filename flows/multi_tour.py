@@ -35,6 +35,17 @@ from pixabay_client import search_images as search_images_pixabay
 from r2_client import upload_images_with_errors as upload_images_r2_with_errors
 import cancellation_links
 from date_format import to_iso_date as _iso, to_display_date as _disp
+from datetime import date as _date
+
+def _to_date(value):
+    """Parse any date value to datetime.date, or None if blank/invalid."""
+    iso = _iso(value)
+    if not iso:
+        return None
+    try:
+        return _date.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return None
 from image_dimensions import FALLBACK_IMAGE
 from app_helpers import reset_session_keep_core
 from ui_components import (
@@ -791,8 +802,8 @@ def render_multi_tour_flow(client, supplier_id, currency, on_request, release_da
                     return float(block) if block not in (None, "") else None
                 except (TypeError, ValueError):
                     return None
-            price_df_rows.append({"Name": entry.get("name", ""), "Start Date": _disp(entry.get("startDate", "")),
-                                  "End Date": _disp(entry.get("endDate", "")), "Single": _amt("singlePrice"),
+            price_df_rows.append({"Name": entry.get("name", ""), "Start Date": _to_date(entry.get("startDate")),
+                                  "End Date": _to_date(entry.get("endDate")), "Single": _amt("singlePrice"),
                                   "Double": _amt("doublePrice"), "Triple": _amt("triplePrice"), "Quadruple": _amt("quadruplePrice")})
         price_df = pd.DataFrame(price_df_rows)
 
@@ -819,7 +830,11 @@ def render_multi_tour_flow(client, supplier_id, currency, on_request, release_da
                 [_row_to_entry(r) for _, r in edited_df.iterrows() if _iso(_safe_cell_str(r.get("Start Date"))) and _iso(_safe_cell_str(r.get("End Date")))],
                 key=lambda e: e.get("startDate", "")
             ))
-        editable_table(f"Pricing - {mod['code']}", price_df, f"mct_mod_pricing{_ks}_{midx}", on_save=_save_mct_price_list)
+        _date_col_cfg = {
+            "Start Date": st.column_config.DateColumn("Start Date", format="DD/MM/YYYY"),
+            "End Date": st.column_config.DateColumn("End Date", format="DD/MM/YYYY"),
+        }
+        editable_table(f"Pricing - {mod['code']}", price_df, f"mct_mod_pricing{_ks}_{midx}", on_save=_save_mct_price_list, column_config=_date_col_cfg)
         render_extra_child_notice(data, f"mct_mod{_ks}_{midx}")
         render_child_discount_editor(data, flow_widget_key(f"mct_mod{_ks}_{midx}", "cde"), currency)
 
