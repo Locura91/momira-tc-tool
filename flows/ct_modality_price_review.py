@@ -65,7 +65,7 @@ def _render_price_list_readonly(price_list, label="Current TC prices"):
 
 # ── Main render function ───────────────────────────────────────────────────────
 
-def render_ct_modality_price_review(client):
+def render_ct_modality_price_review(client, force_action=None):
     from app_helpers import momira_active_suppliers, _map_fetched_option_to_data, _fetch_url_text_safe
     from document_reader import extract_raw_text
     from ai_extractor import extract_modality_data
@@ -73,6 +73,11 @@ def render_ct_modality_price_review(client):
     from schemas import ContractClosedTourOptionVO, OptionTranslation
 
     st.caption(f"Flow build: `{FLOW_BUILD}`")
+
+    # Persist force_action across reruns
+    if force_action is not None:
+        st.session_state["ctpr_force_action"] = force_action
+    _force_add = st.session_state.get("ctpr_force_action") == "add_option"
 
     # ── Back / reset ───────────────────────────────────────────────────────────
     if st.button("🔙 Start over", key="ctpr_reset"):
@@ -100,7 +105,7 @@ def render_ct_modality_price_review(client):
                 st.error(f"Tour code **{tour_code.strip()}** not found in any Momira supplier.")
             else:
                 mcodes = fetched.get("modalityCodes") or []
-                if not mcodes:
+                if not mcodes and not _force_add:
                     st.warning("Tour found but has no modality codes — nothing to review.")
                 else:
                     st.session_state.ctpr_supplier_id = str(sid)
@@ -117,12 +122,27 @@ def render_ct_modality_price_review(client):
         if _s("ctpr_fetched_tour"):
             ft = _s("ctpr_fetched_tour")
             mcodes = _s("ctpr_modality_codes", [])
-            st.success(f"✅ Found: **{ft.get('name') or tour_code}**  |  {len(mcodes)} modality/modalities: `{'`, `'.join(mcodes)}`")
-            st.caption(f"Nights: {ft.get('nights') or '?'}  |  Currency: {ft.get('currency') or '?'}  |  Supplier: {_s('ctpr_supplier_id') or '?'}")
+            if _force_add:
+                st.success(f"✅ Found: **{ft.get('name') or tour_code}**")
+                st.caption(f"Nights: {ft.get('nights') or '?'}  |  Currency: {ft.get('currency') or '?'}  |  Supplier: {_s('ctpr_supplier_id') or '?'}  |  Existing modalities: {', '.join(mcodes) or 'none'}")
+                new_mcode = st.text_input(
+                    "New modality code",
+                    key="ctpr_new_mcode_input",
+                    placeholder="e.g. BV-2 Standard 27/28",
+                ).strip()
+                if st.button("➡️ Continue to document upload", type="primary",
+                             key="ctpr_step1_cont", disabled=not new_mcode):
+                    st.session_state.ctpr_modality_codes = [new_mcode]
+                    st.session_state.ctpr_add_new_mcode = new_mcode
+                    st.session_state.ctpr_step = 2
+                    st.rerun()
+            else:
+                st.success(f"✅ Found: **{ft.get('name') or tour_code}**  |  {len(mcodes)} modality/modalities: `{'`, `'.join(mcodes)}`")
+                st.caption(f"Nights: {ft.get('nights') or '?'}  |  Currency: {ft.get('currency') or '?'}  |  Supplier: {_s('ctpr_supplier_id') or '?'}")
 
-            if st.button("➡️ Continue to document upload", type="primary", key="ctpr_step1_cont"):
-                st.session_state.ctpr_step = 2
-                st.rerun()
+                if st.button("➡️ Continue to document upload", type="primary", key="ctpr_step1_cont"):
+                    st.session_state.ctpr_step = 2
+                    st.rerun()
         return
 
     # ══════════════════════════════════════════════════════════════════════════
@@ -185,19 +205,24 @@ def render_ct_modality_price_review(client):
         st.caption(f"Tour: **{tour_code}** · Currency: **{currency}**")
 
         # ── Fetch live modalities (cached) ─────────────────────────────────
+        _add_new_mcode = _s("ctpr_add_new_mcode")
         if not _s("ctpr_live_mods"):
             live_mods = []
-            with st.spinner(f"Fetching {len(mcodes)} live modality/modalities from TC…"):
-                for mcode in mcodes:
-                    try:
-                        opt = client.get_closed_tour_option(supplier_id, provider_code, mcode)
-                        if opt and isinstance(opt, dict) and "error" not in opt:
-                            live_mods.append({"code": mcode, "raw": opt,
-                                              "data": _map_fetched_option_to_data(opt)})
-                        else:
-                            live_mods.append({"code": mcode, "raw": {}, "data": {}, "error": str(opt)})
-                    except Exception as e:
-                        live_mods.append({"code": mcode, "raw": {}, "data": {}, "error": str(e)})
+            if _add_new_mcode:
+                # Adding a brand-new modality — no live data to fetch
+                live_mods.append({"code": _add_new_mcode, "raw": {}, "data": {}, "is_new": True})
+            else:
+                with st.spinner(f"Fetching {len(mcodes)} live modality/modalities from TC…"):
+                    for mcode in mcodes:
+                        try:
+                            opt = client.get_closed_tour_option(supplier_id, provider_code, mcode)
+                            if opt and isinstance(opt, dict) and "error" not in opt:
+                                live_mods.append({"code": mcode, "raw": opt,
+                                                  "data": _map_fetched_option_to_data(opt)})
+                            else:
+                                live_mods.append({"code": mcode, "raw": {}, "data": {}, "error": str(opt)})
+                        except Exception as e:
+                            live_mods.append({"code": mcode, "raw": {}, "data": {}, "error": str(e)})
             st.session_state.ctpr_live_mods = live_mods
 
         # ── Run AI extraction (cached) ─────────────────────────────────────
@@ -278,17 +303,25 @@ def render_ct_modality_price_review(client):
             ai_data = ai.get("data") or {}
             ai_err = ai.get("error")
 
-            with st.expander(f"Modality: **{mcode}**" + (" ⚠️" if merr or ai_err else ""), expanded=True):
-                if merr:
+            _mod_is_new = mod.get("is_new", False)
+            _expander_label = (
+                f"New modality: **{mcode}**" if _mod_is_new
+                else f"Modality: **{mcode}**" + (" ⚠️" if merr or ai_err else "")
+            )
+            with st.expander(_expander_label, expanded=True):
+                if merr and not _mod_is_new:
                     st.error(f"Could not load live modality from TC: {merr}")
                     all_ready = False
                     continue
                 if ai_err:
-                    st.warning(f"AI extraction failed for `{mcode}`: {ai_err}. Live prices shown; no proposal available.")
+                    st.warning(f"AI extraction failed for `{mcode}`: {ai_err}. {'No proposal available.' if not _mod_is_new else ''}")
 
-                # ── Live prices (read-only) ────────────────────────────────
+                # ── Live prices (read-only) — skip for brand-new modalities ──
                 live_pl = mod["data"].get("price_list") or []
-                _render_price_list_readonly(live_pl, label="Current TC prices (read-only)")
+                if _mod_is_new:
+                    st.info("🆕 This is a new modality — no existing prices in TC.")
+                else:
+                    _render_price_list_readonly(live_pl, label="Current TC prices (read-only)")
 
                 st.markdown("---")
 
@@ -517,7 +550,7 @@ def render_ct_modality_price_review(client):
                     st.session_state.pop(_new_period_key, None)
 
                 # Merge vs Replace toggle (only when not flagged as new modality)
-                _is_new_modality = bool(st.session_state.get(f"ctpr_new_modality_code_{mi}"))
+                _is_new_modality = bool(st.session_state.get(f"ctpr_new_modality_code_{mi}")) or _mod_is_new
                 if not _is_new_modality:
                     merge_key = f"ctpr_merge_{mi}"
                     if merge_key not in st.session_state:
@@ -755,11 +788,11 @@ def render_ct_modality_price_review(client):
             op_days = _s(f"ctpr_op_{mi}_ms", mod["data"].get("operational_days") or list(WEEKDAY_NAMES))
             on_request = _s(f"ctpr_or_{mi}_cb", False)
 
-            # If the human confirmed this as a NEW modality (non-overlapping dates),
-            # use the new code and create rather than update.
+            # If the human confirmed this as a NEW modality (non-overlapping dates
+            # or explicit add_option action), use create rather than update.
             new_modality_code = _s(f"ctpr_new_modality_code_{mi}")
             apply_code = new_modality_code if new_modality_code else mcode
-            is_new_modality = bool(new_modality_code)
+            is_new_modality = bool(new_modality_code) or mod.get("is_new", False)
 
             raw = mod.get("raw") or {}
             translations = raw.get("translations") or {"EN": {"name": apply_code}}

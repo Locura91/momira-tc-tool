@@ -628,13 +628,22 @@ def render_closedtour_audit(client):
 
     mode = st.radio(
         "What would you like to do?",
-        ["Compare with document (price audit)", "Audit all tours for a supplier"],
+        [
+            "Review / update modality prices",
+            "Add new modality",
+            "Full audit (basic info + prices)",
+        ],
         key=f"{_KEY}mode",
         horizontal=True,
     )
 
-    if mode.startswith("Compare"):
+    if mode.startswith("Review"):
         _render_doc_compare(client)
+        return
+
+    if mode.startswith("Add new"):
+        from flows.ct_modality_price_review import render_ct_modality_price_review
+        render_ct_modality_price_review(client, force_action="add_option")
         return
 
     # ── Audit all ─────────────────────────────────────────────────────────────
