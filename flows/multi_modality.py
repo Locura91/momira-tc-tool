@@ -252,8 +252,6 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                                   "End Date": _to_date(entry.get("endDate")), "Single": _amt("singlePrice"),
                                   "Double": _amt("doublePrice"), "Triple": _amt("triplePrice"), "Quadruple": _amt("quadruplePrice")})
         price_df = pd.DataFrame(price_df_rows)
-        for _dc in ("Start Date", "End Date"):
-            price_df[_dc] = pd.to_datetime(price_df[_dc], errors="coerce")
 
         def _save_mm_price_list(edited_df, data=data, currency=currency):
             def _row_to_entry(row):

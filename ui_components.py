@@ -157,7 +157,15 @@ def editable_table(label, df, edit_key, on_save, num_rows="dynamic", column_conf
         tcol, bcol = st.columns([12, 1])
         with tcol:
             st.markdown(f"**{label}**")
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            # Format datetime.date objects as DD/MM/YYYY for the read-only view
+            from datetime import date as _date_type
+            display_df = df.copy()
+            for col in display_df.columns:
+                if display_df[col].dtype == object:
+                    display_df[col] = display_df[col].apply(
+                        lambda v: f"{v.day:02d}/{v.month:02d}/{v.year:04d}" if isinstance(v, _date_type) else v
+                    )
+            st.dataframe(display_df, use_container_width=True, hide_index=True)
         with bcol:
             st.write("")
             if st.button("✏️", key=f"pencil_table_{edit_key}", help=f"Edit {label}"):
