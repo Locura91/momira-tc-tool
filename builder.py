@@ -1681,7 +1681,8 @@ def sold_occupancies(price_list):
 # and triple is max 2 child - only if not different stated." Quadruple has no stated house default -
 # left at 0 (matches the one real example seen: RAK-2/StandardPrivate's own Quadruple bracket showed
 # "Max quadruple extra child" = 0 in Travel Compositor's screen).
-_EXTRA_CHILD_HOUSE_DEFAULTS = {"singlePrice": 1, "doublePrice": 2, "triplePrice": 2, "quadruplePrice": 0}
+# CONFIRMED (product owner, 2026-12-01): single=1, double=1, triple=0, quadruple=0
+_EXTRA_CHILD_HOUSE_DEFAULTS = {"singlePrice": 1, "doublePrice": 1, "triplePrice": 0, "quadruplePrice": 0}
 _EXTRA_CHILD_OVERRIDE_KEYS = {"singlePrice": "single", "doublePrice": "double",
                               "triplePrice": "triple", "quadruplePrice": "quadruple"}
 
