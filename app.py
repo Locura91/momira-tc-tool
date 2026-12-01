@@ -3398,7 +3398,7 @@ if st.session_state.extracted:
     if st.session_state.payloads:
         payloads = st.session_state.payloads
 
-        st.header("Step 6 — Payload Preview" if is_option_only else "Step 6 — Destination Resolution & Payload Preview")
+        st.header("Step 6 — Payload Preview & Publish" if is_option_only else "Step 6 — Destination Resolution, Payload Preview & Publish")
 
         render_modalities_review(
             "tour", modality_code, "Base Modality", data,
@@ -3499,12 +3499,16 @@ if st.session_state.extracted:
                     st.json(payloads["tour_option_payload"])
 
         # ----------------------------------------------------------------------
-        # STEP 7: Publish
+        # Publish (was Step 7, now part of Step 6)
         # ----------------------------------------------------------------------
-        st.header("Step 7 — Publish")
+        st.subheader("Publish")
 
         creating_new_tour = publish_action == "Create a brand-new tour (+ first option)"
-        target_tour_code = payloads["main_tour_code"] if creating_new_tour else existing_tour_code
+        # For add/update actions: prefer the code that actually worked during the Step 3 fetch
+        # (working_tour_code) over what the user typed (existing_tour_code), because TC may only
+        # recognise one variant (e.g. CLOSEDTOUR-445830 but not KCH-1, or vice versa).
+        _working = st.session_state.get("working_tour_code")
+        target_tour_code = payloads["main_tour_code"] if creating_new_tour else (_working or existing_tour_code)
         missing_existing_code = not creating_new_tour and not existing_tour_code
         # CONFIRMED BUG FIX (audit CRITICAL #3, 2026-09-01): must match the tour actually being
         # published, not just be present - see fetched_tour_matches_code()'s docstring.
