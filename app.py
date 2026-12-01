@@ -1888,10 +1888,15 @@ else:
                       "numeric ID belongs to a real Momira_ supplier.")
             supplier_id_choice = st.text_input("Supplier ID (numeric)", value="")
 
-    if st.button("➡️ Continue to Step 3", type="primary", disabled=not supplier_id_choice):
+    _btn_label = "➡️ Go to Price Audit" if action_key == "price_audit" else "➡️ Continue to Step 3"
+    if st.button(_btn_label, type="primary", disabled=not supplier_id_choice):
         st.session_state.cfg_action = action_key
         st.session_state.cfg_supplier_id = supplier_id_choice
         st.session_state.step1_confirmed = True
+        if action_key == "price_audit":
+            # Jump directly into the ClosedTour audit, bypassing Steps 3+
+            st.session_state.product_type = UPDATE_REFRESH_CHOICE
+            st.session_state["pa_ptype"] = "ClosedTour"
         st.rerun()
 
     st.stop()

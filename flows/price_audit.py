@@ -29,10 +29,16 @@ def render_price_audit_flow(client):
         st.session_state.product_type = None
         st.rerun()
 
-    product_type = st.selectbox(
-        "What do you want to audit?",
-        ["Transfer", "Transport", "Ticket", "ClosedTour"],
-        key=f"{_KEY}ptype")
+    _preset_ptype = st.session_state.get(f"{_KEY}ptype")
+    if _preset_ptype:
+        product_type = _preset_ptype
+        st.info(f"Auditing: **{product_type}**")
+    else:
+        product_type = st.selectbox(
+            "What do you want to audit?",
+            ["Transfer", "Transport", "Ticket", "ClosedTour"],
+            key=f"{_KEY}ptype",
+        )
 
     st.divider()
 

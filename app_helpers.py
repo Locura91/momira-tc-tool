@@ -240,17 +240,20 @@ TICKET_ACTION_FIELDS = {
 
 
 ACTION_LABELS = {
-    "create": "1: Create new ClosedTour + 1 Modality",
-    "add_option": "Add a new price season / option",
+    "create": "Create a new ClosedTour (+ 1 or more modalities)",
+    "add_option": "Add a new modality / price season to an existing ClosedTour",
+    "price_audit": "Price audit — review & update prices for existing modalities",
     "update_tour": "Review & update tour information",
     "update_option": "Review & update prices",
 }
 
 
-CLOSEDTOUR_CREATE_ACTION_KEYS = ("create", "add_option")
+CLOSEDTOUR_CREATE_ACTION_KEYS = ("create", "add_option", "price_audit")
 
 
 ACTION_FIELDS = {
+    # price_audit bypasses Step 3 entirely and goes straight to the audit flow.
+    "price_audit": [],
     # NOTE: "create" deliberately does NOT include "modality_code" - Step 4's
     # queue-based flow (render_multi_tour_flow / the "Set up this tour" screen)
     # collects the Modality Code per tour there instead, right next to the Tour
