@@ -399,13 +399,8 @@ def render_ct_modality_price_review(client, force_action=None):
                         # singlePrice = doublePrice × minPax (always computed, never from document)
                         _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
                         _merged_price["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2), "currencyCode": currency}
-                        # Fill missing triple/quad from doublePrice (CLAUDE.md default: quad = double)
-                        _tp = (_merged_price.get("triplePrice") or {}).get("amount") or 0.0
-                        if _tp == 0.0:
-                            _merged_price["triplePrice"] = {"amount": _dp, "currencyCode": currency}
-                        _qp = (_merged_price.get("quadruplePrice") or {}).get("amount") or 0.0
-                        if _qp == 0.0:
-                            _merged_price["quadruplePrice"] = {"amount": _dp, "currencyCode": currency}
+                        # Do NOT auto-fill missing triple/quad — leave as 0 so the human sees
+                        # what the AI actually found. Auto-fill would silently copy wrong prices.
                         ai_pl.append({"startDate": _sd, "endDate": _ed, "name": _season_name, "price": _merged_price})
                     else:
                         # No pax tiers: keep rows as-is (normal occupancy or duration duplicate)
@@ -426,11 +421,12 @@ def render_ct_modality_price_review(client, force_action=None):
                             ai_pl.append(_rows[0])
 
                 if _collapsed_note:
-                    st.info(
-                        f"ℹ️ **Pax-tier mapping applied**: document prices by group size are mapped "
-                        f"to occupancy slots — 2-pax → Double, 3-pax → Triple, 4-pax → Quadruple. "
-                        f"Single = Double × {min_pax} (minPax={min_pax}). "
-                        f"Verify Triple and Quadruple prices match the document."
+                    st.warning(
+                        f"⚠️ **Pax-tier mapping applied** — document prices by group size mapped to occupancy slots:\n\n"
+                        f"- 2-pax → **Double**, 3-pax → **Triple**, 4-pax → **Quadruple**\n"
+                        f"- Single = Double × {min_pax} (minPax={min_pax})\n\n"
+                        f"**Check all prices below against the document** — the AI sometimes only fills one slot. "
+                        f"Any slot showing 0 must be filled in manually."
                     )
                 if _dup_removed:
                     st.warning(

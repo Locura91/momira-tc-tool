@@ -584,10 +584,7 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
                             _dp = (_merged.get("doublePrice") or {}).get("amount") or 0.0
                             _merged["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2),
                                                        "currencyCode": currency}
-                            if not (_merged.get("triplePrice") or {}).get("amount"):
-                                _merged["triplePrice"] = {"amount": _dp, "currencyCode": currency}
-                            if not (_merged.get("quadruplePrice") or {}).get("amount"):
-                                _merged["quadruplePrice"] = {"amount": _dp, "currencyCode": currency}
+                            # Do not auto-fill triple/quad — leave 0 so human sees what AI found
                             ai_pl.append({"startDate": _sd, "endDate": _ed,
                                           "name": f"{_sd}–{_ed}", "price": _merged})
                         else:
