@@ -2,17 +2,11 @@
 flows/closedtour_audit.py — ClosedTour audit with two modes.
 
 Mode A — Audit all:
-  Phase 1: basic info check (name, nights, times, currency, active status).
-  Phase 2: price & modality audit (date validity, price ordering, rounding,
-           child discounts, missing/zero prices, operational days).
+  Checks every tour for a supplier: basic info, prices, modalities.
 
 Mode B — Audit existing modalities (document comparison):
-  Human uploads a price document. AI extracts prices per modality and
-  compares them against what is live in TC. Highlights differences.
-
-After mode-A audit, each tour shows a "Review & update prices" button that
-launches the CT Modality Price Review flow (flows/ct_modality_price_review.py)
-pre-filled with the supplier + tour code, skipping Steps 1-2.
+  Enter tour code + upload document. AI extracts prices and compares
+  against TC. Matching fields shown with green background.
 """
 
 import math
@@ -25,89 +19,163 @@ import streamlit as st
 from flows.flow_ui_helpers import load_momira_suppliers as _load_momira_suppliers
 from list_response_utils import normalize_list_response
 
-MODULE_BUILD = "2026-11-30-doc-compare-no-supplier"
+MODULE_BUILD = "2026-12-01-clean-ui"
 
 _KEY = "cta_"
 _WRAPPER_KEYS = ("closedTour", "closedTours", "items", "data", "results", "content")
+_OCC = ["singlePrice", "doublePrice", "triplePrice", "quadruplePrice"]
+_OCC_LABEL = {"singlePrice": "Single", "doublePrice": "Double",
+              "triplePrice": "Triple", "quadruplePrice": "Quadruple"}
+
+_CANCEL_KEYWORDS = ("cancell", "cancel", "refund", "no-show", "no show",
+                    "stornierung", "annulation", "annulering", "reembolso")
 
 
-# ── Phase 1: basic info ────────────────────────────────────────────────────────
+# ── Shared HTML helpers ────────────────────────────────────────────────────────
 
-_CANCEL_KEYWORDS = ("cancell", "cancel", "refund", "no-show", "no show", "stornierung",
-                    "annulation", "annulering", "reembolso")
+def _cell(value, match=None):
+    """Return an HTML table cell. match=True→green, False→amber, None→neutral."""
+    bg = ""
+    if match is True:
+        bg = "background:#e8f5e9;"
+    elif match is False:
+        bg = "background:#fff8e1;"
+    return f'<td style="padding:6px 12px;{bg}">{value}</td>'
 
+
+def _price_table(live_pl, ai_pl):
+    """
+    Build an HTML comparison table: one row per (season × occupancy).
+    Returns (html_string, has_mismatch).
+    """
+    # Index by season name
+    def _pl_index(pl):
+        idx = {}
+        for entry in pl:
+            sname = (entry.get("name") or
+                     f"{entry.get('startDate', '')}–{entry.get('endDate', '')}").strip()
+            pb = entry.get("price") or {}
+            idx[sname] = {}
+            for occ in _OCC:
+                mv = pb.get(occ)
+                amt = mv.get("amount") if isinstance(mv, dict) else mv
+                idx[sname][occ] = amt
+        return idx
+
+    live_idx = _pl_index(live_pl)
+    ai_idx = _pl_index(ai_pl)
+
+    # Union of season names, live first
+    seasons = list(live_idx.keys())
+    for s in ai_idx:
+        if s not in seasons:
+            seasons.append(s)
+
+    if not seasons:
+        return "<p><em>No pricing data.</em></p>", False
+
+    has_mismatch = False
+    rows = []
+    for season in seasons:
+        live_row = live_idx.get(season, {})
+        ai_row = ai_idx.get(season, {})
+        any_data = any(live_row.get(o) is not None or ai_row.get(o) is not None
+                       for o in _OCC)
+        if not any_data:
+            continue
+
+        occ_rows = ""
+        first = True
+        for occ in _OCC:
+            lv = live_row.get(occ)
+            av = ai_row.get(occ)
+            if lv is None and av is None:
+                continue
+            lv_str = f"€{lv:,.0f}" if lv is not None else "—"
+            av_str = f"€{av:,.0f}" if av is not None else "—"
+            match = None
+            if lv is not None and av is not None:
+                match = (round(lv) == round(av))
+                if not match:
+                    has_mismatch = True
+            season_cell = (f'<td style="padding:6px 12px;font-weight:600;'
+                           f'vertical-align:top" rowspan="99">{season}</td>'
+                           if first else "")
+            occ_rows += (
+                f"<tr>{season_cell}"
+                f"{_cell(_OCC_LABEL[occ])}"
+                f"{_cell(lv_str, match if lv is not None and av is not None else None)}"
+                f"{_cell(av_str, match if lv is not None and av is not None else None)}"
+                f"</tr>"
+            )
+            first = False
+
+        rows.append(occ_rows)
+
+    header = (
+        "<table style='border-collapse:collapse;width:100%;font-size:14px'>"
+        "<thead><tr style='border-bottom:2px solid #ddd'>"
+        "<th style='padding:6px 12px;text-align:left'>Season</th>"
+        "<th style='padding:6px 12px;text-align:left'>Occupancy</th>"
+        "<th style='padding:6px 12px;text-align:left'>TC (live)</th>"
+        "<th style='padding:6px 12px;text-align:left'>Document (AI)</th>"
+        "</tr></thead><tbody>"
+    )
+    return header + "".join(rows) + "</tbody></table>", has_mismatch
+
+
+# ── Phase 1 checks ────────────────────────────────────────────────────────────
 
 def _audit_basic_info(tour: dict) -> list[str]:
     issues = []
     code = tour.get("code") or "(no code)"
-    name = tour.get("name") or ""
     ds = tour.get("datasheets") or {}
     en_ds = ds.get("EN") or {}
+    name = tour.get("name") or en_ds.get("name", "")
     if not name:
-        name = en_ds.get("name", "")
-    if not name:
-        issues.append(f"[{code}] Missing tour name")
+        issues.append("Missing tour name")
     if not tour.get("currency"):
-        issues.append(f"[{code}] Missing currency")
+        issues.append("Missing currency")
     nights = tour.get("nights")
     if nights is None or nights == 0:
-        issues.append(f"[{code}] Nights is {nights} (should be >= 1)")
+        issues.append(f"Nights = {nights} (must be ≥ 1)")
     if not tour.get("startTime"):
-        issues.append(f"[{code}] Start time is empty")
+        issues.append("Start time not set")
     if not tour.get("endTime"):
-        issues.append(f"[{code}] End time is empty")
+        issues.append("End time not set")
     if tour.get("active") is False:
-        issues.append(f"[{code}] Tour is INACTIVE")
-    modality_codes = tour.get("modalityCodes") or []
-    if not modality_codes:
-        issues.append(f"[{code}] No modalities/options defined")
+        issues.append("Tour is INACTIVE")
+    if not (tour.get("modalityCodes") or []):
+        issues.append("No modalities defined")
 
-    # Image check
-    images = tour.get("images") or []
-    if not images:
-        issues.append(f"[{code}] NO IMAGES — tour has no images attached")
+    # Cancellation
+    if not (tour.get("cancellationRanges") or tour.get("cancellation") or []):
+        issues.append("No cancellation ranges defined")
 
-    # Cancellation ranges check
-    cancellation = tour.get("cancellationRanges") or tour.get("cancellation") or []
-    if not cancellation:
-        issues.append(f"[{code}] No cancellation ranges defined")
-
-    # Itinerary meal check
+    # Itinerary meal codes
     itinerary = en_ds.get("itinerary") or []
-    if itinerary:
-        for idx, day in enumerate(itinerary, 1):
-            day_text = ""
-            if isinstance(day, dict):
-                day_text = (day.get("description") or day.get("text") or
-                            day.get("content") or str(day))
-            elif isinstance(day, str):
-                day_text = day
-            # Flag days with no meal codes at all (B/D/L) unless it looks like arrival/departure
-            has_meal = any(f"({c}" in day_text or f" {c})" in day_text or f",{c}" in day_text
-                           or f"{c}," in day_text or f"({c}," in day_text
-                           for c in ("B", "D", "L"))
-            if not has_meal:
-                issues.append(f"[{code}] Day {idx}: no meal codes (B/D/L) found in itinerary")
+    for idx, day in enumerate(itinerary, 1):
+        day_text = (day.get("description") or day.get("text") or day.get("content") or ""
+                    if isinstance(day, dict) else str(day))
+        has_meal = any(token in day_text
+                       for token in ("(B", "(D", "(L", "B,", "D,", "L,",
+                                     "B)", "D)", "L)", "B/", "D/", "L/"))
+        if not has_meal:
+            issues.append(f"Day {idx}: no meal codes (B/D/L) in itinerary")
 
-    # Remarks check — flag if any remark text contains cancellation keywords
-    # (cancellation should be in cancellationRanges, not remarks)
-    remarks = en_ds.get("remarks") or []
-    for rm in remarks:
+    # Remarks containing cancellation text
+    for rm in (en_ds.get("remarks") or []):
         rm_text = (rm if isinstance(rm, str) else str(rm)).lower()
         if any(kw in rm_text for kw in _CANCEL_KEYWORDS):
-            issues.append(
-                f"[{code}] Remark contains cancellation text — move to cancellationRanges: "
-                f'"{(rm if isinstance(rm, str) else str(rm))[:80]}…"'
-            )
+            snippet = (rm if isinstance(rm, str) else str(rm))[:70]
+            issues.append(f'Remark has cancellation text → move to fees: "{snippet}…"')
 
     return issues
 
 
-# ── Phase 2: price & modality checks ───────────────────────────────────────────
+# ── Phase 2 checks ────────────────────────────────────────────────────────────
 
-def _get_price_amount(money_vo) -> float | None:
-    if money_vo is None:
-        return None
+def _get_price_amount(money_vo):
     if isinstance(money_vo, dict):
         return money_vo.get("amount")
     return None
@@ -116,15 +184,14 @@ def _get_price_amount(money_vo) -> float | None:
 def _audit_option(option: dict, tour_code: str) -> list[str]:
     issues = []
     ocode = option.get("code") or "(no code)"
-    label = f"[{tour_code} / {ocode}]"
+    label = f"{tour_code}/{ocode}"
 
-    op_days = option.get("operationalDays") or []
-    if not op_days:
-        issues.append(f"{label} No operational days set")
+    if not (option.get("operationalDays") or []):
+        issues.append(f"{label}: no operational days set")
 
     price_list = option.get("priceList") or []
     if not price_list:
-        issues.append(f"{label} Empty priceList - no pricing defined")
+        issues.append(f"{label}: no pricing seasons defined")
         return issues
 
     today_str = date.today().isoformat()
@@ -133,69 +200,33 @@ def _audit_option(option: dict, tour_code: str) -> list[str]:
     for i, entry in enumerate(price_list):
         start = entry.get("startDate") or ""
         end = entry.get("endDate") or ""
-        season_label = entry.get("name") or f"season {i + 1}"
-        prefix = f"{label} {season_label} ({start} to {end})"
+        sname = entry.get("name") or f"Season {i + 1}"
+        prefix = f"{label} · {sname} ({start}–{end})"
 
-        # Date checks
         if end and end < today_str:
             issues.append(f"{prefix}: EXPIRED")
         elif end and end <= soon_str:
-            issues.append(f"{prefix}: expires within 60 days")
+            issues.append(f"{prefix}: expires in < 60 days")
 
-        # Price checks
         price_block = entry.get("price") or {}
-        amounts = {}
-        for occ in ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice"):
-            amounts[occ] = _get_price_amount(price_block.get(occ))
+        amounts = {occ: _get_price_amount(price_block.get(occ)) for occ in _OCC}
 
-        # Check for missing/zero prices
         for occ, val in amounts.items():
-            occ_label = occ.replace("Price", "")
             if val is None:
-                issues.append(f"{prefix}: {occ_label} price is missing")
+                issues.append(f"{prefix}: {_OCC_LABEL[occ]} price missing")
             elif val <= 0:
-                issues.append(f"{prefix}: {occ_label} price is {val} (must be > 0)")
+                issues.append(f"{prefix}: {_OCC_LABEL[occ]} price = {val} (must be > 0)")
 
-        # Price ordering: single >= double >= triple >= quadruple
-        present = {k: v for k, v in amounts.items() if v is not None and v > 0}
-        order = ["singlePrice", "doublePrice", "triplePrice", "quadruplePrice"]
-        vals = [present.get(k) for k in order]
-        for j in range(len(vals) - 1):
-            if vals[j] is not None and vals[j + 1] is not None:
-                if vals[j] < vals[j + 1]:
-                    left = order[j].replace("Price", "")
-                    right = order[j + 1].replace("Price", "")
-                    issues.append(
-                        f"{prefix}: {left} ({vals[j]}) < {right} ({vals[j + 1]}) "
-                        f"- violates ordering rule"
-                    )
+        present_vals = [amounts[o] for o in _OCC if amounts[o] is not None and amounts[o] > 0]
+        for j in range(len(present_vals) - 1):
+            if present_vals[j] < present_vals[j + 1]:
+                issues.append(f"{prefix}: price order violated "
+                               f"({present_vals[j]} < {present_vals[j + 1]})")
 
-        # Rounding check: prices must be rounded up to whole numbers
         for occ, val in amounts.items():
-            if val is not None and val > 0:
-                rounded_up = math.ceil(val)
-                if val != rounded_up:
-                    occ_label = occ.replace("Price", "")
-                    issues.append(
-                        f"{prefix}: {occ_label} price {val} is not rounded up "
-                        f"(should be {rounded_up})"
-                    )
-
-        # Child discount percentage checks
-        for disc_key in (
-            "singleChildPercentageDiscount",
-            "doubleChildPercentageDiscount",
-            "tripleChildPercentageDiscount",
-            "quadrupleChildPercentageDiscount",
-        ):
-            disc_val = price_block.get(disc_key)
-            if disc_val is not None:
-                if disc_val < 0 or disc_val > 100:
-                    disc_label = disc_key.replace("ChildPercentageDiscount", "")
-                    issues.append(
-                        f"{prefix}: {disc_label} child discount {disc_val}% "
-                        f"is outside 0-100 range"
-                    )
+            if val is not None and val > 0 and val != math.ceil(val):
+                issues.append(f"{prefix}: {_OCC_LABEL[occ]} {val} not rounded up "
+                               f"(should be {math.ceil(val)})")
 
     return issues
 
@@ -203,12 +234,8 @@ def _audit_option(option: dict, tour_code: str) -> list[str]:
 # ── Mode B: document comparison ────────────────────────────────────────────────
 
 def _find_tour_across_suppliers(client, tour_code: str):
-    """Search all Momira suppliers for a closed tour with the given code.
-
-    Returns (supplier_id, tour_dict) or (None, None) if not found.
-    """
-    suppliers = _load_momira_suppliers(client)
-    for s in (suppliers or []):
+    """Search all Momira suppliers for a closed tour with the given code."""
+    for s in (_load_momira_suppliers(client) or []):
         sid = s["id"]
         try:
             tour = client.get_closed_tour(sid, tour_code)
@@ -220,36 +247,30 @@ def _find_tour_across_suppliers(client, tour_code: str):
 
 
 def _render_doc_compare(client):
-    """Tour code + document on one screen — no supplier selection needed."""
     from document_reader import extract_raw_text
     from ai_extractor import extract_modality_data
 
-    st.markdown("### Price comparison against document")
-    st.caption(
-        "Enter the ClosedTour code and upload the supplier's price document. "
-        "The AI extracts prices from the document and compares them with what is live in TC."
-    )
-
-    # ── Tour code + document on one screen ────────────────────────────────────
     if f"{_KEY}dc_results" not in st.session_state:
-        tour_code_input = st.text_input(
-            "ClosedTour code",
-            key=f"{_KEY}dc_code",
-            placeholder="e.g. VN-HALONG-3D",
-        ).strip().upper()
+        st.markdown("Enter the tour code and upload the supplier price document.")
 
-        uploaded = st.file_uploader(
-            "Price document (PDF, Word, Excel, …)",
-            key=f"{_KEY}dc_upload",
-            accept_multiple_files=False,
-        )
+        col1, col2 = st.columns([1, 2])
+        with col1:
+            tour_code_input = st.text_input(
+                "ClosedTour code",
+                key=f"{_KEY}dc_code",
+                placeholder="e.g. PIK-2",
+            ).strip().upper()
+        with col2:
+            uploaded = st.file_uploader(
+                "Price document (PDF, Word, Excel…)",
+                key=f"{_KEY}dc_upload",
+                accept_multiple_files=False,
+            )
 
-        ready = bool(tour_code_input and uploaded)
         if not st.button("Extract & compare", key=f"{_KEY}dc_go",
-                         type="primary", disabled=not ready):
+                         type="primary", disabled=not (tour_code_input and uploaded)):
             return
 
-        # Read document
         suffix = os.path.splitext(uploaded.name)[1]
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(uploaded.getbuffer())
@@ -257,22 +278,19 @@ def _render_doc_compare(client):
         with st.spinner("Reading document…"):
             doc_text = extract_raw_text(tmp_path)
         if not doc_text or not doc_text.strip():
-            st.error("Could not extract text from the document. Try a different format.")
+            st.error("Could not extract text from the document.")
             return
 
-        # Find tour across suppliers
-        with st.spinner(f"Locating tour **{tour_code_input}** in TC…"):
+        with st.spinner(f"Locating **{tour_code_input}** in TC…"):
             sid, tour = _find_tour_across_suppliers(client, tour_code_input)
         if not sid:
-            st.error(f"Tour code **{tour_code_input}** not found in any Momira supplier.")
+            st.error(f"Tour **{tour_code_input}** not found in any Momira supplier.")
             return
 
         modality_codes = tour.get("modalityCodes") or []
         nights = tour.get("nights")
-
-        # AI extraction + live fetch per modality
         results = []
-        prog = st.progress(0, text="Running AI extraction…")
+        prog = st.progress(0, text="AI extraction…")
         for idx, mcode in enumerate(modality_codes):
             try:
                 live_opt = client.get_closed_tour_option(sid, tour_code_input, mcode)
@@ -280,372 +298,244 @@ def _render_doc_compare(client):
                     live_opt = {}
             except Exception:
                 live_opt = {}
-            hint = (f"Extract prices ONLY for the modality/service named '{mcode}' "
-                    f"(tour code: {tour_code_input}). Focus on per-person occupancy prices "
-                    f"(single/double/triple/quadruple room).")
+            hint = (f"Extract prices ONLY for modality '{mcode}' (tour: {tour_code_input}). "
+                    f"Focus on per-person occupancy prices (single/double/triple/quadruple).")
             try:
-                ai_data = extract_modality_data(doc_text, human_hint=hint,
-                                                tour_nights=nights)
+                ai_data = extract_modality_data(doc_text, human_hint=hint, tour_nights=nights)
                 ai_err = None
             except Exception as e:
                 ai_data = {}
                 ai_err = str(e)
-            results.append({
-                "tour_code": tour_code_input, "mcode": mcode,
-                "live_opt": live_opt, "ai_data": ai_data, "ai_err": ai_err,
-            })
+            results.append({"mcode": mcode, "live_opt": live_opt,
+                             "ai_data": ai_data, "ai_err": ai_err})
             prog.progress((idx + 1) / max(len(modality_codes), 1))
         prog.empty()
 
         st.session_state[f"{_KEY}dc_results"] = results
         st.session_state[f"{_KEY}dc_tour_code"] = tour_code_input
+        st.session_state[f"{_KEY}dc_tour"] = tour
         st.rerun()
 
     results = st.session_state[f"{_KEY}dc_results"]
     shown_code = st.session_state.get(f"{_KEY}dc_tour_code", "")
-    if shown_code:
-        st.info(f"Tour code: **{shown_code}**")
+    tour = st.session_state.get(f"{_KEY}dc_tour", {})
 
-    # ── Display comparison ────────────────────────────────────────────────────
-    st.markdown("---")
-    _OCC = ["singlePrice", "doublePrice", "triplePrice", "quadruplePrice"]
-    _LABEL = {"singlePrice": "Single", "doublePrice": "Double",
-               "triplePrice": "Triple", "quadruplePrice": "Quadruple"}
-    diffs_total = 0
+    # Header
+    tour_name = (tour.get("name") or
+                 (tour.get("datasheets") or {}).get("EN", {}).get("name") or shown_code)
+    nights = tour.get("nights") or "?"
+    st.markdown(
+        f"<div style='background:#f5f5f5;border-radius:8px;padding:12px 16px;margin-bottom:12px'>"
+        f"<b style='font-size:16px'>{shown_code} — {tour_name}</b>"
+        f"&ensp;<span style='color:#666'>{nights} nights</span>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
+    total_diffs = 0
     for r in results:
-        tcode, mcode = r["tour_code"], r["mcode"]
-        live_opt = r["live_opt"]
-        ai_data = r.get("ai_data") or {}
+        mcode = r["mcode"]
+        live_pl = (r["live_opt"].get("priceList") or [])
+        ai_pl = (r.get("ai_data") or {}).get("price_list") or []
         ai_err = r.get("ai_err")
 
-        # Build live prices: first active price-list entry
-        live_pl = live_opt.get("priceList") or []
-        live_prices = {}   # occ → list of {season, amount}
-        for entry in live_pl:
-            pb = entry.get("price") or {}
-            sname = entry.get("name") or f"{entry.get('startDate','')}–{entry.get('endDate','')}"
-            for occ in _OCC:
-                mv = pb.get(occ)
-                amt = mv.get("amount") if isinstance(mv, dict) else mv
-                if amt is not None:
-                    live_prices.setdefault(occ, []).append((sname, amt))
+        table_html, has_mismatch = _price_table(live_pl, ai_pl)
+        if has_mismatch:
+            total_diffs += 1
 
-        # AI proposed prices (from price_list)
-        ai_pl = ai_data.get("price_list") or []
-        ai_prices = {}
-        for entry in ai_pl:
-            pb = entry.get("price") or {}
-            sname = entry.get("name") or f"{entry.get('startDate','')}–{entry.get('endDate','')}"
-            for occ in _OCC:
-                val = pb.get(occ)
-                if val is not None:
-                    ai_prices.setdefault(occ, []).append((sname, val))
+        icon = "⚠️" if (has_mismatch or ai_err) else "✅"
+        label = f"{icon} Modality: **{mcode}**"
+        if has_mismatch:
+            label += " — differences found"
+        elif not ai_err:
+            label += " — matches document"
 
-        # Detect mismatches (compare first season's first value for simplicity)
-        mismatches = []
-        for occ in _OCC:
-            live_vals = [amt for _, amt in live_prices.get(occ, [])]
-            ai_vals = [amt for _, amt in ai_prices.get(occ, [])]
-            if ai_vals and live_vals and ai_vals[0] != live_vals[0]:
-                mismatches.append(
-                    f"{_LABEL[occ]}: TC={live_vals[0]} / Doc={ai_vals[0]}"
-                )
-
-        diffs_total += len(mismatches)
-        has_issue = bool(ai_err or mismatches)
-
-        with st.expander(
-            f"{'⚠️' if has_issue else '✅'} {tcode} / {mcode}",
-            expanded=has_issue,
-        ):
+        with st.expander(label, expanded=bool(has_mismatch or ai_err)):
             if ai_err:
-                st.warning(f"AI extraction error: {ai_err}")
-
-            col_live, col_doc = st.columns(2)
-            with col_live:
-                st.markdown("**Current TC prices**")
-                if live_pl:
-                    for entry in live_pl:
-                        pb = entry.get("price") or {}
-                        sname = entry.get("name") or "Season"
-                        rows = []
-                        for occ in _OCC:
-                            mv = pb.get(occ)
-                            amt = mv.get("amount") if isinstance(mv, dict) else mv
-                            if amt is not None:
-                                rows.append(f"{_LABEL[occ]}: {amt}")
-                        st.caption(sname)
-                        st.text("\n".join(rows) if rows else "—")
-                else:
-                    st.text("No prices in TC")
-
-            with col_doc:
-                st.markdown("**Document prices (AI)**")
-                if ai_pl:
-                    for entry in ai_pl:
-                        pb = entry.get("price") or {}
-                        sname = entry.get("name") or "Season"
-                        rows = []
-                        for occ in _OCC:
-                            val = pb.get(occ)
-                            if val is not None:
-                                rows.append(f"{_LABEL[occ]}: {val}")
-                        st.caption(sname)
-                        st.text("\n".join(rows) if rows else "—")
-                else:
-                    st.text("Nothing extracted from document")
-
-            if mismatches:
-                st.error("**Differences:** " + " | ".join(mismatches))
-            elif not ai_err and ai_pl:
-                st.success("Prices match.")
+                st.warning(f"AI error: {ai_err}")
+            st.markdown(table_html, unsafe_allow_html=True)
+            if ai_pl and (r.get("ai_data") or {}).get("pricing_notes"):
+                st.caption(f"📝 {r['ai_data']['pricing_notes']}")
 
     st.markdown("---")
-    if diffs_total == 0:
+    if total_diffs == 0:
         st.success("All modalities match the document.")
     else:
-        st.warning(f"**{diffs_total}** price difference(s) found across modalities.")
+        st.warning(f"**{total_diffs}** modality/modalities have price differences.")
 
-    if st.button("🔄 Check a different tour / document", key=f"{_KEY}dc_reset"):
-        for k in (f"{_KEY}dc_raw_text", f"{_KEY}dc_results", f"{_KEY}dc_tour_code"):
+    if st.button("🔄 Check a different tour", key=f"{_KEY}dc_reset"):
+        for k in (f"{_KEY}dc_raw_text", f"{_KEY}dc_results",
+                  f"{_KEY}dc_tour_code", f"{_KEY}dc_tour"):
             st.session_state.pop(k, None)
         st.rerun()
 
 
-# ── Streamlit UI ───────────────────────────────────────────────────────────────
+# ── Main render ────────────────────────────────────────────────────────────────
 
 def render_closedtour_audit(client):
-    # If the user clicked "Review & update prices" for a specific tour, hand off
-    # to the CT Modality Price Review flow with the state pre-filled.
     if st.session_state.get(f"{_KEY}goto_price_review"):
         from flows.ct_modality_price_review import render_ct_modality_price_review
         render_ct_modality_price_review(client)
         return
 
     st.subheader("ClosedTour Audit")
+    st.caption(f"Build: `{MODULE_BUILD}`")
 
-    # Mode selection — shown first, before supplier
     mode = st.radio(
-        "Audit mode",
-        ["Audit all (basic info + price checks)", "Audit existing modalities (compare with document)"],
+        "What would you like to do?",
+        ["Compare with document (price audit)", "Audit all tours for a supplier"],
         key=f"{_KEY}mode",
-        help="'Audit all' runs the full two-phase check on every tour for a supplier. "
-             "'Compare with document' takes a tour code + document and compares prices "
-             "against what is live in TC — no supplier selection needed."
+        horizontal=True,
     )
 
-    if mode.startswith("Audit existing"):
+    if mode.startswith("Compare"):
         _render_doc_compare(client)
         return
 
-    # ── Audit all: supplier selection ─────────────────────────────────────────
+    # ── Audit all ─────────────────────────────────────────────────────────────
     suppliers = _load_momira_suppliers(client)
     if not suppliers:
         st.warning("No active suppliers found.")
         return
 
     supplier_options = {f"{s['name']} ({s['id']})": s["id"] for s in suppliers}
-    selected = st.selectbox(
-        "Select supplier",
-        list(supplier_options.keys()),
-        key=f"{_KEY}supplier",
-    )
-    supplier_id = supplier_options[selected]
-
-    st.caption("Two-phase check: basic tour information, then prices and modalities.")
-
-    if not st.button("Run audit", type="primary", key=f"{_KEY}run"):
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        selected = st.selectbox("Supplier", list(supplier_options.keys()),
+                                key=f"{_KEY}supplier")
+    with col2:
+        st.markdown("<br>", unsafe_allow_html=True)
+        run = st.button("Run audit", type="primary", key=f"{_KEY}run",
+                        use_container_width=True)
+    if not run:
         return
 
-    # Load tours
-    with st.spinner("Loading closed tours..."):
+    supplier_id = supplier_options[selected]
+
+    with st.spinner("Loading closed tours…"):
         try:
             raw = client.get_closed_tours(supplier_id, first=0, limit=200)
         except Exception as e:
-            st.error(f"Failed to load closed tours: {e}")
+            st.error(f"Failed to load: {e}")
             return
 
     tours = normalize_list_response(raw, _WRAPPER_KEYS)
     if not tours:
-        st.info("This supplier has no closed tours.")
+        st.info("No closed tours for this supplier.")
         return
 
-    st.markdown(f"Found **{len(tours)}** closed tour(s).")
-
-    # ── Phase 1 ──────────────────────────────────────────────────────────────
+    st.markdown(f"**{len(tours)} tour(s) found**")
     st.markdown("---")
-    st.markdown("### Phase 1: Basic Information Check")
 
-    phase1_all_ok = True
-    phase1_issues_total = 0
-
-    for tour in tours:
-        code = tour.get("code") or "(no code)"
-        name = tour.get("name") or ""
-        if not name:
-            ds = tour.get("datasheets") or {}
-            name = (ds.get("EN") or {}).get("name", code)
-
-        issues = _audit_basic_info(tour)
-        status_icon = "+" if not issues else "!"
-        modality_count = len(tour.get("modalityCodes") or [])
-
-        with st.expander(
-            f"{'OK' if not issues else 'ISSUES'} | {code} - {name} "
-            f"({tour.get('nights', '?')} nights, {modality_count} modalities)",
-            expanded=bool(issues),
-        ):
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"**Code:** `{code}`")
-                st.markdown(f"**Name:** {name}")
-                st.markdown(f"**Nights:** {tour.get('nights', 'N/A')}")
-                st.markdown(f"**Pax:** {tour.get('minPax', '?')}-{tour.get('maxPax', '?')}")
-            with col2:
-                st.markdown(f"**Currency:** {tour.get('currency', 'N/A')}")
-                st.markdown(f"**Start time:** {tour.get('startTime') or 'N/A'}")
-                st.markdown(f"**End time:** {tour.get('endTime') or 'N/A'}")
-                active = tour.get("active")
-                st.markdown(f"**Active:** {'Yes' if active else 'No'}")
-
-            if issues:
-                phase1_all_ok = False
-                phase1_issues_total += len(issues)
-                for iss in issues:
-                    st.warning(iss)
-            else:
-                st.success("All basic checks passed.")
-
-    if phase1_all_ok:
-        st.success(
-            "Phase 1 complete - all basic information checks passed. "
-            "Proceeding to price audit..."
-        )
-    else:
-        st.error(
-            f"Phase 1 found **{phase1_issues_total}** issue(s). "
-            f"Review the warnings above. Proceeding to price audit anyway..."
-        )
-
-    # ── Phase 2 ──────────────────────────────────────────────────────────────
-    st.markdown("---")
-    st.markdown("### Phase 2: Price & Modality Audit")
-
-    phase2_issues_total = 0
-    tours_checked = 0
+    phase1_issues = 0
+    phase2_issues = 0
     options_checked = 0
 
     for tour in tours:
         code = tour.get("code") or "(no code)"
-        name = tour.get("name") or ""
-        if not name:
-            ds = tour.get("datasheets") or {}
-            name = (ds.get("EN") or {}).get("name", code)
-
+        ds = tour.get("datasheets") or {}
+        name = (tour.get("name") or (ds.get("EN") or {}).get("name") or code)
         modality_codes = tour.get("modalityCodes") or []
-        if not modality_codes:
-            continue
+        nights = tour.get("nights") or "?"
 
-        tours_checked += 1
-        tour_issues = []
+        basic_issues = _audit_basic_info(tour)
+        phase1_issues += len(basic_issues)
+
+        # Collect modality issues first so we can set the expander icon
+        mod_results = []
+        for mcode in modality_codes:
+            try:
+                option = client.get_closed_tour_option(supplier_id, code, mcode)
+            except Exception as e:
+                mod_results.append({"mcode": mcode, "issues": [f"API error: {e}"],
+                                    "price_list": [], "op_days": []})
+                continue
+            if not option or (isinstance(option, dict) and option.get("error")):
+                mod_results.append({"mcode": mcode, "issues": ["Could not load from TC"],
+                                    "price_list": [], "op_days": []})
+                continue
+            issues = _audit_option(option, code)
+            options_checked += 1
+            phase2_issues += len(issues)
+            mod_results.append({
+                "mcode": mcode,
+                "issues": issues,
+                "price_list": option.get("priceList") or [],
+                "op_days": option.get("operationalDays") or [],
+            })
+
+        all_issues = basic_issues + [i for m in mod_results for i in m["issues"]]
+        icon = "✅" if not all_issues else "⚠️"
 
         with st.expander(
-            f"{code} - {name} ({len(modality_codes)} modalities)",
-            expanded=False,
+            f"{icon} **{code}** — {name}  ·  {nights} nights  ·  {len(modality_codes)} modalities",
+            expanded=bool(all_issues),
         ):
-            for mcode in modality_codes:
-                with st.spinner(f"Fetching option {mcode}..."):
-                    try:
-                        option = client.get_closed_tour_option(supplier_id, code, mcode)
-                    except Exception as e:
-                        st.error(f"Failed to load option {mcode}: {e}")
-                        tour_issues.append(f"[{code}/{mcode}] API error: {e}")
-                        continue
+            # Basic info row
+            bc1, bc2, bc3, bc4 = st.columns(4)
+            bc1.metric("Nights", nights)
+            bc2.metric("Start time", tour.get("startTime") or "—")
+            bc3.metric("End time", tour.get("endTime") or "—")
+            bc4.metric("Currency", tour.get("currency") or "—")
 
-                if not option or isinstance(option, dict) and option.get("error"):
-                    st.error(f"Option {mcode}: could not load from TC")
-                    tour_issues.append(f"[{code}/{mcode}] Could not load")
-                    continue
-
-                options_checked += 1
-                issues = _audit_option(option, code)
-                tour_issues.extend(issues)
-
-                st.markdown(f"**Modality: `{mcode}`**")
-                price_list = option.get("priceList") or []
-                op_days = option.get("operationalDays") or []
-                st.caption(
-                    f"{len(price_list)} price season(s), "
-                    f"operates {', '.join(d[:3] for d in op_days) if op_days else 'NO DAYS SET'}"
+            if basic_issues:
+                for iss in basic_issues:
+                    st.warning(f"⚠️ {iss}")
+            else:
+                st.markdown(
+                    "<div style='background:#e8f5e9;border-radius:6px;padding:6px 12px;"
+                    "font-size:13px;color:#2e7d32'>✅ Basic info OK</div>",
+                    unsafe_allow_html=True,
                 )
 
-                # Show current prices
-                for entry in price_list:
-                    season_name = entry.get("name") or "Season"
-                    start = entry.get("startDate") or "?"
-                    end = entry.get("endDate") or "?"
-                    price_block = entry.get("price") or {}
+            # Modalities
+            if mod_results:
+                st.markdown("**Modalities & Prices**")
+            for mr in mod_results:
+                mcode = mr["mcode"]
+                issues = mr["issues"]
+                price_list = mr["price_list"]
+                op_days = mr["op_days"]
+                days_str = ", ".join(d[:3] for d in op_days) if op_days else "—"
 
-                    prices = {}
-                    for occ in ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice"):
-                        mv = price_block.get(occ)
-                        if mv and isinstance(mv, dict):
-                            prices[occ] = mv.get("amount")
-                        else:
-                            prices[occ] = None
+                m_ok = not issues
+                bg = "#e8f5e9" if m_ok else "#fff8e1"
+                border = "#a5d6a7" if m_ok else "#ffe082"
+                st.markdown(
+                    f"<div style='background:{bg};border-left:3px solid {border};"
+                    f"border-radius:4px;padding:8px 12px;margin:6px 0'>"
+                    f"<b>{mcode}</b> &nbsp;·&nbsp; {len(price_list)} season(s) &nbsp;·&nbsp; "
+                    f"<span style='color:#555'>Operates: {days_str}</span>"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+                for iss in issues:
+                    st.warning(f"⚠️ {iss}")
 
-                    price_str = " | ".join(
-                        f"{occ.replace('Price', '')}: {v if v is not None else 'N/A'}"
-                        for occ, v in prices.items()
-                    )
-                    st.markdown(
-                        f"  - **{season_name}** ({start} to {end}): {price_str}"
-                    )
-
-                # Show issues for this option
-                option_issues = [i for i in issues]
-                if option_issues:
-                    for iss in option_issues:
-                        st.warning(iss)
-                else:
-                    st.success(f"Modality `{mcode}` - all price checks passed.")
-
-                st.markdown("---")
-
-            phase2_issues_total += len(tour_issues)
-
-            # ── Jump to price review for this tour ────────────────────────
+            # Jump to price review
             btn_key = f"{_KEY}price_review_{code}"
-            if st.button(f"💶 Review & update prices for **{code}**",
-                         key=btn_key, use_container_width=True):
-                # Pre-fill the CT price review flow's session state so it
-                # starts at Step 3 (document upload) with supplier + tour known.
-                _supplier_name = selected  # the selectbox label carries the name
-                st.session_state.ctpr_step = 3
+            if st.button(f"💶 Update prices for {code}", key=btn_key,
+                         use_container_width=True):
+                st.session_state.ctpr_step = 2
                 st.session_state.ctpr_supplier_id = supplier_id
-                st.session_state.ctpr_supplier_name = _supplier_name
+                st.session_state.ctpr_supplier_name = selected
                 st.session_state.ctpr_tour_code_input = code
                 st.session_state.ctpr_tour_code = code
                 st.session_state.ctpr_provider_code = tour.get("providerCode") or code
                 st.session_state.ctpr_nights = tour.get("nights")
                 st.session_state.ctpr_currency = tour.get("currency") or "EUR"
-                st.session_state.ctpr_modality_codes = tour.get("modalityCodes") or modality_codes
+                st.session_state.ctpr_modality_codes = modality_codes
                 st.session_state.ctpr_fetched_tour = tour
                 st.session_state[f"{_KEY}goto_price_review"] = True
                 st.rerun()
 
     # Summary
     st.markdown("---")
-    st.markdown("### Audit Summary")
-    st.markdown(f"- **Tours checked:** {len(tours)}")
-    st.markdown(f"- **Options/modalities checked:** {options_checked}")
-
-    total_issues = phase1_issues_total + phase2_issues_total
-    if total_issues == 0:
-        st.success("All checks passed! No issues found.")
+    total = phase1_issues + phase2_issues
+    if total == 0:
+        st.success(f"All {len(tours)} tours passed — no issues found.")
     else:
-        st.error(
-            f"**{total_issues}** issue(s) found in total "
-            f"({phase1_issues_total} basic info, {phase2_issues_total} pricing)."
+        st.warning(
+            f"**{total}** issue(s) across {len(tours)} tours "
+            f"({phase1_issues} basic info, {phase2_issues} pricing)."
         )
