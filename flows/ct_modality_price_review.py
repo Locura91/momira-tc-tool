@@ -352,18 +352,132 @@ def render_ct_modality_price_review(client):
                     if ai_data.get("pricing_notes"):
                         st.info(f"📝 AI note: {ai_data['pricing_notes']}")
 
-                # Merge vs Replace toggle — default to Merge so existing seasons are kept
-                merge_key = f"ctpr_merge_{mi}"
-                if merge_key not in st.session_state:
-                    st.session_state[merge_key] = True
-                do_merge = st.checkbox(
-                    "➕ Merge: keep existing seasons, add only the new ones from document",
-                    value=st.session_state[merge_key], key=f"{merge_key}_cb",
-                    help="Checked = new seasons from document are ADDED to the existing price list "
-                         "(existing seasons untouched). Unchecked = existing seasons are REPLACED "
-                         "entirely by the document's seasons."
-                )
-                st.session_state[merge_key] = do_merge
+                # ── Date-range overlap detection ───────────────────────────
+                # Compare the new document's date ranges against the existing TC price list.
+                # If the new dates don't overlap at all with existing dates, overriding
+                # the existing modality would destroy valid current prices. Instead, warn
+                # the human and suggest creating a new modality for the new period.
+                def _dates_overlap(s1, e1, s2, e2):
+                    """True if [s1,e1] and [s2,e2] overlap (string YYYY-MM-DD)."""
+                    return s1 <= e2 and s2 <= e1
+
+                def _suggest_modality_code(base_code, ai_rows):
+                    """Derive a year-coded modality code from the new document's date range.
+                    Convention: 'BaseName YY/YY' for cross-year seasons, 'BaseName YY' for same-year."""
+                    if not ai_rows:
+                        return base_code + " (new)"
+                    starts = [r.get("startDate", "") for r in ai_rows if r.get("startDate")]
+                    ends   = [r.get("endDate",   "") for r in ai_rows if r.get("endDate")]
+                    if not starts:
+                        return base_code + " (new)"
+                    earliest = min(starts)
+                    latest   = max(ends) if ends else earliest
+                    y_start  = int(earliest[:4]) if len(earliest) >= 4 else None
+                    y_end    = int(latest[:4])   if len(latest)   >= 4 else None
+                    if y_start is None:
+                        return base_code + " (new)"
+                    # Strip any existing year suffix from base_code (trailing 2- or 4-digit numbers)
+                    import re as _re
+                    clean_base = _re.sub(r'\s+\d{2}(/\d{2})?$', '', base_code).strip()
+                    yy_start = str(y_start)[-2:]
+                    yy_end   = str(y_end)[-2:]
+                    if y_start == y_end:
+                        return f"{clean_base} {yy_start}"
+                    else:
+                        return f"{clean_base} {yy_start}/{yy_end}"
+
+                _any_overlap = False
+                if live_pl and ai_pl:
+                    for _lr in live_pl:
+                        for _ar in ai_pl:
+                            if _dates_overlap(
+                                _lr.get("startDate","0000"), _lr.get("endDate","0000"),
+                                _ar.get("startDate","0000"), _ar.get("endDate","0000"),
+                            ):
+                                _any_overlap = True
+                                break
+                        if _any_overlap:
+                            break
+                else:
+                    # No existing prices or no new prices — no conflict
+                    _any_overlap = True
+
+                _new_period_key = f"ctpr_new_modality_{mi}"
+                _as_new = st.session_state.get(_new_period_key, False)
+
+                if live_pl and ai_pl and not _any_overlap:
+                    # New document dates are entirely outside existing modality dates.
+                    _suggested_code = _suggest_modality_code(mcode, ai_pl)
+                    _ai_start = min(r.get("startDate","?") for r in ai_pl)
+                    _ai_end   = max(r.get("endDate","?")   for r in ai_pl)
+                    _live_start = min(r.get("startDate","?") for r in live_pl)
+                    _live_end   = max(r.get("endDate","?")   for r in live_pl)
+                    st.error(
+                        f"🚨 **Date mismatch — do not override this modality!**\n\n"
+                        f"The existing modality **`{mcode}`** covers **{_live_start} → {_live_end}**. "
+                        f"The document covers **{_ai_start} → {_ai_end}**. "
+                        f"These periods do not overlap — overriding would delete the existing prices "
+                        f"for the {_live_start} → {_live_end} period, which is still active.\n\n"
+                        f"**Recommendation**: create a new modality for the new period instead."
+                    )
+                    st.info(
+                        f"💡 Suggested new modality code: **`{_suggested_code}`**\n\n"
+                        f"Convention: tour name + 2-digit year(s), e.g. `Bengoh Valley 27/28` "
+                        f"for a season running from 2027 into 2028."
+                    )
+                    _new_code_key = f"ctpr_new_code_{mi}"
+                    _new_code_input = st.text_input(
+                        "New modality code",
+                        value=st.session_state.get(_new_code_key, _suggested_code),
+                        key=f"{_new_code_key}_in",
+                        help="This will create a NEW modality rather than overriding the existing one.",
+                    )
+                    st.session_state[_new_code_key] = _new_code_input
+                    col_new, col_override = st.columns(2)
+                    with col_new:
+                        if st.button("✅ Proceed as NEW modality", key=f"ctpr_confirm_new_{mi}",
+                                     type="primary"):
+                            st.session_state[_new_period_key] = True
+                            st.rerun()
+                    with col_override:
+                        if st.button("⚠️ Override existing anyway (dangerous)", key=f"ctpr_force_override_{mi}"):
+                            st.session_state[_new_period_key] = False
+                            st.session_state[f"ctpr_force_ov_{mi}"] = True
+                            st.rerun()
+                    _force_override = st.session_state.get(f"ctpr_force_ov_{mi}", False)
+                    if not _as_new and not _force_override:
+                        # Block further rendering until human makes a choice
+                        st.session_state[f"ctpr_pl_{mi}"] = []
+                        all_ready = False
+                        continue
+                    if _as_new:
+                        # Store the chosen new code so the apply step uses it
+                        st.session_state[f"ctpr_new_modality_code_{mi}"] = st.session_state.get(_new_code_key, _suggested_code)
+                        st.success(f"✅ Will create as new modality: **`{st.session_state.get(_new_code_key, _suggested_code)}`**")
+                    else:
+                        st.warning("⚠️ Override confirmed — existing prices will be replaced.")
+                        st.session_state.pop(f"ctpr_new_modality_code_{mi}", None)
+                else:
+                    # Dates overlap — standard merge/replace choice
+                    st.session_state.pop(f"ctpr_new_modality_code_{mi}", None)
+                    st.session_state.pop(_new_period_key, None)
+
+                # Merge vs Replace toggle (only when not flagged as new modality)
+                _is_new_modality = bool(st.session_state.get(f"ctpr_new_modality_code_{mi}"))
+                if not _is_new_modality:
+                    merge_key = f"ctpr_merge_{mi}"
+                    if merge_key not in st.session_state:
+                        st.session_state[merge_key] = True
+                    do_merge = st.checkbox(
+                        "➕ Merge: keep existing seasons, add only the new ones from document",
+                        value=st.session_state[merge_key], key=f"{merge_key}_cb",
+                        help="Checked = new seasons from document are ADDED to the existing price list "
+                             "(existing seasons untouched). Unchecked = existing seasons are REPLACED "
+                             "entirely by the document's seasons."
+                    )
+                    st.session_state[merge_key] = do_merge
+                else:
+                    do_merge = False  # new modality always starts fresh
 
                 st.markdown("**Proposed prices from document** _(edit below before applying)_:")
 
@@ -567,42 +681,54 @@ def render_ct_modality_price_review(client):
             op_days = _s(f"ctpr_op_{mi}_ms", mod["data"].get("operational_days") or list(WEEKDAY_NAMES))
             on_request = _s(f"ctpr_or_{mi}_cb", False)
 
-            raw = mod.get("raw") or {}
-            translations = raw.get("translations") or {"EN": {"name": mcode}}
+            # If the human confirmed this as a NEW modality (non-overlapping dates),
+            # use the new code and create rather than update.
+            new_modality_code = _s(f"ctpr_new_modality_code_{mi}")
+            apply_code = new_modality_code if new_modality_code else mcode
+            is_new_modality = bool(new_modality_code)
 
-            # Build the option payload using the live record as base,
-            # replacing only the priceList, operationalDays and onRequest.
+            raw = mod.get("raw") or {}
+            translations = raw.get("translations") or {"EN": {"name": apply_code}}
+
             try:
                 opt = ContractClosedTourOptionVO(
-                    code=mcode,
+                    code=apply_code,
                     operationalDays=op_days,
-                    stopSales=mod["data"].get("stop_sales") or [],
+                    stopSales=[],  # new modality starts with no stop sales
                     priceList=edited_pl,
                     translations={
                         lang: OptionTranslation(
-                            name=(v.get("name") if isinstance(v, dict) else mcode) or mcode,
+                            name=(v.get("name") if isinstance(v, dict) else apply_code) or apply_code,
                             remarks=(v.get("remarks") if isinstance(v, dict) else None)
                         )
                         for lang, v in translations.items()
-                    } if translations else {"EN": OptionTranslation(name=mcode, remarks=None)},
+                    } if translations else {"EN": OptionTranslation(name=apply_code, remarks=None)},
                     onRequest=on_request,
                     quantityPerDay=raw.get("quantityPerDay") or 99,
                     useAdditionalOnRequestQuota=raw.get("useAdditionalOnRequestQuota") or False,
                 )
                 payload = opt.dict()
             except Exception as e:
-                results.append({"code": mcode, "status": "error", "msg": f"Payload build failed: {e}"})
+                results.append({"code": apply_code, "status": "error", "msg": f"Payload build failed: {e}"})
                 continue
 
-            with st.spinner(f"Updating modality **{mcode}**…"):
+            if is_new_modality:
+                action_label = f"Creating NEW modality **{apply_code}**"
+                action_fn = lambda sid, pc, pl: client.create_closed_tour_option(sid, pc, pl)
+            else:
+                action_label = f"Updating modality **{apply_code}**"
+                action_fn = lambda sid, pc, pl: client.update_closed_tour_option(sid, pc, pl)
+
+            with st.spinner(f"{action_label}…"):
                 try:
-                    resp = client.update_closed_tour_option(supplier_id, provider_code, payload)
+                    resp = action_fn(supplier_id, provider_code, payload)
                     if isinstance(resp, dict) and "error" in resp:
-                        results.append({"code": mcode, "status": "error", "msg": resp.get("message") or str(resp)})
+                        results.append({"code": apply_code, "status": "error", "msg": resp.get("message") or str(resp)})
                     else:
-                        results.append({"code": mcode, "status": "ok", "msg": "Updated successfully"})
+                        verb = "Created" if is_new_modality else "Updated"
+                        results.append({"code": apply_code, "status": "ok", "msg": f"{verb} successfully"})
                 except Exception as e:
-                    results.append({"code": mcode, "status": "error", "msg": str(e)})
+                    results.append({"code": apply_code, "status": "error", "msg": str(e)})
 
         # Show results
         any_error = False
