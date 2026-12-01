@@ -2013,7 +2013,9 @@ else:
                               f"same tour).")
                 existing_modalities = t.get("modalityCodes", [])
                 st.write(f"Existing modality codes: {existing_modalities if existing_modalities else '(none)'}")
-                if existing_modalities and "modality_code" in needed:
+                # Only show the "fetch existing modality pricing" block when UPDATING an existing
+                # modality — not when adding a NEW one (irrelevant: we're creating a fresh modality).
+                if existing_modalities and "modality_code" in needed and action != "add_option":
                     check_modality = st.selectbox("Check pricing for modality:", existing_modalities, key="check_modality_pick")
                     if st.button("🔍 Fetch this modality's live pricing"):
                         with st.spinner("Fetching option..."):

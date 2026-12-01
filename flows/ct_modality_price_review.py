@@ -235,21 +235,25 @@ def render_ct_modality_price_review(client):
                     f"triplePrice=0 and quadruplePrice=0. NEVER copy the double cabin price into "
                     f"triple or quadruple just because those fields exist.\n\n"
                     f"Apply both rules together: multiply by nights AND divide cabin rates by occupancy.\n\n"
-                    f"CRITICAL — MINIMUM PAX AND SINGLE PRICE RULE: This tour has a minimum of "
-                    f"{min_pax} pax per booking. "
+                    f"CRITICAL — PAX-TIER COLLAPSE RULE: Travel Compositor stores ONE price_list entry "
+                    f"per season (date range), with 4 occupancy slots (singlePrice/doublePrice/triplePrice/"
+                    f"quadruplePrice). If the document shows separate rows for '2 Pax', '3 Pax', '4 Pax' "
+                    f"all with the SAME date range, do NOT create separate price_list entries for each. "
+                    f"Instead create ONE entry with the pax tiers mapped to occupancy slots: "
+                    f"2-pax rate → doublePrice, 3-pax rate → triplePrice, 4-pax rate → quadruplePrice. "
+                    f"The 5-9 pax tier is informational only — do not create a row for it.\n\n"
+                    f"CRITICAL — SINGLE PRICE RULE (minPax={min_pax}): "
                     + (
-                        f"Because minPax={min_pax}, a solo traveler MUST pay for {min_pax} people. "
-                        f"Therefore: singlePrice = doublePrice × {min_pax}. "
-                        f"NEVER set singlePrice equal to doublePrice when minPax >= 2. "
-                        f"Example: if 2-pax rate is 339, then doublePrice=339 and singlePrice=339×2=678. "
-                        f"The pax-based price tiers map as: "
-                        f"2-pax rate → doublePrice, 3-pax rate → triplePrice, 4-pax rate → quadruplePrice. "
-                        f"The singlePrice is NEVER taken directly from the document; it is always computed "
-                        f"as doublePrice × {min_pax}."
+                        f"singlePrice = doublePrice × {min_pax}. "
+                        f"Example: doublePrice=339 → singlePrice={339*min_pax}. "
+                        f"Never set singlePrice equal to doublePrice."
                         if min_pax >= 2 else
-                        f"minPax=1, so singlePrice may be taken directly from a '1 pax' column if present, "
-                        f"or set equal to doublePrice if no single-pax rate is stated."
-                    )
+                        f"minPax=1: singlePrice from document if stated, else equal to doublePrice."
+                    ) +
+                    f"\n\nAlso extract child discounts if stated in the document: "
+                    f"singleChildPercentageDiscount, doubleChildPercentageDiscount, "
+                    f"tripleChildPercentageDiscount, quadrupleChildPercentageDiscount "
+                    f"(each a percentage float, e.g. 20.0 for 20% off). Include these in the price object."
                 )
                 with st.spinner(f"AI extracting prices for modality **{mcode}**…"):
                     try:
@@ -292,58 +296,108 @@ def render_ct_modality_price_review(client):
                 ai_pl_raw = fix_touching_season_boundaries(ai_data.get("price_list") or [])
                 ai_pl_normalized = normalize_price_list(ai_pl_raw, currency)
 
-                # Deduplicate rows with identical (startDate, endDate).
-                # When duplicates exist (e.g. AI created one row per duration column),
-                # prefer the row whose name mentions the tour's night count; otherwise keep first.
-                _seen_ranges = {}
-                _dup_removed = []
+                # ── Collapse pax-tier rows into one season row ─────────────
+                # TC stores ONE PriceListEntry per season with 4 occupancy slots.
+                # Documents often show prices as pax-tier rows (2 Pax, 3 Pax, 4 Pax)
+                # with the same date range. These must be collapsed:
+                #   2-pax rate → doublePrice
+                #   3-pax rate → triplePrice
+                #   4-pax rate → quadruplePrice
+                #   singlePrice = doublePrice × minPax (solo pays for minPax seats)
+                import re as _re
+
+                def _pax_count_from_name(name):
+                    if not name:
+                        return None
+                    m = _re.match(r'^\s*(\d+)\s*(?:pax|packs?|person|people|guests?)?', name.strip(), _re.IGNORECASE)
+                    return int(m.group(1)) if m else None
+
+                _PAX_TO_OCC = {2: "doublePrice", 3: "triplePrice", 4: "quadruplePrice"}
+
+                # Group rows by (startDate, endDate)
+                _range_groups = {}
                 for _row in ai_pl_normalized:
                     _key = (_row.get("startDate"), _row.get("endDate"))
-                    if _key not in _seen_ranges:
-                        _seen_ranges[_key] = _row
-                    else:
-                        # Prefer row whose name contains the tour night count
-                        _existing = _seen_ranges[_key]
-                        _existing_name = (_existing.get("name") or "").lower()
-                        _new_name = (_row.get("name") or "").lower()
-                        _nights_match = str(nights) if nights else ""
-                        if _nights_match and _nights_match in _new_name and _nights_match not in _existing_name:
-                            _dup_removed.append(_existing.get("name") or str(_key))
-                            _seen_ranges[_key] = _row
-                        else:
-                            _dup_removed.append(_row.get("name") or str(_key))
-                ai_pl = list(_seen_ranges.values())
+                    _range_groups.setdefault(_key, []).append(_row)
 
+                ai_pl = []
+                _collapsed_note = False
+                _dup_removed = []
+                for (_sd, _ed), _rows in _range_groups.items():
+                    _pax_counts_in_group = [_pax_count_from_name(r.get("name")) for r in _rows]
+                    _has_pax_tiers = sum(1 for p in _pax_counts_in_group if p is not None) >= 2
+
+                    if _has_pax_tiers:
+                        # Collapse: build one row from the pax tiers
+                        _collapsed_note = True
+                        _merged_price = {}
+                        _season_name = None
+                        for _row, _pc in zip(_rows, _pax_counts_in_group):
+                            _p = _row.get("price") or {}
+                            # Find the representative amount: use the specific mapped slot, or first non-zero
+                            if _pc and _pc in _PAX_TO_OCC:
+                                _occ = _PAX_TO_OCC[_pc]
+                                _v = _p.get(_occ)
+                                _amt = (_v.get("amount") if isinstance(_v, dict) else _v) or 0.0
+                                if _amt == 0.0:
+                                    # AI may have put the value in a different slot — take first non-zero
+                                    for _ok in _OCC_KEYS:
+                                        _vv = _p.get(_ok)
+                                        _aa = (_vv.get("amount") if isinstance(_vv, dict) else _vv) or 0.0
+                                        if _aa > 0:
+                                            _amt = _aa
+                                            break
+                                _merged_price[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
+                            if _season_name is None:
+                                # Use the date range as season name, not "2 Pax"
+                                _season_name = f"{_sd} – {_ed}"
+                        # Fill any missing occupancy slots with 0
+                        for _ok in _OCC_KEYS:
+                            if _ok not in _merged_price:
+                                _merged_price[_ok] = {"amount": 0.0, "currencyCode": currency}
+                        # singlePrice = doublePrice × minPax
+                        _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
+                        _merged_price["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2), "currencyCode": currency}
+                        ai_pl.append({"startDate": _sd, "endDate": _ed, "name": _season_name, "price": _merged_price})
+                    else:
+                        # No pax tiers: keep rows as-is (normal occupancy or duration duplicate)
+                        if len(_rows) > 1:
+                            # Duration-column duplicate: prefer row matching tour nights
+                            _kept = _rows[0]
+                            for _row in _rows[1:]:
+                                _rname = (_row.get("name") or "").lower()
+                                _kname = (_kept.get("name") or "").lower()
+                                _nm = str(nights) if nights else ""
+                                if _nm and _nm in _rname and _nm not in _kname:
+                                    _dup_removed.append(_kname or str((_sd, _ed)))
+                                    _kept = _row
+                                else:
+                                    _dup_removed.append(_rname or str((_sd, _ed)))
+                            ai_pl.append(_kept)
+                        else:
+                            ai_pl.append(_rows[0])
+
+                if _collapsed_note:
+                    st.info(
+                        f"ℹ️ **Pax-tier rows collapsed**: the document lists prices by group size "
+                        f"(2 Pax, 3 Pax, 4 Pax). These are merged into one season row per date range: "
+                        f"2-pax rate → Double, 3-pax rate → Triple, 4-pax rate → Quadruple. "
+                        f"Single = Double × {min_pax} (minPax={min_pax})."
+                    )
                 if _dup_removed:
                     st.warning(
-                        f"⚠️ Duplicate date ranges detected and removed: "
-                        f"{', '.join(_dup_removed)}. "
-                        f"The document likely has multiple duration columns — only the "
-                        f"{_nights_str}-night prices are kept. Review and correct if needed."
+                        f"⚠️ Duplicate date ranges removed (duration columns): "
+                        f"{', '.join(_dup_removed)}. Only the {_nights_str}-night column kept."
                     )
 
-                # Enforce minPax single-price rule: singlePrice = doublePrice × minPax
-                # This overrides whatever the AI returned — a solo traveler pays for minPax seats.
-                if min_pax >= 2:
-                    _enforced_single = False
-                    for _row in ai_pl:
-                        _p = _row.get("price") or {}
-                        _dp_obj = _p.get("doublePrice")
-                        _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
-                        _sp_correct = round(_dp_amt * min_pax, 2)
-                        _sp_obj = _p.get("singlePrice")
-                        _sp_amt = (_sp_obj.get("amount") if isinstance(_sp_obj, dict) else _sp_obj) or 0.0
-                        if abs(_sp_amt - _sp_correct) > 0.01:
-                            _enforced_single = True
-                        _p["singlePrice"] = {"amount": _sp_correct, "currencyCode": currency}
-                        _row["price"] = _p
-                    if _enforced_single:
-                        st.info(
-                            f"ℹ️ **minPax={min_pax} rule applied**: singlePrice set to "
-                            f"doublePrice × {min_pax} for all seasons. "
-                            f"A solo traveler must pay for {min_pax} people since the tour "
-                            f"requires a minimum of {min_pax} pax per booking."
-                        )
+                # ── Enforce singlePrice = doublePrice × minPax (all rows) ──
+                for _row in ai_pl:
+                    _p = _row.get("price") or {}
+                    _dp_obj = _p.get("doublePrice")
+                    _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
+                    _sp_correct = round(_dp_amt * max(min_pax, 1), 2)
+                    _p["singlePrice"] = {"amount": _sp_correct, "currencyCode": currency}
+                    _row["price"] = _p
 
                 if not ai_pl:
                     st.warning("⚠️ AI found no prices in the document for this modality. "
@@ -480,9 +534,14 @@ def render_ct_modality_price_review(client):
                     do_merge = False  # new modality always starts fresh
 
                 st.markdown("**Proposed prices from document** _(edit below before applying)_:")
+                _CHILD_DISC_KEYS = {
+                    "singlePrice":    "singleChildPercentageDiscount",
+                    "doublePrice":    "doubleChildPercentageDiscount",
+                    "triplePrice":    "tripleChildPercentageDiscount",
+                    "quadruplePrice": "quadrupleChildPercentageDiscount",
+                }
 
-                # For each proposed season row, render editable price fields
-                # Store edits in session state under ctpr_edit_{mi}_{si}_{occ}
+                # For each proposed season row, render editable price + child discount fields
                 edited_pl = []
                 for si, row in enumerate(ai_pl):
                     s = row.get("startDate", "")
@@ -491,22 +550,37 @@ def render_ct_modality_price_review(client):
                     st.markdown(f"**{sname}** ({s} → {e})")
                     edited_row = dict(row)
                     new_prices = {}
+                    _raw_price = row.get("price") or {}
                     cols = st.columns(4)
                     for ci, occ_key in enumerate(_OCC_KEYS):
                         current_val = _price_from_row(row, occ_key)
-                        key = f"ctpr_edit_{mi}_{si}_{occ_key}"
-                        new_val = cols[ci].number_input(
-                            _OCC_LABELS[occ_key],
-                            value=float(current_val) if current_val is not None else 0.0,
-                            min_value=0.0, step=1.0, format="%.2f",
-                            key=key
-                        )
-                        new_prices[occ_key] = new_val
+                        disc_key = _CHILD_DISC_KEYS[occ_key]
+                        _disc_raw = _raw_price.get(disc_key)
+                        current_disc = float(_disc_raw) if _disc_raw is not None else 0.0
+                        with cols[ci]:
+                            new_val = st.number_input(
+                                _OCC_LABELS[occ_key],
+                                value=float(current_val) if current_val is not None else 0.0,
+                                min_value=0.0, step=1.0, format="%.2f",
+                                key=f"ctpr_edit_{mi}_{si}_{occ_key}",
+                                help=f"Adult net price per person ({currency})"
+                            )
+                            new_disc = st.number_input(
+                                "Child disc %",
+                                value=current_disc,
+                                min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
+                                key=f"ctpr_disc_{mi}_{si}_{occ_key}",
+                                help="Child discount (age 2–12) as percentage, e.g. 20 = 20% off"
+                            )
+                        new_prices[occ_key] = (new_val, new_disc)
 
                     # Reconstruct price entry in TC format
                     price_obj = {}
-                    for occ_key, val in new_prices.items():
-                        price_obj[occ_key] = {"amount": val, "currencyCode": currency}
+                    for occ_key, (amt, disc) in new_prices.items():
+                        price_obj[occ_key] = {"amount": amt, "currencyCode": currency}
+                        disc_key = _CHILD_DISC_KEYS[occ_key]
+                        if disc > 0:
+                            price_obj[disc_key] = disc
                     edited_row["price"] = price_obj
                     edited_pl.append(edited_row)
 
