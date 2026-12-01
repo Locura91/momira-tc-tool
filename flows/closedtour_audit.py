@@ -580,10 +580,10 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
                                             if _aa > 0:
                                                 _amt = _aa
                                                 break
-                                    _merged[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
+                                    _merged[_occ] = {"amount": round(_amt, 2), "currency": currency}
                             _dp = (_merged.get("doublePrice") or {}).get("amount") or 0.0
                             _merged["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2),
-                                                       "currencyCode": currency}
+                                                       "currency": currency}
                             # Do not auto-fill triple/quad — leave 0 so human sees what AI found
                             ai_pl.append({"startDate": _sd, "endDate": _ed,
                                           "name": f"{_sd}–{_ed}", "price": _merged})
@@ -600,7 +600,7 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
                         _dp_obj = _p.get("doublePrice")
                         _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
                         _p["singlePrice"] = {"amount": round(_dp_amt * max(min_pax, 1), 2),
-                                              "currencyCode": currency}
+                                              "currency": currency}
                         _row["price"] = _p
                         if _row.get("startDate") and _row["startDate"] < _today_str:
                             _row["startDate"] = _today_str
@@ -657,7 +657,7 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
 
                         price_obj = {}
                         for occ_key, (adult_amt, child_amt) in new_prices.items():
-                            price_obj[occ_key] = {"amount": adult_amt, "currencyCode": currency}
+                            price_obj[occ_key] = {"amount": adult_amt, "currency": currency}
                             if adult_amt > 0:
                                 disc = max(0.0, round((1.0 - child_amt / adult_amt) * 100.0, 1))
                             else:
@@ -666,7 +666,7 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
                                 price_obj[_CHILD_DISC_KEYS[occ_key]] = disc
                         for _inactive in _OCC_KEYS:
                             if _inactive not in _active_occ:
-                                price_obj[_inactive] = {"amount": 0.0, "currencyCode": currency}
+                                price_obj[_inactive] = {"amount": 0.0, "currency": currency}
                         edited_row["price"] = price_obj
                         edited_pl.append(edited_row)
 
@@ -1101,11 +1101,11 @@ def _apply_doc_compare_changes(client, results, decisions, sid, tour_code, provi
                         entry = updated_by_date[(sd, ed)]
                         if "price" not in entry:
                             entry["price"] = {}
-                        entry["price"][occ] = {"amount": ai_val, "currencyCode": currency}
+                        entry["price"][occ] = {"amount": ai_val, "currency": currency}
                     else:
                         # New season from document
                         new_entry = dict(ai_entry)
-                        new_entry["price"] = {occ: {"amount": ai_val, "currencyCode": currency}}
+                        new_entry["price"] = {occ: {"amount": ai_val, "currency": currency}}
                         updated_pl.append(new_entry)
                         updated_by_date[(sd, ed)] = new_entry
 

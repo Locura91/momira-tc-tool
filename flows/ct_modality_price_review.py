@@ -403,15 +403,15 @@ def render_ct_modality_price_review(client, force_action=None):
                                             _amt = _aa
                                             break
                                 if _amt > 0:
-                                    _merged_price[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
+                                    _merged_price[_occ] = {"amount": round(_amt, 2), "currency": currency}
                             # pax >= 5 or no pax count: informational only, skip
 
                         # singlePrice: if minPax >= 2, always = doublePrice × minPax
                         _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
                         if min_pax >= 2:
-                            _merged_price["singlePrice"] = {"amount": round(_dp * min_pax, 2), "currencyCode": currency}
+                            _merged_price["singlePrice"] = {"amount": round(_dp * min_pax, 2), "currency": currency}
                         elif not (_merged_price.get("singlePrice") or {}).get("amount"):
-                            _merged_price["singlePrice"] = {"amount": _dp, "currencyCode": currency}
+                            _merged_price["singlePrice"] = {"amount": _dp, "currency": currency}
 
                         ai_pl_pre_fix.append({
                             "startDate": _sd, "endDate": _ed,
@@ -467,7 +467,7 @@ def render_ct_modality_price_review(client, force_action=None):
                     _dp_obj = _p.get("doublePrice")
                     _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
                     _sp_correct = round(_dp_amt * max(min_pax, 1), 2)
-                    _p["singlePrice"] = {"amount": _sp_correct, "currencyCode": currency}
+                    _p["singlePrice"] = {"amount": _sp_correct, "currency": currency}
                     _row["price"] = _p
                     # Clamp start date to today — a new modality cannot start in the past
                     if _row.get("startDate") and _row["startDate"] < _today_str:
@@ -685,7 +685,7 @@ def render_ct_modality_price_review(client, force_action=None):
                     # Adult price → MoneyVO; child → ChildPercentageDiscount derived from prices
                     price_obj = {}
                     for occ_key, (adult_amt, child_amt) in new_prices.items():
-                        price_obj[occ_key] = {"amount": adult_amt, "currencyCode": currency}
+                        price_obj[occ_key] = {"amount": adult_amt, "currency": currency}
                         disc_key = _CHILD_DISC_KEYS[occ_key]
                         if adult_amt > 0:
                             child_disc_pct = max(0.0, round((1.0 - child_amt / adult_amt) * 100.0, 1))
@@ -696,7 +696,7 @@ def render_ct_modality_price_review(client, force_action=None):
                     # Zero out inactive occupancy slots (above maxPax) so TC doesn't get stale data
                     for _inactive_occ in _OCC_KEYS:
                         if _inactive_occ not in _active_occ:
-                            price_obj[_inactive_occ] = {"amount": 0.0, "currencyCode": currency}
+                            price_obj[_inactive_occ] = {"amount": 0.0, "currency": currency}
                     edited_row["price"] = price_obj
                     edited_pl.append(edited_row)
 
@@ -758,7 +758,7 @@ def render_ct_modality_price_review(client, force_action=None):
                             _adult_key = f"ctpr_adult_{mi}_{_si}_{_occ_key}"
                             _snap_prices[_occ_key] = st.session_state.get(_adult_key,
                                 _price_from_row(_row, _occ_key) or 0.0)
-                        _snap_row["price"] = {k: {"amount": v, "currencyCode": currency}
+                        _snap_row["price"] = {k: {"amount": v, "currency": currency}
                                                for k, v in _snap_prices.items()}
                         _current_pl_snapshot.append(_snap_row)
                     _current_op_days = st.session_state.get(f"{op_key}_ms", live_op_days)
@@ -771,7 +771,7 @@ def render_ct_modality_price_review(client, force_action=None):
                         "If the instruction does not affect operational_days, return the original. "
                         "Each price_list row must have startDate, endDate, name, and price with "
                         "keys singlePrice/doublePrice/triplePrice/quadruplePrice each being "
-                        "{\"amount\": <number>, \"currencyCode\": \"" + currency + "\"}. "
+                        "{\"amount\": <number>, \"currency\": \"" + currency + "\"}. "
                         "Prices must satisfy: singlePrice >= doublePrice >= triplePrice >= quadruplePrice. "
                         f"CRITICAL: This tour has minPax={min_pax}. "
                         + (
