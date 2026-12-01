@@ -2,7 +2,9 @@ name: Deploy to server
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - claude/great-mendel-ypbtm9
 
 jobs:
   deploy:
@@ -10,12 +12,26 @@ jobs:
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          AVIATIONSTACK_API_KEY: ${{ secrets.AVIATIONSTACK_API_KEY }}
         with:
-          host: 188.245.10.216
-          username: root
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: APP_PASSWORD,AVIATIONSTACK_API_KEY
           script: |
-            cd /root/momira-tc-tool
-            git pull origin main
+            cd /opt/momira-tc-tool
+            git pull
+            touch .env
+            if [ -n "$APP_PASSWORD" ]; then
+              grep -v '^APP_PASSWORD=' .env > .env.tmp || true
+              echo "APP_PASSWORD=$APP_PASSWORD" >> .env.tmp
+              mv .env.tmp .env
+            fi
+            if [ -n "$AVIATIONSTACK_API_KEY" ]; then
+              grep -v '^AVIATIONSTACK_API_KEY=' .env > .env.tmp || true
+              echo "AVIATIONSTACK_API_KEY=$AVIATIONSTACK_API_KEY" >> .env.tmp
+              mv .env.tmp .env
+            fi
             systemctl restart momira-tc.service
-            echo "Deployed at $(date)"
