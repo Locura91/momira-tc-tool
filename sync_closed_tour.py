@@ -196,9 +196,11 @@ def _translate_split_fields(
     translator,
     translatable: Dict[str, str],
     needed: List[str],
+    progress_callback=None,
 ) -> tuple:
     """Translate datasheet fields in two parallel groups (short + heavy) to avoid timeouts.
     Returns (combined_translations, failed_languages, fallback_fields) same as translate_in_batches.
+    progress_callback(msg: str) is called after each group completes so the UI can show live status.
     """
     short_fields = {k: v for k, v in translatable.items() if k in _SHORT_FIELDS}
     heavy_fields = {k: v for k, v in translatable.items() if k in _HEAVY_FIELDS}
@@ -226,12 +228,13 @@ def _translate_split_fields(
                 failed |= g_failed
                 for lang, fields in g_fallback.items():
                     fallback.setdefault(lang, []).extend(fields)
+                if progress_callback:
+                    progress_callback(f"      ✓ {'Short' if group == 'short' else 'Long'} fields translated ({len(needed)} language(s))")
             except Exception as e:
-                print(f"⚠️  Field group '{group}' failed entirely: {e} — falling back to English for affected fields.")
-                src = short_fields if group == "short" else heavy_fields
-                for lang in needed:
-                    combined[lang].update(src)
-                    failed.add(lang)
+                print(f"⚠️  Field group '{group}' failed entirely: {e} — omitting affected fields.")
+                if progress_callback:
+                    progress_callback(f"      ⚠️ {'Short' if group == 'short' else 'Long'} fields failed: {e}")
+                failed.add(group)
 
     return combined, failed, fallback
 
@@ -277,6 +280,7 @@ def sync_closed_tour_from_data(
     closed_tour_code: str,
     dry_run: bool = True,
     force: bool = False,
+    progress_callback=None,
 ) -> Dict[str, Any]:
     """
     IMPORTANT: `closed_tour_code` must be the code the caller used to fetch
@@ -328,8 +332,10 @@ def sync_closed_tour_from_data(
     translation_start = time.time()
     # Use split-field translation (short + heavy groups run concurrently) to avoid 120s timeouts
     # on long tours where all fields in one call exceeds the generation limit (DPS-3, 2026-12-01).
+    if progress_callback:
+        progress_callback(f"   🌐 Translating datasheet ({len(needed)} language(s), short+heavy fields in parallel)…")
     combined_translations, failed_languages, fallback_fields = _translate_split_fields(
-        translator, compressed_translatable, needed
+        translator, compressed_translatable, needed, progress_callback=progress_callback
     )
     translation_time = time.time() - translation_start
 
@@ -367,6 +373,8 @@ def sync_closed_tour_from_data(
         # Build one flat field map {f"step_{i}": en_text} and translate all steps for each language
         step_fields = {f"step_{i}": txt for i, txt in itinerary_en.items()}
         print(f"🌐 Translating {len(step_fields)} itinerary step(s) for {closed_tour_code} -> {needed}")
+        if progress_callback:
+            progress_callback(f"   🌐 Translating {len(step_fields)} itinerary day(s) ({len(needed)} language(s))…")
         step_translations, step_failed, _ = translate_in_batches(
             translator, step_fields, needed, batch_size=DATASHEET_BATCH_SIZE
         )
@@ -620,6 +628,7 @@ def sync_closed_tour(
     target_languages: List[str],
     dry_run: bool = True,
     force: bool = False,
+    progress_callback=None,
 ) -> Dict[str, Any]:
     """
     The single entry point for Closed Tours: fetches by code, and if the
@@ -645,7 +654,7 @@ def sync_closed_tour(
 
     main_result = sync_closed_tour_from_data(
         api, translator, store, supplier_id, entry, target_languages,
-        closed_tour_code, dry_run=dry_run, force=force
+        closed_tour_code, dry_run=dry_run, force=force, progress_callback=progress_callback
     )
 
     option_results = sync_all_options_for_closed_tour_from_data(

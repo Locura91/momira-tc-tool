@@ -467,6 +467,8 @@ def render_translation_tool():
     st.warning("⚠️ Live mode — translations are written straight into Travel Compositor.")
     if force:
         st.warning("🔁 Force re-translate is ON — the tracker is ignored, so everything is translated again.")
+    if entity_type == "Closed Tours":
+        st.info("⏳ Closed Tours have long descriptions — a full run across all languages can take **1–3 minutes per tour**. The log updates live as each field group completes. Do not close or refresh the page while running.")
 
     log_placeholder = st.empty()
 
@@ -716,9 +718,11 @@ def render_translation_tool():
             for idx, code in enumerate(closed_tour_codes):
                 progress_placeholder.write(f"🔄 Processing closed tour {idx + 1}/{len(closed_tour_codes)}: **{code}**")
                 log_message(f"🔄 Processing closed tour {idx + 1}/{len(closed_tour_codes)}: {code}")
+                log_message(f"   ⏳ Translating — this can take 1–3 min for {len(target_languages)} language(s). Please wait…")
 
                 result = sync_closed_tour(api, translator, store, supplier_id, code,
-                                           target_languages, dry_run=False, force=force)
+                                           target_languages, dry_run=False, force=force,
+                                           progress_callback=log_message)
                 if result.get("status") == "not_found":
                     log_message(f"   ❌ Not found: {code}")
                 elif result.get("status") == "fetch_failed":
