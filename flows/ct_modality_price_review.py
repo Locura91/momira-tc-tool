@@ -111,6 +111,7 @@ def render_ct_modality_price_review(client):
                     st.session_state.ctpr_nights = fetched.get("nights")
                     st.session_state.ctpr_currency = fetched.get("currency") or "EUR"
                     st.session_state.ctpr_modality_codes = mcodes
+                    st.session_state.ctpr_min_pax = fetched.get("minPax") or 1
                     st.rerun()
 
         if _s("ctpr_fetched_tour"):
@@ -177,6 +178,7 @@ def render_ct_modality_price_review(client):
         mcodes = _s("ctpr_modality_codes", [])
         nights = _s("ctpr_nights")
         currency = _s("ctpr_currency", "EUR")
+        min_pax = _s("ctpr_min_pax", 1)
         raw_text = _s("ctpr_raw_text", "")
 
         st.subheader("Step 3 — Review proposed prices")
@@ -232,7 +234,22 @@ def render_ct_modality_price_review(client):
                     f"  - If the document does NOT list a Triple or Quadruple cabin type, set "
                     f"triplePrice=0 and quadruplePrice=0. NEVER copy the double cabin price into "
                     f"triple or quadruple just because those fields exist.\n\n"
-                    f"Apply both rules together: multiply by nights AND divide cabin rates by occupancy."
+                    f"Apply both rules together: multiply by nights AND divide cabin rates by occupancy.\n\n"
+                    f"CRITICAL — MINIMUM PAX AND SINGLE PRICE RULE: This tour has a minimum of "
+                    f"{min_pax} pax per booking. "
+                    + (
+                        f"Because minPax={min_pax}, a solo traveler MUST pay for {min_pax} people. "
+                        f"Therefore: singlePrice = doublePrice × {min_pax}. "
+                        f"NEVER set singlePrice equal to doublePrice when minPax >= 2. "
+                        f"Example: if 2-pax rate is 339, then doublePrice=339 and singlePrice=339×2=678. "
+                        f"The pax-based price tiers map as: "
+                        f"2-pax rate → doublePrice, 3-pax rate → triplePrice, 4-pax rate → quadruplePrice. "
+                        f"The singlePrice is NEVER taken directly from the document; it is always computed "
+                        f"as doublePrice × {min_pax}."
+                        if min_pax >= 2 else
+                        f"minPax=1, so singlePrice may be taken directly from a '1 pax' column if present, "
+                        f"or set equal to doublePrice if no single-pax rate is stated."
+                    )
                 )
                 with st.spinner(f"AI extracting prices for modality **{mcode}**…"):
                     try:
@@ -304,6 +321,29 @@ def render_ct_modality_price_review(client):
                         f"The document likely has multiple duration columns — only the "
                         f"{_nights_str}-night prices are kept. Review and correct if needed."
                     )
+
+                # Enforce minPax single-price rule: singlePrice = doublePrice × minPax
+                # This overrides whatever the AI returned — a solo traveler pays for minPax seats.
+                if min_pax >= 2:
+                    _enforced_single = False
+                    for _row in ai_pl:
+                        _p = _row.get("price") or {}
+                        _dp_obj = _p.get("doublePrice")
+                        _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
+                        _sp_correct = round(_dp_amt * min_pax, 2)
+                        _sp_obj = _p.get("singlePrice")
+                        _sp_amt = (_sp_obj.get("amount") if isinstance(_sp_obj, dict) else _sp_obj) or 0.0
+                        if abs(_sp_amt - _sp_correct) > 0.01:
+                            _enforced_single = True
+                        _p["singlePrice"] = {"amount": _sp_correct, "currencyCode": currency}
+                        _row["price"] = _p
+                    if _enforced_single:
+                        st.info(
+                            f"ℹ️ **minPax={min_pax} rule applied**: singlePrice set to "
+                            f"doublePrice × {min_pax} for all seasons. "
+                            f"A solo traveler must pay for {min_pax} people since the tour "
+                            f"requires a minimum of {min_pax} pax per booking."
+                        )
 
                 if not ai_pl:
                     st.warning("⚠️ AI found no prices in the document for this modality. "
@@ -429,6 +469,12 @@ def render_ct_modality_price_review(client):
                         "keys singlePrice/doublePrice/triplePrice/quadruplePrice each being "
                         "{\"amount\": <number>, \"currencyCode\": \"" + currency + "\"}. "
                         "Prices must satisfy: singlePrice >= doublePrice >= triplePrice >= quadruplePrice. "
+                        f"CRITICAL: This tour has minPax={min_pax}. "
+                        + (
+                            f"singlePrice MUST equal doublePrice × {min_pax} in every season row — "
+                            f"a solo traveler pays for {min_pax} seats. Never set singlePrice = doublePrice. "
+                            if min_pax >= 2 else ""
+                        ) +
                         "Round prices to 2 decimal places. No extra text, only JSON."
                     )
                     _user_msg = (
