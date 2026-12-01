@@ -246,10 +246,30 @@ def _find_tour_across_suppliers(client, tour_code: str):
     return None, None
 
 
+def _fmt_price(val):
+    return f"€{val:,.0f}" if val is not None else "—"
+
+
+def _get_live_price(entry, occ):
+    mv = (entry.get("price") or {}).get(occ)
+    return mv.get("amount") if isinstance(mv, dict) else mv
+
+
 def _render_doc_compare(client):
+    """
+    Two-phase ClosedTour audit with accept/reject per price field.
+
+    Phase A: enter tour code + document → AI extracts prices per modality.
+    Phase B: for each modality, show TC vs document side by side.
+             Each differing price row has two buttons:
+             [Keep TC value]  [Use document value (€X)]
+    After all modalities reviewed → Apply accepted changes to TC.
+    """
     from document_reader import extract_raw_text
     from ai_extractor import extract_modality_data
+    from builder import normalize_price_list, fix_touching_season_boundaries
 
+    # ── Phase A: input ─────────────────────────────────────────────────────────
     if f"{_KEY}dc_results" not in st.session_state:
         st.markdown("Enter the tour code and upload the supplier price document.")
 
@@ -298,76 +318,301 @@ def _render_doc_compare(client):
                     live_opt = {}
             except Exception:
                 live_opt = {}
-            hint = (f"Extract prices ONLY for modality '{mcode}' (tour: {tour_code_input}). "
-                    f"Focus on per-person occupancy prices (single/double/triple/quadruple).")
+
+            raw_name = (live_opt.get("translations") or {}).get("EN") or {}
+            mname = (raw_name.get("name") if isinstance(raw_name, dict) else None) or mcode
+            _nights_str = str(nights) if nights else "unknown"
+            hint = (
+                f"Extract prices ONLY for modality '{mname}' (code: {mcode}, tour: {tour_code_input}). "
+                f"Focus on per-person occupancy prices (single/double/triple/quadruple).\n\n"
+                f"CRITICAL — MULTIPLE DURATION COLUMNS: If the document has columns for different "
+                f"durations (e.g. '4 nights' and '3 nights'), use ONLY the {_nights_str}-night column. "
+                f"Each date range must appear EXACTLY ONCE in the price_list.\n\n"
+                f"CRITICAL — PER-NIGHT PRICING: This tour is {_nights_str} nights. "
+                f"If document states 'per night', multiply every price by {_nights_str}.\n\n"
+                f"CRITICAL — CABIN PRICING: Single cabin rate → singlePrice. "
+                f"Double cabin rate ÷ 2 → doublePrice. "
+                f"If no triple/quadruple cabin, set those to 0."
+            )
             try:
-                ai_data = extract_modality_data(doc_text, human_hint=hint, tour_nights=nights)
+                ai_raw = extract_modality_data(doc_text, human_hint=hint, tour_nights=nights)
+                ai_pl = normalize_price_list(
+                    fix_touching_season_boundaries(ai_raw.get("price_list") or []),
+                    tour.get("currency") or "EUR"
+                )
                 ai_err = None
             except Exception as e:
-                ai_data = {}
+                ai_pl = []
                 ai_err = str(e)
-            results.append({"mcode": mcode, "live_opt": live_opt,
-                             "ai_data": ai_data, "ai_err": ai_err})
+            results.append({
+                "mcode": mcode, "mname": mname,
+                "live_opt": live_opt, "ai_pl": ai_pl, "ai_err": ai_err,
+            })
             prog.progress((idx + 1) / max(len(modality_codes), 1))
         prog.empty()
 
         st.session_state[f"{_KEY}dc_results"] = results
         st.session_state[f"{_KEY}dc_tour_code"] = tour_code_input
         st.session_state[f"{_KEY}dc_tour"] = tour
+        st.session_state[f"{_KEY}dc_sid"] = sid
+        st.session_state[f"{_KEY}dc_decisions"] = {}
         st.rerun()
 
+    # ── Phase B: review ────────────────────────────────────────────────────────
     results = st.session_state[f"{_KEY}dc_results"]
     shown_code = st.session_state.get(f"{_KEY}dc_tour_code", "")
     tour = st.session_state.get(f"{_KEY}dc_tour", {})
+    sid = st.session_state.get(f"{_KEY}dc_sid")
+    decisions = st.session_state.setdefault(f"{_KEY}dc_decisions", {})
 
-    # Header
     tour_name = (tour.get("name") or
                  (tour.get("datasheets") or {}).get("EN", {}).get("name") or shown_code)
     nights = tour.get("nights") or "?"
+    currency = tour.get("currency") or "EUR"
+
     st.markdown(
-        f"<div style='background:#f5f5f5;border-radius:8px;padding:12px 16px;margin-bottom:12px'>"
+        f"<div style='background:#f5f5f5;border-radius:8px;padding:12px 16px;margin-bottom:4px'>"
         f"<b style='font-size:16px'>{shown_code} — {tour_name}</b>"
-        f"&ensp;<span style='color:#666'>{nights} nights</span>"
+        f"&ensp;<span style='color:#666'>{nights} nights · {currency}</span>"
         f"</div>",
         unsafe_allow_html=True,
     )
+    st.caption("🟢 Green = matches TC.  🟡 Amber = differs — accept or reject each change below.")
 
-    total_diffs = 0
+    any_pending = False
+    any_changes = False
+
     for r in results:
         mcode = r["mcode"]
-        live_pl = (r["live_opt"].get("priceList") or [])
-        ai_pl = (r.get("ai_data") or {}).get("price_list") or []
+        mname = r.get("mname") or mcode
+        live_pl = r["live_opt"].get("priceList") or []
+        ai_pl = r.get("ai_pl") or []
         ai_err = r.get("ai_err")
 
-        table_html, has_mismatch = _price_table(live_pl, ai_pl)
-        if has_mismatch:
-            total_diffs += 1
+        # Build a lookup: live prices by (startDate, occ)
+        live_by_date = {}
+        for entry in live_pl:
+            sd = entry.get("startDate") or ""
+            ed = entry.get("endDate") or ""
+            live_by_date[(sd, ed)] = entry
 
-        icon = "⚠️" if (has_mismatch or ai_err) else "✅"
-        label = f"{icon} Modality: **{mcode}**"
-        if has_mismatch:
-            label += " — differences found"
-        elif not ai_err:
-            label += " — matches document"
+        # Collect findings: match / mismatch / new
+        findings = []
+        for ai_entry in ai_pl:
+            sd = ai_entry.get("startDate") or ""
+            ed = ai_entry.get("endDate") or ""
+            sname = ai_entry.get("name") or f"{sd}–{ed}"
+            live_entry = live_by_date.get((sd, ed))
+            for occ in _OCC:
+                ai_val = _get_live_price(ai_entry, occ)
+                tc_val = _get_live_price(live_entry, occ) if live_entry else None
+                if ai_val is None:
+                    continue
+                if tc_val is None:
+                    status = "new"
+                elif round(tc_val) == round(ai_val):
+                    status = "match"
+                else:
+                    status = "mismatch"
+                findings.append({
+                    "sd": sd, "ed": ed, "sname": sname, "occ": occ,
+                    "tc_val": tc_val, "ai_val": ai_val, "status": status,
+                })
 
-        with st.expander(label, expanded=bool(has_mismatch or ai_err)):
+        n_match = sum(1 for f in findings if f["status"] == "match")
+        n_diff = sum(1 for f in findings if f["status"] in ("mismatch", "new"))
+        icon = "✅" if not n_diff and not ai_err else ("⚠️" if n_diff else "❌")
+
+        with st.expander(
+            f"{icon} **{mcode}** — {mname}  "
+            f"({'no differences' if not n_diff else f'{n_diff} difference(s), {n_match} match(es)'})",
+            expanded=bool(n_diff or ai_err),
+        ):
             if ai_err:
                 st.warning(f"AI error: {ai_err}")
-            st.markdown(table_html, unsafe_allow_html=True)
-            if ai_pl and (r.get("ai_data") or {}).get("pricing_notes"):
-                st.caption(f"📝 {r['ai_data']['pricing_notes']}")
+
+            if not findings and not ai_err:
+                st.info("No prices extracted from document for this modality.")
+                continue
+
+            # Group by season
+            seasons_seen = []
+            by_season = {}
+            for f in findings:
+                key = (f["sd"], f["ed"], f["sname"])
+                if key not in by_season:
+                    by_season[key] = []
+                    seasons_seen.append(key)
+                by_season[key].append(f)
+
+            for (sd, ed, sname) in seasons_seen:
+                st.markdown(
+                    f"<div style='margin:10px 0 4px;font-weight:600;color:#333'>"
+                    f"{sname} &nbsp;<span style='font-weight:400;color:#888;font-size:13px'>"
+                    f"({sd} → {ed})</span></div>",
+                    unsafe_allow_html=True,
+                )
+
+                for f in by_season[(sd, ed, sname)]:
+                    occ = f["occ"]
+                    tc_val = f["tc_val"]
+                    ai_val = f["ai_val"]
+                    status = f["status"]
+                    dkey = f"{mcode}|{sd}|{occ}"
+
+                    if status == "match":
+                        st.markdown(
+                            f"<div style='background:#e8f5e9;border-radius:4px;"
+                            f"padding:5px 12px;margin:2px 0;font-size:14px'>"
+                            f"✅ <b>{_OCC_LABEL[occ]}</b>: {_fmt_price(tc_val)}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        decision = decisions.get(dkey)
+                        if decision == "tc":
+                            st.markdown(
+                                f"<div style='background:#e8f5e9;border-radius:4px;"
+                                f"padding:5px 12px;margin:2px 0;font-size:14px'>"
+                                f"✓ <b>{_OCC_LABEL[occ]}</b>: keeping TC {_fmt_price(tc_val)}"
+                                f"&nbsp;<span style='color:#888'>(document: {_fmt_price(ai_val)})</span>"
+                                f"</div>",
+                                unsafe_allow_html=True,
+                            )
+                        elif decision == "doc":
+                            st.markdown(
+                                f"<div style='background:#e3f2fd;border-radius:4px;"
+                                f"padding:5px 12px;margin:2px 0;font-size:14px'>"
+                                f"↩ <b>{_OCC_LABEL[occ]}</b>: will update "
+                                f"TC {_fmt_price(tc_val)} → {_fmt_price(ai_val)}"
+                                f"</div>",
+                                unsafe_allow_html=True,
+                            )
+                            any_changes = True
+                        else:
+                            any_pending = True
+                            new_lbl = "(new — not in TC)" if status == "new" else ""
+                            st.markdown(
+                                f"<div style='background:#fff8e1;border-left:3px solid #ffc107;"
+                                f"border-radius:4px;padding:5px 12px;margin:2px 0;font-size:14px'>"
+                                f"⚠️ <b>{_OCC_LABEL[occ]}</b>: "
+                                f"TC&nbsp;{_fmt_price(tc_val)} &nbsp;→&nbsp; "
+                                f"Doc&nbsp;{_fmt_price(ai_val)}&nbsp;{new_lbl}"
+                                f"</div>",
+                                unsafe_allow_html=True,
+                            )
+                            c1, c2 = st.columns(2)
+                            with c1:
+                                if st.button(f"Keep TC ({_fmt_price(tc_val)})",
+                                             key=f"dc_keep_{dkey}"):
+                                    decisions[dkey] = "tc"
+                                    st.rerun()
+                            with c2:
+                                if st.button(f"Use document ({_fmt_price(ai_val)})",
+                                             key=f"dc_use_{dkey}"):
+                                    decisions[dkey] = "doc"
+                                    st.rerun()
 
     st.markdown("---")
-    if total_diffs == 0:
-        st.success("All modalities match the document.")
+
+    if any_pending:
+        st.warning("Review all differences above before applying.")
+    elif any_changes:
+        st.info("Ready to apply accepted changes to TC.")
+        if st.button("✅ Apply accepted changes to TC", type="primary",
+                     key=f"{_KEY}dc_apply"):
+            _apply_doc_compare_changes(client, results, decisions, sid, shown_code,
+                                       tour.get("providerCode") or shown_code, currency)
     else:
-        st.warning(f"**{total_diffs}** modality/modalities have price differences.")
+        st.success("All prices reviewed — no changes to apply.")
 
     if st.button("🔄 Check a different tour", key=f"{_KEY}dc_reset"):
-        for k in (f"{_KEY}dc_raw_text", f"{_KEY}dc_results",
-                  f"{_KEY}dc_tour_code", f"{_KEY}dc_tour"):
-            st.session_state.pop(k, None)
+        for k in list(st.session_state.keys()):
+            if k.startswith(f"{_KEY}dc_"):
+                del st.session_state[k]
         st.rerun()
+
+
+def _apply_doc_compare_changes(client, results, decisions, sid, tour_code, provider_code, currency):
+    from schemas import ContractClosedTourOptionVO, OptionTranslation
+    from builder import WEEKDAY_NAMES
+    from app_helpers import _map_fetched_option_to_data
+
+    any_error = False
+    for r in results:
+        mcode = r["mcode"]
+        live_opt = r["live_opt"]
+        ai_pl = r.get("ai_pl") or []
+
+        # Rebuild price list: apply "doc" decisions
+        live_pl = live_opt.get("priceList") or []
+        # Index live by (startDate, endDate)
+        live_by_date = {(e.get("startDate"), e.get("endDate")): e for e in live_pl}
+
+        # Build updated list: start from live, apply "doc" decisions for mismatches,
+        # and add new seasons from document if accepted
+        updated_pl = [dict(e) for e in live_pl]
+        updated_by_date = {(e.get("startDate"), e.get("endDate")): e for e in updated_pl}
+
+        for ai_entry in ai_pl:
+            sd = ai_entry.get("startDate")
+            ed = ai_entry.get("endDate")
+            for occ in _OCC:
+                dkey = f"{mcode}|{sd}|{occ}"
+                if decisions.get(dkey) == "doc":
+                    ai_val = _get_live_price(ai_entry, occ)
+                    if ai_val is None:
+                        continue
+                    if (sd, ed) in updated_by_date:
+                        entry = updated_by_date[(sd, ed)]
+                        if "price" not in entry:
+                            entry["price"] = {}
+                        entry["price"][occ] = {"amount": ai_val, "currencyCode": currency}
+                    else:
+                        # New season from document
+                        new_entry = dict(ai_entry)
+                        new_entry["price"] = {occ: {"amount": ai_val, "currencyCode": currency}}
+                        updated_pl.append(new_entry)
+                        updated_by_date[(sd, ed)] = new_entry
+
+        translations = live_opt.get("translations") or {"EN": {"name": mcode}}
+        op_days = live_opt.get("operationalDays") or list(WEEKDAY_NAMES)
+        try:
+            opt = ContractClosedTourOptionVO(
+                code=mcode,
+                operationalDays=op_days,
+                stopSales=live_opt.get("stopSales") or [],
+                priceList=updated_pl,
+                translations={
+                    lang: OptionTranslation(
+                        name=(v.get("name") if isinstance(v, dict) else mcode) or mcode,
+                        remarks=(v.get("remarks") if isinstance(v, dict) else None)
+                    )
+                    for lang, v in translations.items()
+                },
+                onRequest=live_opt.get("onRequest") or False,
+                quantityPerDay=live_opt.get("quantityPerDay") or 99,
+                useAdditionalOnRequestQuota=live_opt.get("useAdditionalOnRequestQuota") or False,
+            )
+            payload = opt.dict()
+        except Exception as e:
+            st.error(f"❌ {mcode}: payload error — {e}")
+            any_error = True
+            continue
+
+        with st.spinner(f"Updating {mcode}…"):
+            try:
+                resp = client.update_closed_tour_option(sid, provider_code, payload)
+                if isinstance(resp, dict) and "error" in resp:
+                    st.error(f"❌ {mcode}: {resp.get('message') or resp}")
+                    any_error = True
+                else:
+                    st.success(f"✅ {mcode} updated successfully")
+            except Exception as e:
+                st.error(f"❌ {mcode}: {e}")
+                any_error = True
+
+    if not any_error:
+        st.balloons()
 
 
 # ── Main render ────────────────────────────────────────────────────────────────
