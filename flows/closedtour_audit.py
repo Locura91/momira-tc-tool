@@ -255,6 +255,544 @@ def _get_live_price(entry, occ):
     return mv.get("amount") if isinstance(mv, dict) else mv
 
 
+def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
+    """Full audit: basic info review + modality price review, one document upload."""
+    from document_reader import extract_raw_text
+    from ai_extractor import extract_closed_tour_main_info, extract_modality_data
+    from builder import normalize_price_list, fix_touching_season_boundaries
+    from schemas import ContractClosedTourOptionVO, OptionTranslation, WEEKDAY_NAMES
+    from app_helpers import _fetch_url_text_safe, _map_fetched_option_to_data
+    from flows.ct_modality_price_review import (
+        _OCC_KEYS, _OCC_LABELS, _price_from_row,
+    )
+    import re as _re
+    import datetime as _dt
+
+    _FA = "cta_fa_"
+
+    def _fs(key, default=None):
+        return st.session_state.get(f"{_FA}{key}", default)
+
+    fa_step = _fs("step", 1)
+    mcodes = fetched_tour.get("modalityCodes") or []
+    currency = fetched_tour.get("currency") or "EUR"
+    min_pax = fetched_tour.get("minPax") or 1
+    max_pax = fetched_tour.get("maxPax") or 4
+    nights = fetched_tour.get("nights")
+    provider_code = fetched_tour.get("providerCode") or tour_code
+
+    _active_occ = _OCC_KEYS[:min(max(max_pax, 1), 4)]
+    _PAX_TO_OCC = {2: "doublePrice", 3: "triplePrice", 4: "quadruplePrice"}
+    _CHILD_PRICE_KEYS = {
+        "singlePrice": "singleChildPrice", "doublePrice": "doubleChildPrice",
+        "triplePrice": "tripleChildPrice", "quadruplePrice": "quadrupleChildPrice",
+    }
+    _CHILD_DISC_KEYS = {
+        "singlePrice": "singleChildPercentageDiscount",
+        "doublePrice": "doubleChildPercentageDiscount",
+        "triplePrice": "tripleChildPercentageDiscount",
+        "quadruplePrice": "quadrupleChildPercentageDiscount",
+    }
+
+    # ── FA Step 1: Choose scope ────────────────────────────────────────────────
+    if fa_step == 1:
+        st.subheader("Full Audit — What to Update")
+        st.caption("Choose what the document should update, then upload the document.")
+
+        do_basic = st.checkbox("📋 Update basic info (name, description, included/excluded, meeting point, times, cancellation)",
+                               value=True, key=f"{_FA}do_basic_cb")
+        do_prices = st.checkbox("💶 Update modality prices", value=bool(mcodes),
+                                key=f"{_FA}do_prices_cb")
+
+        selected_mcodes = []
+        if do_prices:
+            if mcodes:
+                st.markdown("**Which modalities to update?** (all checked by default)")
+                for mc in mcodes:
+                    if st.checkbox(f"`{mc}`", value=True, key=f"{_FA}mc_{mc}"):
+                        selected_mcodes.append(mc)
+            else:
+                st.warning("No existing modalities found — only basic info can be updated.")
+                do_prices = False
+
+        if not do_basic and not do_prices:
+            st.info("Select at least one scope to continue.")
+            return
+
+        if st.button("➡️ Continue to document upload", type="primary", key=f"{_FA}scope_cont"):
+            st.session_state[f"{_FA}step"] = 2
+            st.session_state[f"{_FA}do_basic"] = do_basic
+            st.session_state[f"{_FA}do_prices"] = do_prices
+            st.session_state[f"{_FA}selected_mcodes"] = selected_mcodes
+            st.rerun()
+        return
+
+    # ── FA Step 2: Document upload ─────────────────────────────────────────────
+    if fa_step == 2:
+        do_basic = _fs("do_basic", True)
+        do_prices = _fs("do_prices", True)
+        selected_mcodes = _fs("selected_mcodes", mcodes)
+        st.subheader("Full Audit — Upload Document")
+        scope_parts = []
+        if do_basic:
+            scope_parts.append("basic info")
+        if do_prices:
+            scope_parts.append(f"prices for: {', '.join(selected_mcodes)}")
+        st.caption(f"Updating: {' + '.join(scope_parts)}")
+
+        url = st.text_input("Document URL (optional)", value="", key=f"{_FA}doc_url",
+                             placeholder="https://…")
+        uploaded = st.file_uploader("Or upload a file (PDF, Word, Excel…)",
+                                     key=f"{_FA}doc_upload", accept_multiple_files=False)
+
+        if st.button("🔎 Extract text & continue", type="primary",
+                     disabled=not (url.strip() or uploaded), key=f"{_FA}extract"):
+            combined = []
+            with st.spinner("Reading document…"):
+                if url.strip():
+                    text, err = _fetch_url_text_safe(url.strip())
+                    if text:
+                        combined.append(text)
+                    else:
+                        st.warning(f"Could not fetch URL: {err}")
+                if uploaded:
+                    suffix = os.path.splitext(uploaded.name)[1]
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                        tmp.write(uploaded.getbuffer())
+                        tmp_path = tmp.name
+                    combined.append(extract_raw_text(tmp_path))
+            if not combined:
+                st.error("No text could be extracted. Try a different document or URL.")
+                return
+            st.session_state[f"{_FA}raw_text"] = "\n\n".join(combined)
+            st.session_state[f"{_FA}step"] = 3
+            st.rerun()
+        return
+
+    # ── FA Step 3: AI extraction ───────────────────────────────────────────────
+    if fa_step == 3:
+        do_basic = _fs("do_basic", True)
+        do_prices = _fs("do_prices", True)
+        selected_mcodes = _fs("selected_mcodes", mcodes)
+        raw_text = _fs("raw_text", "")
+
+        if not _fs("ai_done"):
+            if do_basic:
+                with st.spinner("AI extracting basic tour info…"):
+                    try:
+                        bi = extract_closed_tour_main_info(raw_text)
+                    except Exception as e:
+                        bi = {}
+                        st.warning(f"Basic info extraction failed: {e}")
+                st.session_state[f"{_FA}basic_ai"] = bi
+
+            if do_prices:
+                mod_ai = {}
+                for mcode in selected_mcodes:
+                    with st.spinner(f"AI extracting prices for modality **{mcode}**…"):
+                        try:
+                            result = extract_modality_data(raw_text, tour_nights=nights)
+                            mod_ai[mcode] = {"data": result, "error": None}
+                        except Exception as e:
+                            mod_ai[mcode] = {"data": {}, "error": str(e)}
+                st.session_state[f"{_FA}mod_ai"] = mod_ai
+
+            st.session_state[f"{_FA}ai_done"] = True
+            st.session_state[f"{_FA}step"] = 4
+            st.rerun()
+        else:
+            st.session_state[f"{_FA}step"] = 4
+            st.rerun()
+        return
+
+    # ── FA Step 4: Review ──────────────────────────────────────────────────────
+    if fa_step == 4:
+        do_basic = _fs("do_basic", True)
+        do_prices = _fs("do_prices", True)
+        selected_mcodes = _fs("selected_mcodes", mcodes)
+        basic_ai = _fs("basic_ai") or {}
+        mod_ai = _fs("mod_ai") or {}
+
+        # ── Section A: Basic info ──────────────────────────────────────────────
+        if do_basic:
+            st.subheader("📋 Basic Info Review")
+            st.caption("Left = current TC value. Right = AI suggestion (edit as needed).")
+
+            live_ds = (fetched_tour.get("datasheets") or {}).get("EN") or {}
+
+            def _bi_field(label, live_val, ai_val, key, multiline=False, height=100):
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.markdown(f"**Current TC — {label}**")
+                    st.caption(live_val or "_(empty)_")
+                with col2:
+                    st.markdown(f"**AI suggested — {label}**")
+                    if multiline:
+                        return st.text_area(label, value=ai_val if ai_val else (live_val or ""),
+                                            key=f"{_FA}bi_{key}", label_visibility="collapsed",
+                                            height=height)
+                    else:
+                        return st.text_input(label, value=ai_val if ai_val else (live_val or ""),
+                                             key=f"{_FA}bi_{key}", label_visibility="collapsed")
+
+            st.markdown("---")
+            _bi_field("Tour name", fetched_tour.get("name"), basic_ai.get("tour_name"), "name")
+            st.markdown("---")
+            _bi_field("Description", live_ds.get("description"), basic_ai.get("description"),
+                      "desc", multiline=True, height=150)
+            st.markdown("---")
+            _bi_field("Included", live_ds.get("included"), basic_ai.get("included"),
+                      "included", multiline=True)
+            st.markdown("---")
+            _bi_field("Excluded", live_ds.get("excluded"), basic_ai.get("excluded"),
+                      "excluded", multiline=True)
+            st.markdown("---")
+            _bi_field("Meeting Point", live_ds.get("meetingPoint"), basic_ai.get("meeting_point"),
+                      "meeting_point")
+            st.markdown("---")
+            _bi_field("Voucher Remarks", live_ds.get("voucherRemarks"),
+                      basic_ai.get("what_to_bring") or basic_ai.get("policy_remarks"),
+                      "voucher_remarks", multiline=True)
+            st.markdown("---")
+            col_st, col_en = st.columns(2)
+            with col_st:
+                st.markdown("**Start Time (airport arrival + 2h)**")
+                st.number_input("Start Time — hidden", label_visibility="collapsed",
+                                min_value=0.0, key="_dummy_st", value=0.0)
+                st.text_input("Start Time", value=basic_ai.get("start_time") or fetched_tour.get("startTime") or "",
+                              key=f"{_FA}bi_start_time", placeholder="HH:MM", label_visibility="collapsed")
+                st.caption(f"Current TC: {fetched_tour.get('startTime') or '(not set)'}")
+            with col_en:
+                st.markdown("**End Time (flight departure − 2h)**")
+                st.number_input("End Time — hidden", label_visibility="collapsed",
+                                min_value=0.0, key="_dummy_en", value=0.0)
+                st.text_input("End Time", value=basic_ai.get("end_time") or fetched_tour.get("endTime") or "",
+                              key=f"{_FA}bi_end_time", placeholder="HH:MM", label_visibility="collapsed")
+                st.caption(f"Current TC: {fetched_tour.get('endTime') or '(not set)'}")
+            st.markdown("---")
+
+            # Cancellation
+            st.markdown("**Cancellation Policy**")
+            live_cancel = fetched_tour.get("cancellationRanges") or []
+            ai_cancel = basic_ai.get("cancellation_policy_tiers") or []
+            col1, col2 = st.columns(2)
+            with col1:
+                st.caption("Current TC:")
+                for c in live_cancel:
+                    st.caption(f"  {c.get('days')} days → {c.get('percentage')}% refund")
+            with col2:
+                if ai_cancel:
+                    st.caption("AI suggested (edit below):")
+                    for ci, tier in enumerate(ai_cancel):
+                        cc1, cc2 = st.columns(2)
+                        with cc1:
+                            st.number_input(f"Days (row {ci+1})", value=int(tier.get("days") or 30),
+                                            min_value=0, key=f"{_FA}bi_cancel_days_{ci}")
+                        with cc2:
+                            st.number_input(f"Refund % (row {ci+1})", value=float(tier.get("percentage") or 100.0),
+                                            min_value=0.0, max_value=100.0,
+                                            key=f"{_FA}bi_cancel_pct_{ci}")
+                else:
+                    st.caption("_(No cancellation policy found in document — current TC kept)_")
+
+        # ── Section B: Modality prices ─────────────────────────────────────────
+        if do_prices:
+            st.markdown("---")
+            st.subheader("💶 Modality Price Review")
+            st.caption(f"Showing {len(_active_occ)} occupancy slot(s) based on maxPax={max_pax}.")
+
+            # Fetch live modalities (cached)
+            if not _fs("live_mods_done"):
+                live_mods_data = {}
+                for mcode in selected_mcodes:
+                    with st.spinner(f"Fetching {mcode} from TC…"):
+                        try:
+                            opt = client.get_closed_tour_option(supplier_id, provider_code, mcode)
+                            if opt and isinstance(opt, dict) and "error" not in opt:
+                                live_mods_data[mcode] = {
+                                    "raw": opt, "data": _map_fetched_option_to_data(opt)
+                                }
+                            else:
+                                live_mods_data[mcode] = {"raw": {}, "data": {}, "error": str(opt)}
+                        except Exception as e:
+                            live_mods_data[mcode] = {"raw": {}, "data": {}, "error": str(e)}
+                st.session_state[f"{_FA}live_mods"] = live_mods_data
+                st.session_state[f"{_FA}live_mods_done"] = True
+                st.rerun()
+
+            live_mods_data = _fs("live_mods") or {}
+
+            def _pax_count_from_name(name):
+                if not name:
+                    return None
+                m = _re.match(r'^\s*(\d+)\s*(?:pax|packs?|person|people|guests?)?',
+                              name.strip(), _re.IGNORECASE)
+                return int(m.group(1)) if m else None
+
+            _today_str = _dt.date.today().isoformat()
+
+            for mi, mcode in enumerate(selected_mcodes):
+                mod = live_mods_data.get(mcode, {})
+                merr = mod.get("error")
+                ai = (mod_ai.get(mcode) or {})
+                ai_data = ai.get("data") or {}
+                ai_err = ai.get("error")
+
+                with st.expander(f"Modality: **{mcode}**" + (" ⚠️" if merr or ai_err else ""),
+                                 expanded=(mi == 0)):
+                    if merr:
+                        st.error(f"Could not load from TC: {merr}")
+                        continue
+                    if ai_err:
+                        st.warning(f"AI error: {ai_err}")
+
+                    live_pl = (mod.get("data") or {}).get("price_list") or []
+                    if live_pl:
+                        st.caption(f"Current TC: {len(live_pl)} season(s)")
+
+                    # AI proposed price list with pax-tier collapse
+                    ai_pl_raw = fix_touching_season_boundaries(ai_data.get("price_list") or [])
+                    ai_pl_norm = normalize_price_list(ai_pl_raw, currency)
+
+                    _range_groups = {}
+                    for _row in ai_pl_norm:
+                        _k = (_row.get("startDate"), _row.get("endDate"))
+                        _range_groups.setdefault(_k, []).append(_row)
+
+                    ai_pl = []
+                    _collapsed = False
+                    for (_sd, _ed), _rows in _range_groups.items():
+                        _pax_counts = [_pax_count_from_name(r.get("name")) for r in _rows]
+                        _has_pax = any(p is not None for p in _pax_counts)
+                        if _has_pax:
+                            _collapsed = True
+                            _merged = {}
+                            for _row, _pc in zip(_rows, _pax_counts):
+                                _p = _row.get("price") or {}
+                                if _pc and _pc in _PAX_TO_OCC:
+                                    _occ = _PAX_TO_OCC[_pc]
+                                    _v = _p.get(_occ)
+                                    _amt = (_v.get("amount") if isinstance(_v, dict) else _v) or 0.0
+                                    if _amt == 0.0:
+                                        for _ok in _OCC_KEYS:
+                                            _vv = _p.get(_ok)
+                                            _aa = (_vv.get("amount") if isinstance(_vv, dict) else _vv) or 0.0
+                                            if _aa > 0:
+                                                _amt = _aa
+                                                break
+                                    _merged[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
+                            _dp = (_merged.get("doublePrice") or {}).get("amount") or 0.0
+                            _merged["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2),
+                                                       "currencyCode": currency}
+                            if not (_merged.get("triplePrice") or {}).get("amount"):
+                                _merged["triplePrice"] = {"amount": _dp, "currencyCode": currency}
+                            if not (_merged.get("quadruplePrice") or {}).get("amount"):
+                                _merged["quadruplePrice"] = {"amount": _dp, "currencyCode": currency}
+                            ai_pl.append({"startDate": _sd, "endDate": _ed,
+                                          "name": f"{_sd}–{_ed}", "price": _merged})
+                        else:
+                            ai_pl.append(_rows[0] if len(_rows) == 1 else _rows[0])
+
+                    if _collapsed:
+                        st.info(f"ℹ️ Pax-tier mapping applied. Single = Double × {min_pax} (minPax={min_pax}).")
+
+                    # Clamp past start dates + enforce singlePrice = doublePrice × minPax
+                    _past_clamped = False
+                    for _row in ai_pl:
+                        _p = _row.get("price") or {}
+                        _dp_obj = _p.get("doublePrice")
+                        _dp_amt = (_dp_obj.get("amount") if isinstance(_dp_obj, dict) else _dp_obj) or 0.0
+                        _p["singlePrice"] = {"amount": round(_dp_amt * max(min_pax, 1), 2),
+                                              "currencyCode": currency}
+                        _row["price"] = _p
+                        if _row.get("startDate") and _row["startDate"] < _today_str:
+                            _row["startDate"] = _today_str
+                            _past_clamped = True
+                    if _past_clamped:
+                        st.warning(f"📅 Start date(s) adjusted to today ({_today_str}).")
+
+                    if not ai_pl:
+                        st.warning("No prices found in document for this modality.")
+                        st.session_state[f"{_FA}final_pl_{mi}"] = []
+                        continue
+
+                    # Header
+                    _hcols = st.columns([1.2] + [1, 1] * len(_active_occ))
+                    _hcols[0].markdown("**Season**")
+                    for _hi, _ok in enumerate(_active_occ):
+                        _hcols[1 + _hi * 2].markdown(f"**{_OCC_LABELS[_ok]} — Adult**")
+                        _hcols[2 + _hi * 2].markdown(f"**{_OCC_LABELS[_ok]} — Child**")
+
+                    edited_pl = []
+                    for si, row in enumerate(ai_pl):
+                        s = row.get("startDate", "")
+                        e = row.get("endDate", "")
+                        edited_row = dict(row)
+                        new_prices = {}
+                        _raw_price = row.get("price") or {}
+                        _rcols = st.columns([1.2] + [1, 1] * len(_active_occ))
+                        _rcols[0].markdown(f"{s}<br><small>→ {e}</small>", unsafe_allow_html=True)
+                        for _ri, occ_key in enumerate(_active_occ):
+                            adult_val = _price_from_row(row, occ_key)
+                            _child_raw = _raw_price.get(_CHILD_PRICE_KEYS[occ_key])
+                            if _child_raw is not None:
+                                child_val = float(_child_raw.get("amount")
+                                                  if isinstance(_child_raw, dict) else _child_raw)
+                            else:
+                                child_val = float(adult_val) if adult_val is not None else 0.0
+                            with _rcols[1 + _ri * 2]:
+                                new_adult = st.number_input(
+                                    "Adult",
+                                    value=float(adult_val) if adult_val is not None else 0.0,
+                                    min_value=0.0, step=1.0, format="%.2f",
+                                    key=f"{_FA}adult_{mi}_{si}_{occ_key}",
+                                    label_visibility="collapsed",
+                                )
+                            with _rcols[2 + _ri * 2]:
+                                new_child = st.number_input(
+                                    "Child",
+                                    value=child_val,
+                                    min_value=0.0, step=1.0, format="%.2f",
+                                    key=f"{_FA}child_{mi}_{si}_{occ_key}",
+                                    label_visibility="collapsed",
+                                )
+                            new_prices[occ_key] = (new_adult, new_child)
+
+                        price_obj = {}
+                        for occ_key, (adult_amt, child_amt) in new_prices.items():
+                            price_obj[occ_key] = {"amount": adult_amt, "currencyCode": currency}
+                            if adult_amt > 0:
+                                disc = max(0.0, round((1.0 - child_amt / adult_amt) * 100.0, 1))
+                            else:
+                                disc = 0.0
+                            if disc > 0:
+                                price_obj[_CHILD_DISC_KEYS[occ_key]] = disc
+                        for _inactive in _OCC_KEYS:
+                            if _inactive not in _active_occ:
+                                price_obj[_inactive] = {"amount": 0.0, "currencyCode": currency}
+                        edited_row["price"] = price_obj
+                        edited_pl.append(edited_row)
+
+                    st.session_state[f"{_FA}final_pl_{mi}"] = edited_pl
+
+        st.markdown("---")
+        if st.button("✅ Apply all to TC", type="primary", key=f"{_FA}apply"):
+            st.session_state[f"{_FA}step"] = 5
+            st.rerun()
+        return
+
+    # ── FA Step 5: Apply ───────────────────────────────────────────────────────
+    if fa_step == 5:
+        do_basic = _fs("do_basic")
+        do_prices = _fs("do_prices")
+        selected_mcodes = _fs("selected_mcodes", mcodes)
+        any_error = False
+
+        if do_basic:
+            st.markdown("### Applying basic info…")
+            live_ds = (fetched_tour.get("datasheets") or {}).get("EN") or {}
+            en_updated = dict(live_ds)
+            en_updated["name"] = st.session_state.get(f"{_FA}bi_name", fetched_tour.get("name") or "")
+            en_updated["description"] = st.session_state.get(f"{_FA}bi_desc", live_ds.get("description") or "")
+            en_updated["included"] = st.session_state.get(f"{_FA}bi_included", live_ds.get("included") or "")
+            en_updated["excluded"] = st.session_state.get(f"{_FA}bi_excluded", live_ds.get("excluded") or "")
+            en_updated["meetingPoint"] = st.session_state.get(f"{_FA}bi_meeting_point", live_ds.get("meetingPoint") or "")
+            en_updated["voucherRemarks"] = st.session_state.get(f"{_FA}bi_voucher_remarks", live_ds.get("voucherRemarks") or "")
+
+            update_payload = dict(fetched_tour)
+            update_payload["name"] = en_updated["name"]
+            updated_ds = dict(fetched_tour.get("datasheets") or {})
+            updated_ds["EN"] = en_updated
+            update_payload["datasheets"] = updated_ds
+            update_payload["startTime"] = st.session_state.get(f"{_FA}bi_start_time", fetched_tour.get("startTime") or "")
+            update_payload["endTime"] = st.session_state.get(f"{_FA}bi_end_time", fetched_tour.get("endTime") or "")
+
+            # Cancellation: apply edited tiers if AI found any
+            ai_cancel = (_fs("basic_ai") or {}).get("cancellation_policy_tiers") or []
+            if ai_cancel:
+                new_cancel = []
+                for ci, tier in enumerate(ai_cancel):
+                    days = st.session_state.get(f"{_FA}bi_cancel_days_{ci}", int(tier.get("days") or 30))
+                    pct = st.session_state.get(f"{_FA}bi_cancel_pct_{ci}", float(tier.get("percentage") or 100.0))
+                    new_cancel.append({"days": int(days), "percentage": float(pct)})
+                update_payload["cancellationRanges"] = new_cancel
+
+            with st.spinner("Updating basic tour info…"):
+                try:
+                    resp = client.update_closed_tour(supplier_id, update_payload)
+                    if isinstance(resp, dict) and "error" in resp:
+                        st.error(f"❌ Basic info update failed: {resp.get('message') or resp}")
+                        any_error = True
+                    else:
+                        st.success("✅ Basic tour info updated successfully")
+                except Exception as e:
+                    st.error(f"❌ Basic info update failed: {e}")
+                    any_error = True
+
+        if do_prices:
+            st.markdown("### Applying modality prices…")
+            live_mods_data = _fs("live_mods") or {}
+            for mi, mcode in enumerate(selected_mcodes):
+                mod = live_mods_data.get(mcode, {})
+                if mod.get("error"):
+                    st.warning(f"⏭️ {mcode} skipped (live fetch failed)")
+                    continue
+                edited_pl = st.session_state.get(f"{_FA}final_pl_{mi}", [])
+                if not edited_pl:
+                    st.warning(f"⏭️ {mcode} skipped (no prices to apply)")
+                    continue
+                raw = mod.get("raw") or {}
+                translations = raw.get("translations") or {"EN": {"name": mcode}}
+                op_days = raw.get("operationalDays") or list(WEEKDAY_NAMES)
+                try:
+                    opt = ContractClosedTourOptionVO(
+                        code=mcode,
+                        operationalDays=op_days,
+                        stopSales=raw.get("stopSales") or [],
+                        priceList=edited_pl,
+                        translations={
+                            lang: OptionTranslation(
+                                name=(v.get("name") if isinstance(v, dict) else mcode) or mcode,
+                                remarks=(v.get("remarks") if isinstance(v, dict) else None),
+                            )
+                            for lang, v in translations.items()
+                        },
+                        onRequest=raw.get("onRequest", True),
+                        quantityPerDay=raw.get("quantityPerDay") or 99,
+                        useAdditionalOnRequestQuota=raw.get("useAdditionalOnRequestQuota") or False,
+                    )
+                    payload = opt.dict()
+                except Exception as e:
+                    st.error(f"❌ {mcode}: payload error — {e}")
+                    any_error = True
+                    continue
+
+                with st.spinner(f"Updating {mcode}…"):
+                    try:
+                        resp = client.update_closed_tour_option(supplier_id, provider_code, payload)
+                        if isinstance(resp, dict) and "error" in resp:
+                            st.error(f"❌ {mcode}: {resp.get('message') or resp}")
+                            any_error = True
+                        else:
+                            st.success(f"✅ {mcode} updated")
+                    except Exception as e:
+                        st.error(f"❌ {mcode}: {e}")
+                        any_error = True
+
+        if not any_error:
+            st.balloons()
+            st.success("✅ Full audit complete — all changes saved to Travel Compositor.")
+        else:
+            st.error("Some updates failed. Check the errors above.")
+
+        if st.button("🔁 Audit another tour", key=f"{_FA}restart"):
+            for k in list(st.session_state.keys()):
+                if k.startswith("cta_"):
+                    del st.session_state[k]
+            st.rerun()
+
+
+# ── DEPRECATED: replaced by render_ct_modality_price_review ───────────────────
 def _render_doc_compare(client):
     """
     Two-phase ClosedTour audit with accept/reject per price field.
@@ -618,178 +1156,151 @@ def _apply_doc_compare_changes(client, results, decisions, sid, tour_code, provi
 # ── Main render ────────────────────────────────────────────────────────────────
 
 def render_closedtour_audit(client):
+    """Hub: find tour → choose action (Add modality / Update prices / Full audit)."""
+    from flows.ct_modality_price_review import render_ct_modality_price_review
+
+    st.subheader("ClosedTour — Tour Hub")
+    st.caption(f"Build: `{MODULE_BUILD}`")
+
+    _HUB = "cta_hub_"
+
+    def _hs(key, default=None):
+        return st.session_state.get(f"{_HUB}{key}", default)
+
+    # Legacy goto_price_review flag (from older code paths)
     if st.session_state.get(f"{_KEY}goto_price_review"):
-        from flows.ct_modality_price_review import render_ct_modality_price_review
         render_ct_modality_price_review(client)
         return
 
-    st.subheader("ClosedTour Audit")
-    st.caption(f"Build: `{MODULE_BUILD}`")
-
-    mode = st.radio(
-        "What would you like to do?",
-        [
-            "Review / update modality prices",
-            "Add new modality",
-            "Full audit (basic info + prices)",
-        ],
-        key=f"{_KEY}mode",
-        horizontal=True,
-    )
-
-    if mode.startswith("Review"):
-        _render_doc_compare(client)
+    # If ctpr action already pre-loaded by hub, hand off immediately
+    if _hs("ctpr_preloaded") and _hs("action") in ("add_option", "update_prices"):
+        render_ct_modality_price_review(client)
         return
 
-    if mode.startswith("Add new"):
-        from flows.ct_modality_price_review import render_ct_modality_price_review
-        render_ct_modality_price_review(client, force_action="add_option")
+    # Hub Step 1: find the tour
+    hub_step = _hs("step", 1)
+
+    if hub_step == 1:
+        st.markdown("Enter a tour code to get started.")
+        tc_input = st.text_input("Tour code", value=_hs("tour_code_input", ""),
+                                  key=f"{_HUB}tc_input", placeholder="e.g. TOUR123")
+        if st.button("🔍 Find tour", type="primary",
+                     disabled=not tc_input.strip(), key=f"{_HUB}find"):
+            with st.spinner("Searching all suppliers…"):
+                result = _find_tour_across_suppliers(client, tc_input.strip().upper())
+            if not result:
+                st.error(f"Tour code **{tc_input.strip()}** not found in any Momira supplier.")
+                return
+            st.session_state[f"{_HUB}step"] = 2
+            st.session_state[f"{_HUB}tour_code"] = result["code"]
+            st.session_state[f"{_HUB}supplier_id"] = result["supplier_id"]
+            st.session_state[f"{_HUB}supplier_name"] = result["supplier_name"]
+            st.session_state[f"{_HUB}fetched"] = result["tour"]
+            st.session_state[f"{_HUB}tour_code_input"] = tc_input.strip().upper()
+            st.session_state[f"{_HUB}ctpr_preloaded"] = False
+            st.session_state[f"{_HUB}action"] = None
+            st.rerun()
         return
 
-    # ── Audit all ─────────────────────────────────────────────────────────────
-    suppliers = _load_momira_suppliers(client)
-    if not suppliers:
-        st.warning("No active suppliers found.")
-        return
+    # Hub Step 2: show tour summary + action buttons
+    tour_code = _hs("tour_code")
+    supplier_id = _hs("supplier_id")
+    supplier_name = _hs("supplier_name", "")
+    fetched = _hs("fetched") or {}
+    mcodes = fetched.get("modalityCodes") or []
+    nights = fetched.get("nights") or "?"
+    currency = fetched.get("currency") or "EUR"
+    min_pax = fetched.get("minPax") or 1
+    max_pax = fetched.get("maxPax") or 4
+    provider_code = fetched.get("providerCode") or tour_code
+    name = fetched.get("name") or tour_code
+    start_t = fetched.get("startTime") or "—"
+    end_t = fetched.get("endTime") or "—"
 
-    supplier_options = {f"{s['name']} ({s['id']})": s["id"] for s in suppliers}
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        selected = st.selectbox("Supplier", list(supplier_options.keys()),
-                                key=f"{_KEY}supplier")
-    with col2:
-        st.markdown("<br>", unsafe_allow_html=True)
-        run = st.button("Run audit", type="primary", key=f"{_KEY}run",
-                        use_container_width=True)
-    if not run:
-        return
-
-    supplier_id = supplier_options[selected]
-
-    with st.spinner("Loading closed tours…"):
-        try:
-            raw = client.get_closed_tours(supplier_id, first=0, limit=200)
-        except Exception as e:
-            st.error(f"Failed to load: {e}")
-            return
-
-    tours = normalize_list_response(raw, _WRAPPER_KEYS)
-    if not tours:
-        st.info("No closed tours for this supplier.")
-        return
-
-    st.markdown(f"**{len(tours)} tour(s) found**")
-    st.markdown("---")
-
-    phase1_issues = 0
-    phase2_issues = 0
-    options_checked = 0
-
-    for tour in tours:
-        code = tour.get("code") or "(no code)"
-        ds = tour.get("datasheets") or {}
-        name = (tour.get("name") or (ds.get("EN") or {}).get("name") or code)
-        modality_codes = tour.get("modalityCodes") or []
-        nights = tour.get("nights") or "?"
-
-        basic_issues = _audit_basic_info(tour)
-        phase1_issues += len(basic_issues)
-
-        # Collect modality issues first so we can set the expander icon
-        mod_results = []
-        for mcode in modality_codes:
-            try:
-                option = client.get_closed_tour_option(supplier_id, code, mcode)
-            except Exception as e:
-                mod_results.append({"mcode": mcode, "issues": [f"API error: {e}"],
-                                    "price_list": [], "op_days": []})
-                continue
-            if not option or (isinstance(option, dict) and option.get("error")):
-                mod_results.append({"mcode": mcode, "issues": ["Could not load from TC"],
-                                    "price_list": [], "op_days": []})
-                continue
-            issues = _audit_option(option, code)
-            options_checked += 1
-            phase2_issues += len(issues)
-            mod_results.append({
-                "mcode": mcode,
-                "issues": issues,
-                "price_list": option.get("priceList") or [],
-                "op_days": option.get("operationalDays") or [],
-            })
-
-        all_issues = basic_issues + [i for m in mod_results for i in m["issues"]]
-        icon = "✅" if not all_issues else "⚠️"
-
-        with st.expander(
-            f"{icon} **{code}** — {name}  ·  {nights} nights  ·  {len(modality_codes)} modalities",
-            expanded=bool(all_issues),
-        ):
-            # Basic info row
-            bc1, bc2, bc3, bc4 = st.columns(4)
-            bc1.metric("Nights", nights)
-            bc2.metric("Start time", tour.get("startTime") or "—")
-            bc3.metric("End time", tour.get("endTime") or "—")
-            bc4.metric("Currency", tour.get("currency") or "—")
-
-            if basic_issues:
-                for iss in basic_issues:
-                    st.warning(f"⚠️ {iss}")
-            else:
-                st.markdown(
-                    "<div style='background:#e8f5e9;border-radius:6px;padding:6px 12px;"
-                    "font-size:13px;color:#2e7d32'>✅ Basic info OK</div>",
-                    unsafe_allow_html=True,
-                )
-
-            # Modalities
-            if mod_results:
-                st.markdown("**Modalities & Prices**")
-            for mr in mod_results:
-                mcode = mr["mcode"]
-                issues = mr["issues"]
-                price_list = mr["price_list"]
-                op_days = mr["op_days"]
-                days_str = ", ".join(d[:3] for d in op_days) if op_days else "—"
-
-                m_ok = not issues
-                bg = "#e8f5e9" if m_ok else "#fff8e1"
-                border = "#a5d6a7" if m_ok else "#ffe082"
-                st.markdown(
-                    f"<div style='background:{bg};border-left:3px solid {border};"
-                    f"border-radius:4px;padding:8px 12px;margin:6px 0'>"
-                    f"<b>{mcode}</b> &nbsp;·&nbsp; {len(price_list)} season(s) &nbsp;·&nbsp; "
-                    f"<span style='color:#555'>Operates: {days_str}</span>"
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
-                for iss in issues:
-                    st.warning(f"⚠️ {iss}")
-
-            # Jump to price review
-            btn_key = f"{_KEY}price_review_{code}"
-            if st.button(f"💶 Update prices for {code}", key=btn_key,
-                         use_container_width=True):
-                st.session_state.ctpr_step = 2
-                st.session_state.ctpr_supplier_id = supplier_id
-                st.session_state.ctpr_supplier_name = selected
-                st.session_state.ctpr_tour_code_input = code
-                st.session_state.ctpr_tour_code = code
-                st.session_state.ctpr_provider_code = tour.get("providerCode") or code
-                st.session_state.ctpr_nights = tour.get("nights")
-                st.session_state.ctpr_currency = tour.get("currency") or "EUR"
-                st.session_state.ctpr_modality_codes = modality_codes
-                st.session_state.ctpr_fetched_tour = tour
-                st.session_state[f"{_KEY}goto_price_review"] = True
-                st.rerun()
-
-    # Summary
-    st.markdown("---")
-    total = phase1_issues + phase2_issues
-    if total == 0:
-        st.success(f"All {len(tours)} tours passed — no issues found.")
+    # Tour summary card
+    st.markdown(f"### {tour_code} — {name}")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Supplier", supplier_name or supplier_id)
+    c2.metric("Nights", nights)
+    c3.metric("Start", start_t)
+    c4.metric("End", end_t)
+    c5.metric("Currency", currency)
+    if mcodes:
+        st.caption(f"Modalities: {', '.join(f'`{m}`' for m in mcodes)}")
     else:
-        st.warning(
-            f"**{total}** issue(s) across {len(tours)} tours "
-            f"({phase1_issues} basic info, {phase2_issues} pricing)."
-        )
+        st.caption("No modalities yet.")
+
+    basic_issues = _audit_basic_info(fetched)
+    if basic_issues:
+        with st.expander("⚠️ Basic info issues", expanded=False):
+            for iss in basic_issues:
+                st.warning(iss)
+
+    st.markdown("---")
+
+    def _clear_ctpr():
+        for k in list(st.session_state.keys()):
+            if k.startswith("ctpr_"):
+                del st.session_state[k]
+
+    def _preload_ctpr(step, force_action=None):
+        _clear_ctpr()
+        st.session_state.ctpr_step = step
+        st.session_state.ctpr_supplier_id = supplier_id
+        st.session_state.ctpr_supplier_name = supplier_name
+        st.session_state.ctpr_tour_code_input = tour_code
+        st.session_state.ctpr_tour_code = tour_code
+        st.session_state.ctpr_provider_code = provider_code
+        st.session_state.ctpr_nights = nights
+        st.session_state.ctpr_currency = currency
+        st.session_state.ctpr_modality_codes = mcodes
+        st.session_state.ctpr_fetched_tour = fetched
+        st.session_state.ctpr_max_pax = max_pax
+        st.session_state.ctpr_min_pax = min_pax
+        if force_action:
+            st.session_state.ctpr_force_action = force_action
+
+    col_a, col_b, col_c, col_d = st.columns(4)
+
+    if col_a.button("➕ Add new modality", use_container_width=True, key=f"{_HUB}add"):
+        _preload_ctpr(step=1, force_action="add_option")
+        st.session_state[f"{_HUB}ctpr_preloaded"] = True
+        st.session_state[f"{_HUB}action"] = "add_option"
+        st.rerun()
+
+    if col_b.button("💶 Update modality prices", use_container_width=True,
+                    disabled=not mcodes, key=f"{_HUB}update"):
+        _preload_ctpr(step=2)
+        st.session_state[f"{_HUB}ctpr_preloaded"] = True
+        st.session_state[f"{_HUB}action"] = "update_prices"
+        st.rerun()
+
+    if col_c.button("🔍 Full audit (info + prices)", use_container_width=True,
+                    type="primary", key=f"{_HUB}full"):
+        for k in list(st.session_state.keys()):
+            if k.startswith("cta_fa_"):
+                del st.session_state[k]
+        st.session_state[f"{_HUB}action"] = "full_audit"
+        st.rerun()
+
+    if col_d.button("🔄 Different tour", use_container_width=True, key=f"{_HUB}reset"):
+        for k in list(st.session_state.keys()):
+            if k.startswith("cta_"):
+                del st.session_state[k]
+        st.rerun()
+
+    action = _hs("action")
+
+    if action == "add_option" and _hs("ctpr_preloaded"):
+        st.markdown("---")
+        render_ct_modality_price_review(client)
+        return
+
+    if action == "update_prices" and _hs("ctpr_preloaded"):
+        st.markdown("---")
+        render_ct_modality_price_review(client)
+        return
+
+    if action == "full_audit":
+        st.markdown("---")
+        _render_full_audit(client, supplier_id, tour_code, fetched)
