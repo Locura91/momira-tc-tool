@@ -335,73 +335,73 @@ def render_ct_modality_price_review(client, force_action=None):
                 st.markdown("---")
 
                 # ── AI-proposed price_list (editable) ──────────────────────
-                ai_pl_raw = fix_touching_season_boundaries(ai_data.get("price_list") or [])
-                ai_pl_normalized = normalize_price_list(ai_pl_raw, currency)
-
-                # ── Collapse pax-tier rows into one season row ─────────────
-                # TC stores ONE PriceListEntry per season with 4 occupancy slots.
-                # Documents often show prices as pax-tier rows (2 Pax, 3 Pax, 4 Pax)
-                # with the same date range. These must be collapsed:
-                #   2-pax rate → doublePrice
-                #   3-pax rate → triplePrice
-                #   4-pax rate → quadruplePrice
-                #   singlePrice = doublePrice × minPax (solo pays for minPax seats)
+                # IMPORTANT: collapse pax-tier rows FIRST, then fix season boundaries.
+                # fix_touching_season_boundaries must NOT run before collapse because it
+                # adjusts end dates on rows with identical date ranges, which breaks grouping.
                 import re as _re
 
                 def _pax_count_from_name(name):
                     if not name:
                         return None
-                    m = _re.match(r'^\s*(\d+)\s*(?:pax|packs?|person|people|guests?)?', name.strip(), _re.IGNORECASE)
+                    m = _re.match(r'^\s*(\d+)\s*(?:-\s*\d+\s*)?(?:pax|packs?|person|people|guests?)?',
+                                  name.strip(), _re.IGNORECASE)
                     return int(m.group(1)) if m else None
 
-                _PAX_TO_OCC = {2: "doublePrice", 3: "triplePrice", 4: "quadruplePrice"}
+                # Maps pax count → TC occupancy field
+                _PAX_TO_OCC = {1: "singlePrice", 2: "doublePrice", 3: "triplePrice", 4: "quadruplePrice"}
 
-                # Group rows by (startDate, endDate)
+                # Step 1: normalize structure (currency, field names) but NOT dates
+                ai_pl_normalized = normalize_price_list(ai_data.get("price_list") or [], currency)
+
+                # Step 2: group by (startDate, endDate) and collapse pax-tier rows → one row per season
                 _range_groups = {}
                 for _row in ai_pl_normalized:
                     _key = (_row.get("startDate"), _row.get("endDate"))
                     _range_groups.setdefault(_key, []).append(_row)
 
-                ai_pl = []
+                ai_pl_pre_fix = []
                 _collapsed_note = False
                 _dup_removed = []
                 for (_sd, _ed), _rows in _range_groups.items():
                     _pax_counts_in_group = [_pax_count_from_name(r.get("name")) for r in _rows]
-                    # Trigger pax-tier mapping even for a SINGLE pax-named row (e.g. "2 Pax" alone):
-                    # the AI often fills all 4 slots with the same value — we must map only the
-                    # correct slot and derive single = double × minPax.
                     _has_pax_tiers = any(p is not None for p in _pax_counts_in_group)
 
                     if _has_pax_tiers:
-                        # Collapse: build one row from the pax tiers
+                        # Collapse all pax rows into ONE occupancy row
                         _collapsed_note = True
                         _merged_price = {}
-                        _season_name = None
                         for _row, _pc in zip(_rows, _pax_counts_in_group):
                             _p = _row.get("price") or {}
-                            # Find the representative amount: use the specific mapped slot, or first non-zero
-                            if _pc and _pc in _PAX_TO_OCC:
+                            if _pc and _pc in _PAX_TO_OCC and _pc <= 4:
                                 _occ = _PAX_TO_OCC[_pc]
+                                # Take first non-zero value across any slot (AI may put it in wrong slot)
+                                _amt = 0.0
                                 _v = _p.get(_occ)
                                 _amt = (_v.get("amount") if isinstance(_v, dict) else _v) or 0.0
                                 if _amt == 0.0:
-                                    # AI may have put the value in a different slot — take first non-zero
                                     for _ok in _OCC_KEYS:
                                         _vv = _p.get(_ok)
                                         _aa = (_vv.get("amount") if isinstance(_vv, dict) else _vv) or 0.0
                                         if _aa > 0:
                                             _amt = _aa
                                             break
-                                _merged_price[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
-                            if _season_name is None:
-                                # Use the date range as season name, not "2 Pax"
-                                _season_name = f"{_sd} – {_ed}"
-                        # singlePrice = doublePrice × minPax (always computed, never from document)
+                                if _amt > 0:
+                                    _merged_price[_occ] = {"amount": round(_amt, 2), "currencyCode": currency}
+                            # pax >= 5: informational only, skip
+
+                        # singlePrice: if minPax >= 2, always = doublePrice × minPax
                         _dp = (_merged_price.get("doublePrice") or {}).get("amount") or 0.0
-                        _merged_price["singlePrice"] = {"amount": round(_dp * max(min_pax, 1), 2), "currencyCode": currency}
-                        # Do NOT auto-fill missing triple/quad — leave as 0 so the human sees
-                        # what the AI actually found. Auto-fill would silently copy wrong prices.
-                        ai_pl.append({"startDate": _sd, "endDate": _ed, "name": _season_name, "price": _merged_price})
+                        if min_pax >= 2:
+                            _merged_price["singlePrice"] = {"amount": round(_dp * min_pax, 2), "currencyCode": currency}
+                        elif not (_merged_price.get("singlePrice") or {}).get("amount"):
+                            # minPax=1 and no explicit 1-pax row: single = double
+                            _merged_price["singlePrice"] = {"amount": _dp, "currencyCode": currency}
+
+                        ai_pl_pre_fix.append({
+                            "startDate": _sd, "endDate": _ed,
+                            "name": f"{_sd} – {_ed}",
+                            "price": _merged_price,
+                        })
                     else:
                         # No pax tiers: keep rows as-is (normal occupancy or duration duplicate)
                         if len(_rows) > 1:
@@ -416,17 +416,20 @@ def render_ct_modality_price_review(client, force_action=None):
                                     _kept = _row
                                 else:
                                     _dup_removed.append(_rname or str((_sd, _ed)))
-                            ai_pl.append(_kept)
+                            ai_pl_pre_fix.append(_kept)
                         else:
-                            ai_pl.append(_rows[0])
+                            ai_pl_pre_fix.append(_rows[0])
+
+                # Step 3: NOW fix touching season boundaries (safe — one row per season)
+                ai_pl = fix_touching_season_boundaries(ai_pl_pre_fix)
 
                 if _collapsed_note:
                     st.warning(
                         f"⚠️ **Pax-tier mapping applied** — document prices by group size mapped to occupancy slots:\n\n"
-                        f"- 2-pax → **Double**, 3-pax → **Triple**, 4-pax → **Quadruple**\n"
+                        f"- 1-pax → **Single**, 2-pax → **Double**, 3-pax → **Triple**, 4-pax → **Quadruple**\n"
+                        f"- 5+ pax tiers: informational only, not entered\n"
                         f"- Single = Double × {min_pax} (minPax={min_pax})\n\n"
-                        f"**Check all prices below against the document** — the AI sometimes only fills one slot. "
-                        f"Any slot showing 0 must be filled in manually."
+                        f"**Verify all prices below against the document.** Any slot showing 0 needs manual input."
                     )
                 if _dup_removed:
                     st.warning(
