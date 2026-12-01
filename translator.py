@@ -129,13 +129,19 @@ def _fill_translation_gaps(
     target_languages: List[str],
 ) -> Tuple[Dict[str, Dict[str, str]], Dict[str, List[str]]]:
     """Shared by ClaudeTranslator.translate_fields and GeminiTranslator.translate_fields: turns
-    the model's raw {lang: {field: text}} response into the final per-language result, filling
-    in any gap with the English source and flagging it, plus (2026-10-01) flagging a field that
-    came back present and non-empty but with a different bullet-list marker count than the
-    source had. See _list_marker_count's and translate_in_batches' docstrings for the two real
-    reports this covers. Extracted out of both translate_fields methods (2026-10-01) so this
-    logic has exactly one copy to fix and one place to unit-test directly, instead of two
-    methods that have to be kept in lockstep by hand.
+    the model's raw {lang: {field: text}} response into the final per-language result.
+
+    CRITICAL (2026-12-01): when the AI response is missing a field for a language, we NO LONGER
+    substitute the English source. We omit the field entirely from lang_result. The caller
+    (build_updated_datasheets) starts from the existing per-language entry in TC, so an omitted
+    field simply keeps whatever TC already had — which may be a previous correct translation or
+    empty. Writing English into a DE slot is strictly worse than leaving it empty, because TC
+    already falls back to English automatically for empty fields; writing English there makes TC
+    permanently show English for that field even after the tour is later fully translated.
+
+    Missing fields are still added to fallback_fields so the UI can warn the user to Force
+    re-translate if needed. Bullet-list structure mismatches are flagged the same way (keeping
+    the imperfect translation as-is, since it's still better than nothing).
     """
     result = {}
     fallback_fields: Dict[str, List[str]] = {}
@@ -146,9 +152,10 @@ def _fill_translation_gaps(
             translated = lang_data.get(field)
             if not translated or not str(translated).strip():
                 if field in non_empty_fields:
-                    print(f"⚠️  Missing/empty translation for '{field}' -> {lang}; falling back to English source.")
+                    print(f"⚠️  Missing/empty translation for '{field}' -> {lang}; omitting field (not writing English).")
                     fallback_fields.setdefault(lang, []).append(field)
-                translated = source_value
+                # Do NOT write this field — leave TC's existing value untouched.
+                # Empty source fields (not in non_empty_fields) are also omitted: nothing to write.
             else:
                 # Present and non-empty isn't the whole story - the translation can still have
                 # silently dropped list/bullet-point structure the source had (2026-10-01
@@ -160,7 +167,7 @@ def _fill_translation_gaps(
                           f"marker(s) but the translation has {_list_marker_count(str(translated))} "
                           f"- flagging for review (keeping the translated text as returned).")
                     fallback_fields.setdefault(lang, []).append(field)
-            lang_result[field] = translated
+                lang_result[field] = translated
         result[lang] = lang_result
     return result, fallback_fields
 
@@ -228,7 +235,12 @@ class ClaudeTranslator:
                     tools=[TRANSLATION_TOOL],
                     tool_choice={"type": "tool", "name": "submit_translations"},
                     messages=[{"role": "user", "content": prompt}],
-                    timeout=120,
+                    # Raised from 120s (2026-12-01): ClosedTour heavy fields (description/
+                    # included/excluded/hotels for a long tour) can legitimately take >120s
+                    # to generate. The split-field batching already halves the per-call load,
+                    # but a generous timeout ensures we don't retry and waste cost on what
+                    # was actually a slow-but-completing call.
+                    timeout=300,
                 )
                 tool_use = next((b for b in response.content if b.type == "tool_use"), None)
                 if not tool_use:

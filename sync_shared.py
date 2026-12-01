@@ -88,18 +88,18 @@ def build_updated_datasheets(
     """
     new_datasheets = dict(original_datasheets)
     for lang, trans in translations_by_lang.items():
-        # Start with a copy of the EN entry to ensure all fields exist
-        base = dict(en_entry)
+        # CRITICAL (2026-12-01): start from the existing language entry, NOT from EN.
+        # Starting from EN was writing all English fields into every target language even
+        # when only some fields translated successfully — permanently showing English in
+        # DE/PL slots, which TC cannot distinguish from a real translation.
+        # Now: only fields with a real translation are written; everything else keeps
+        # whatever TC already had (empty = TC auto-falls-back to EN, as intended).
+        base = dict(original_datasheets.get(lang, {}))
         for f, text in trans.items():
             if f in list_fields:
                 base[f] = [line for line in text.split("\n") if line.strip()] if text.strip() else []
             else:
                 base[f] = text
-        # Preserve any fields that were in the original language entry
-        if lang in original_datasheets:
-            for k, v in original_datasheets[lang].items():
-                if k not in base:
-                    base[k] = v
         new_datasheets[lang] = base
     return new_datasheets
 
