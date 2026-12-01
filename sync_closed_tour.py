@@ -136,6 +136,57 @@ _HEAVY_FIELDS = {"description", "included", "excluded", "hotels"}
 # ---- Option fields (confirmed via real example) ----
 OPTION_TEXT_FIELDS = ("name", "remarks")
 
+# ---- Meal abbreviation translation (confirmed real issue: DPS-3 DE, 2026-12-01) ----
+# Standard travel meal codes in English itineraries: B=Breakfast, L=Lunch, D=Dinner, F=Full board.
+# These appear in parentheses in itinerary day headings, e.g. "Day 1: Arrival (B, L)".
+# The AI skips them (looks like codes), so we post-process with a deterministic per-language map.
+# Applied to itinerary step names only (not descriptions), after translation.
+# If a language has no entry, codes are left as-is (English abbreviations are widely understood).
+_MEAL_CODE_MAP: Dict[str, Dict[str, str]] = {
+    # EN source codes → target language abbreviations
+    # B=Breakfast, L=Lunch, D=Dinner, F=Full board (all meals)
+    "DE": {"B": "F",  "L": "M",  "D": "A",  "F": "VP"},  # Frühstück/Mittagessen/Abendessen/Vollpension
+    "FR": {"B": "P",  "L": "D",  "D": "Dî", "F": "PC"},  # Petit-déj/Déjeuner/Dîner/Pension complète
+    "ES": {"B": "D",  "L": "A",  "D": "C",  "F": "PC"},  # Desayuno/Almuerzo/Cena/Pensión completa
+    "IT": {"B": "C",  "L": "P",  "D": "C",  "F": "PC"},  # Colazione/Pranzo/Cena/Pensione completa
+    "PT": {"B": "C",  "L": "A",  "D": "J",  "F": "PC"},  # Café/Almoço/Jantar/Pensão completa
+    "NL": {"B": "O",  "L": "L",  "D": "D",  "F": "VP"},  # Ontbijt/Lunch/Diner/Volpension
+    "PL": {"B": "Ś",  "L": "O",  "D": "K",  "F": "PU"},  # Śniadanie/Obiad/Kolacja/Pełne utrzymanie
+    "CS": {"B": "S",  "L": "O",  "D": "V",  "F": "PL"},  # Snídaně/Oběd/Večeře/Plná penze
+    "SK": {"B": "R",  "L": "O",  "D": "V",  "F": "PL"},  # Raňajky/Obed/Večera/Plná penzia
+    "HU": {"B": "R",  "L": "E",  "D": "Va", "F": "TP"},  # Reggeli/Ebéd/Vacsora/Teljes panzió
+    "RO": {"B": "M",  "L": "P",  "D": "C",  "F": "PC"},  # Mic dejun/Prânz/Cină/Pensiune completă
+    "SL": {"B": "Z",  "L": "K",  "D": "V",  "F": "PP"},  # Zajtrk/Kosilo/Večerja/Polni penzion
+    "RU": {"B": "З",  "L": "О",  "D": "У",  "F": "ПП"},  # Завтрак/Обед/Ужин/Полный пансион
+    "EL": {"B": "Π",  "L": "Γ",  "D": "Δ",  "F": "ΠΔ"},  # Πρωινό/Γεύμα/Δείπνο
+    # Scandinavian / other — abbreviations close enough to EN, leave as-is or minor mapping
+    "SV": {"B": "F",  "L": "L",  "D": "M",  "F": "HP"},  # Frukost/Lunch/Middag/Helpension
+    "NO": {"B": "F",  "L": "L",  "D": "M",  "F": "HP"},  # Frokost/Lunsj/Middag/Helpensjon
+    "DA": {"B": "M",  "L": "F",  "D": "A",  "F": "HP"},  # Morgenmad/Frokost/Aftensmad/Helpension
+    "FI": {"B": "A",  "L": "L",  "D": "P",  "F": "TP"},  # Aamiainen/Lounas/Päivällinen/Täyshoito
+    "TR": {"B": "Ka", "L": "Ö",  "D": "A",  "F": "TP"},  # Kahvaltı/Öğle/Akşam/Tam pansiyon
+}
+
+_MEAL_CODE_RE = re.compile(r'\(([A-ZÄÖÜa-zäöü,\s]+)\)')
+
+
+def _translate_meal_codes(text: str, lang: str) -> str:
+    """Replace meal abbreviations in parentheses in itinerary step names for a target language.
+    E.g. 'Day 1: Arrival (B, L)' → 'Tag 1: Ankunft (F, M)' for DE.
+    Only substitutes codes present in the mapping; unknown codes are left as-is.
+    """
+    mapping = _MEAL_CODE_MAP.get(lang)
+    if not mapping or not text:
+        return text
+
+    def _replace_codes(m):
+        inner = m.group(1)
+        parts = [p.strip() for p in inner.split(",")]
+        translated = [mapping.get(p, p) for p in parts]
+        return f"({', '.join(translated)})"
+
+    return _MEAL_CODE_RE.sub(_replace_codes, text)
+
 
 # strip_html_and_compress and compress_translatable_fields moved to sync_shared.py (2026-10-02
 # duplicate-code audit) - byte-identical (as a no-op passthrough) across every sync_*.py module,
@@ -363,6 +414,12 @@ def sync_closed_tour_from_data(
                                    if lang in successful and fields}
 
     en_entry = datasheets.get("EN") or datasheets.get("EN_US") or {}
+    # Apply meal abbreviation substitution to datasheet fields that may contain day headings.
+    # description often contains "Day 1: ... (B, L)" headings when it's a full itinerary text.
+    for lang, trans in successful.items():
+        for field in ("description", "included", "excluded"):
+            if field in trans and isinstance(trans[field], str):
+                trans[field] = _translate_meal_codes(trans[field], lang)
     new_datasheets = build_updated_datasheets(datasheets, successful, en_entry)
 
     # ---- Itinerary step translations (day-by-day descriptions) ----
@@ -396,6 +453,19 @@ def sync_closed_tour_from_data(
                     raw_itinerary[i] = dict(step)
                     raw_itinerary[i]["description"] = {"EN": desc, lang: lang_steps[key]}
                     step = raw_itinerary[i]
+
+        # Meal abbreviation substitution: apply after translation to each step's description.
+        # The AI correctly translates the surrounding text (e.g. "Day 1: Arrival") but leaves
+        # codes like "(L)" or "(B, L)" as English abbreviations. We fix them deterministically.
+        for i, step in enumerate(raw_itinerary):
+            desc = step.get("description")
+            if not isinstance(desc, dict):
+                continue
+            for lang in needed:
+                translated_text = desc.get(lang)
+                if isinstance(translated_text, str):
+                    desc[lang] = _translate_meal_codes(translated_text, lang)
+
         closed_tour_entry = dict(closed_tour_entry)
         closed_tour_entry["itinerary"] = raw_itinerary
 
