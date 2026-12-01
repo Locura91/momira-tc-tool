@@ -4050,68 +4050,66 @@ def _render_update_refresh_coded_service(client, service):
         st.warning(f"⚠️ Couldn't load the existing {service} list ({list_error}) - you can still type "
                   f"the code manually below.")
 
-    # CONFIRMED PRODUCT-OWNER REQUEST (follow-up round): "automatically matching existing
-    # services from this supplier with the new given information" - optional, since the human
-    # may not have gathered a document yet at this point (that still happens on the next
-    # screen either way). Suggestions only RANK candidates; the human always explicitly picks
-    # below, same rule transfer_matcher.py already follows for Transfers.
-    suggested_code = None
-    with st.expander(f"🔎 Have a document/URL for this {service} already? Get a suggested match"):
-        st.caption("This is only used to suggest which existing one this is - you'll still provide "
-                  "the source again on the next screen for the actual extraction.")
-        match_text = _ur_gather_text_optional("ur_coded_match")
-        if st.button("Suggest matches", key="ur_coded_suggest_btn", disabled=not match_text):
-            st.session_state.ur_coded_suggestions = _suggest_coded_service_matches(match_text, existing_items)
-        suggestions = st.session_state.get("ur_coded_suggestions") or []
-        if suggestions:
-            for s in suggestions:
-                scol1, scol2 = st.columns([4, 1])
-                with scol1:
-                    st.write(f"**{s['code']}** — {s['name']}")
-                    st.caption(f"match confidence: {s['score']:.0%}")
-                with scol2:
-                    if st.button("✅ Use this", key=f"ur_coded_use_{s['code']}"):
-                        st.session_state.ur_coded_suggested_code = s["code"]
-                        # Same fixed-key staleness rule as every editable_field/editable_table
-                        # in this app (see reset_stale_editable_field_widgets' docstring): the
-                        # selectbox below already rendered once on a prior run with its OWN
-                        # key, so a freshly-computed index= would otherwise be silently
-                        # ignored - clearing its stored value forces a fresh pick next render.
-                        st.session_state.pop("ur_coded_pick", None)
-                        st.rerun()
-            if suggested_code := st.session_state.get("ur_coded_suggested_code"):
-                st.success(f"Suggested match selected: **{suggested_code}** - confirm/change it below if needed.")
-        elif st.session_state.get("ur_coded_suggestions") == []:
-            st.caption("No confident match found - pick manually below.")
-
-    recents = _recent_update_refresh_picks(kind_key, supplier_id)
-    recent_codes = {r["code"] for r in recents}
-    ordered_items = recents + [it for it in existing_items if it.get("code") not in recent_codes]
-
-    manual_entry = not ordered_items
     chosen_code = ""
-    if not manual_entry:
-        options = {f"{it['name']} — {it['code']}" + (" ⭐ recently used" if it["code"] in recent_codes else ""): it
-                   for it in ordered_items}
-        option_labels = list(options.keys())
-        default_index = 0
-        if suggested_code:
-            for i, it in enumerate(ordered_items):
-                if it["code"] == suggested_code:
-                    default_index = i
-                    break
-        picked_label = st.selectbox(f"Which {service} do you want to update?", option_labels,
-                                    index=default_index, key="ur_coded_pick")
-        chosen = options[picked_label]
-        chosen_code, chosen_name = chosen["code"], chosen["name"]
-        with st.expander("Can't find it? Type the code manually instead"):
-            manual_override = st.text_input("Code", value="", key="ur_coded_manual").strip()
-            if manual_override:
-                chosen_code, chosen_name = manual_override, ""
+    chosen_name = ""
+    if service == "ClosedTour":
+        chosen_code = st.text_input(
+            "ClosedTour Code",
+            key="ur_coded_ct_code",
+            placeholder="e.g. BKK-1",
+        ).strip()
     else:
-        st.info(f"No existing {service}s were found/loaded for this supplier - type the code directly.")
-        chosen_code = st.text_input("Code", value="", key="ur_coded_manual_only").strip()
-        chosen_name = ""
+        suggested_code = None
+        with st.expander(f"🔎 Have a document/URL for this {service} already? Get a suggested match"):
+            st.caption("This is only used to suggest which existing one this is - you'll still provide "
+                      "the source again on the next screen for the actual extraction.")
+            match_text = _ur_gather_text_optional("ur_coded_match")
+            if st.button("Suggest matches", key="ur_coded_suggest_btn", disabled=not match_text):
+                st.session_state.ur_coded_suggestions = _suggest_coded_service_matches(match_text, existing_items)
+            suggestions = st.session_state.get("ur_coded_suggestions") or []
+            if suggestions:
+                for s in suggestions:
+                    scol1, scol2 = st.columns([4, 1])
+                    with scol1:
+                        st.write(f"**{s['code']}** — {s['name']}")
+                        st.caption(f"match confidence: {s['score']:.0%}")
+                    with scol2:
+                        if st.button("✅ Use this", key=f"ur_coded_use_{s['code']}"):
+                            st.session_state.ur_coded_suggested_code = s["code"]
+                            st.session_state.pop("ur_coded_pick", None)
+                            st.rerun()
+                if suggested_code := st.session_state.get("ur_coded_suggested_code"):
+                    st.success(f"Suggested match selected: **{suggested_code}** - confirm/change it below if needed.")
+            elif st.session_state.get("ur_coded_suggestions") == []:
+                st.caption("No confident match found - pick manually below.")
+
+        recents = _recent_update_refresh_picks(kind_key, supplier_id)
+        recent_codes = {r["code"] for r in recents}
+        ordered_items = recents + [it for it in existing_items if it.get("code") not in recent_codes]
+
+        manual_entry = not ordered_items
+        if not manual_entry:
+            options = {f"{it['name']} — {it['code']}" + (" ⭐ recently used" if it["code"] in recent_codes else ""): it
+                       for it in ordered_items}
+            option_labels = list(options.keys())
+            default_index = 0
+            if suggested_code:
+                for i, it in enumerate(ordered_items):
+                    if it["code"] == suggested_code:
+                        default_index = i
+                        break
+            picked_label = st.selectbox(f"Which {service} do you want to update?", option_labels,
+                                        index=default_index, key="ur_coded_pick")
+            chosen = options[picked_label]
+            chosen_code, chosen_name = chosen["code"], chosen["name"]
+            with st.expander("Can't find it? Type the code manually instead"):
+                manual_override = st.text_input("Code", value="", key="ur_coded_manual").strip()
+                if manual_override:
+                    chosen_code, chosen_name = manual_override, ""
+        else:
+            st.info(f"No existing {service}s were found/loaded for this supplier - type the code directly.")
+            chosen_code = st.text_input("Code", value="", key="ur_coded_manual_only").strip()
+            chosen_name = ""
 
     action_key = None
     if action_labels:
