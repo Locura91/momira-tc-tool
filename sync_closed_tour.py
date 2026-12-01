@@ -123,6 +123,16 @@ TEXT_FIELDS = (
     "voucherRemarks", "meetingPoint", "remarksTitle", "remarksDescription",
 )
 
+# CONFIRMED real timeout issue (DPS-3, 2026-12-01): sending all 9 fields for one language in a
+# single call causes Claude to time out at 120s when description/included/excluded/hotels are long
+# (an 8-day Bali tour is thousands of words). Fix: split fields into SHORT (fast to generate) and
+# HEAVY (slow). Each language gets TWO concurrent AI calls instead of one — the results are merged
+# before writing. Wall-clock time is unchanged (both run concurrently) but each call is ~half the
+# size, eliminating timeouts on long tours. DE and PL failed while FR succeeded because the calls
+# happened to race the timeout threshold differently.
+_SHORT_FIELDS = {"name", "meetingPoint", "voucherRemarks", "remarksTitle", "remarksDescription"}
+_HEAVY_FIELDS = {"description", "included", "excluded", "hotels"}
+
 # ---- Option fields (confirmed via real example) ----
 OPTION_TEXT_FIELDS = ("name", "remarks")
 
@@ -164,6 +174,66 @@ def extract_translatable_fields_from_closed_tour(entry: Dict[str, Any]) -> Dict[
 
 def get_existing_content_for_language(entry: Dict[str, Any], lang: str) -> Dict[str, str]:
     return _shared_get_existing_content_for_language(entry, lang, TEXT_FIELDS)
+
+
+def extract_itinerary_en_descriptions(entry: Dict[str, Any]) -> Dict[int, str]:
+    """Returns {step_index: english_description} for itinerary steps that have non-empty EN text."""
+    result = {}
+    for i, step in enumerate(entry.get("itinerary") or []):
+        desc = step.get("description")
+        if isinstance(desc, dict):
+            en_text = desc.get("EN") or desc.get("EN_US") or ""
+        elif isinstance(desc, str):
+            en_text = desc
+        else:
+            en_text = ""
+        if en_text.strip():
+            result[i] = en_text.strip()
+    return result
+
+
+def _translate_split_fields(
+    translator,
+    translatable: Dict[str, str],
+    needed: List[str],
+) -> tuple:
+    """Translate datasheet fields in two parallel groups (short + heavy) to avoid timeouts.
+    Returns (combined_translations, failed_languages, fallback_fields) same as translate_in_batches.
+    """
+    short_fields = {k: v for k, v in translatable.items() if k in _SHORT_FIELDS}
+    heavy_fields = {k: v for k, v in translatable.items() if k in _HEAVY_FIELDS}
+
+    if not short_fields and not heavy_fields:
+        return {lang: dict(translatable) for lang in needed}, set(), {}
+
+    combined: Dict[str, Dict[str, str]] = {lang: {} for lang in needed}
+    failed: set = set()
+    fallback: Dict[str, List[str]] = {}
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        futures = {}
+        if short_fields:
+            futures[ex.submit(translate_in_batches, translator, short_fields, needed, DATASHEET_BATCH_SIZE)] = "short"
+        if heavy_fields:
+            futures[ex.submit(translate_in_batches, translator, heavy_fields, needed, DATASHEET_BATCH_SIZE)] = "heavy"
+
+        for fut in as_completed(futures):
+            group = futures[fut]
+            try:
+                g_trans, g_failed, g_fallback = fut.result()
+                for lang in needed:
+                    combined[lang].update(g_trans.get(lang, {}))
+                failed |= g_failed
+                for lang, fields in g_fallback.items():
+                    fallback.setdefault(lang, []).extend(fields)
+            except Exception as e:
+                print(f"⚠️  Field group '{group}' failed entirely: {e} — falling back to English for affected fields.")
+                src = short_fields if group == "short" else heavy_fields
+                for lang in needed:
+                    combined[lang].update(src)
+                    failed.add(lang)
+
+    return combined, failed, fallback
 
 
 def build_updated_datasheets(
@@ -256,8 +326,10 @@ def sync_closed_tour_from_data(
 
     compressed_translatable = compress_translatable_fields(translatable)
     translation_start = time.time()
-    combined_translations, failed_languages, fallback_fields = translate_in_batches(
-        translator, compressed_translatable, needed, batch_size=DATASHEET_BATCH_SIZE
+    # Use split-field translation (short + heavy groups run concurrently) to avoid 120s timeouts
+    # on long tours where all fields in one call exceeds the generation limit (DPS-3, 2026-12-01).
+    combined_translations, failed_languages, fallback_fields = _translate_split_fields(
+        translator, compressed_translatable, needed
     )
     translation_time = time.time() - translation_start
 
@@ -286,6 +358,38 @@ def sync_closed_tour_from_data(
 
     en_entry = datasheets.get("EN") or datasheets.get("EN_US") or {}
     new_datasheets = build_updated_datasheets(datasheets, successful, en_entry)
+
+    # ---- Itinerary step translations (day-by-day descriptions) ----
+    # Previously out of scope (empty on TNR-03). Now confirmed needed (DPS-3, 2026-12-01).
+    # Structure: itinerary[i].description = {"EN": "...", "DE": "...", ...}
+    itinerary_en = extract_itinerary_en_descriptions(closed_tour_entry)
+    if itinerary_en:
+        # Build one flat field map {f"step_{i}": en_text} and translate all steps for each language
+        step_fields = {f"step_{i}": txt for i, txt in itinerary_en.items()}
+        print(f"🌐 Translating {len(step_fields)} itinerary step(s) for {closed_tour_code} -> {needed}")
+        step_translations, step_failed, _ = translate_in_batches(
+            translator, step_fields, needed, batch_size=DATASHEET_BATCH_SIZE
+        )
+        # Write translated step descriptions back into the payload itinerary
+        raw_itinerary = list(closed_tour_entry.get("itinerary") or [])
+        for lang in needed:
+            if lang in step_failed:
+                continue
+            lang_steps = step_translations.get(lang, {})
+            for i, step in enumerate(raw_itinerary):
+                key = f"step_{i}"
+                if key not in lang_steps:
+                    continue
+                desc = step.get("description")
+                if isinstance(desc, dict):
+                    desc[lang] = lang_steps[key]
+                elif isinstance(desc, str) and i in itinerary_en:
+                    # Upgrade bare string to per-language dict
+                    raw_itinerary[i] = dict(step)
+                    raw_itinerary[i]["description"] = {"EN": desc, lang: lang_steps[key]}
+                    step = raw_itinerary[i]
+        closed_tour_entry = dict(closed_tour_entry)
+        closed_tour_entry["itinerary"] = raw_itinerary
 
     if dry_run:
         preview = {lang: {k: v for k, v in trans.items() if k in TEXT_FIELDS}
