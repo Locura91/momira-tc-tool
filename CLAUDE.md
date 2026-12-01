@@ -1,5 +1,16 @@
 # Momira TC Tool — Developer Notes for Claude
 
+## Deployment (CRITICAL — Claude deploys, never the human)
+
+After every code change, Claude must commit and push to `main`. GitHub Actions then auto-deploys.
+
+- **Server**: `/opt/momira-tc-tool` on Hetzner at `188.245.10.216`
+- **Service**: `systemctl restart momira-tc.service`
+- **Workflow**: `.github/workflows/deploy.yml` — triggers on push to `main` or `claude/great-mendel-ypbtm9`
+- **Secrets already set in GitHub**: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `APP_PASSWORD`, `AVIATIONSTACK_API_KEY`
+- **No manual SSH needed** — push to `main` = deployed. Claude does not ask the human to deploy.
+- **Dev branch**: `claude/great-mendel-ypbtm9` also auto-deploys (use for in-progress work).
+
 ## Pricing tiers (bulk update rule — CRITICAL)
 
 When building bulk update tools for **transport**, **transfers**, or **tickets**:
