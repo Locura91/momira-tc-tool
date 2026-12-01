@@ -492,6 +492,56 @@ def extract_text_from_html(file_path: str) -> str:
     return "\n".join(parser._parts)
 
 
+def extract_text_from_image(file_path: str) -> str:
+    """Use Claude vision to extract all text from an image file (screenshot, JPEG, PNG, etc.)."""
+    import base64
+    import anthropic
+
+    ext = os.path.splitext(file_path)[1].lower()
+    media_type_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }
+    media_type = media_type_map.get(ext, "image/jpeg")
+
+    with open(file_path, "rb") as f:
+        image_data = base64.standard_b64encode(f.read()).decode("utf-8")
+
+    client = anthropic.Anthropic()
+    response = client.messages.create(
+        model="claude-opus-4-5",
+        max_tokens=4096,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": image_data,
+                        },
+                    },
+                    {
+                        "type": "text",
+                        "text": (
+                            "Extract ALL text from this document image exactly as it appears. "
+                            "Preserve table structure using | separators. "
+                            "Preserve all numbers, dates, prices, and codes verbatim. "
+                            "Output only the extracted text, nothing else."
+                        ),
+                    },
+                ],
+            }
+        ],
+    )
+    return response.content[0].text
+
+
 def extract_raw_text(file_path: str) -> str:
     """
     Dispatches to the right extractor based on file extension.
@@ -513,7 +563,7 @@ def extract_raw_text(file_path: str) -> str:
     elif ext in (".html", ".htm"):
         return extract_text_from_html(file_path)
     elif ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"):
-        return ""
+        return extract_text_from_image(file_path)
     elif ext in (".doc", ".xls", ".ppt"):
         raise ValueError(
             f"Legacy '{ext}' format isn't supported directly. "

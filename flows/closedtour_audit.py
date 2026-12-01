@@ -342,8 +342,12 @@ def _render_full_audit(client, supplier_id, tour_code, fetched_tour):
 
         url = st.text_input("Document URL (optional)", value="", key=f"{_FA}doc_url",
                              placeholder="https://…")
-        uploaded = st.file_uploader("Or upload a file (PDF, Word, Excel…)",
-                                     key=f"{_FA}doc_upload", accept_multiple_files=False)
+        uploaded = st.file_uploader(
+            "Or upload a file (PDF, Word, Excel, or image…)",
+            key=f"{_FA}doc_upload",
+            accept_multiple_files=False,
+            type=["pdf", "docx", "xlsx", "pptx", "csv", "jpg", "jpeg", "png", "webp"],
+        )
 
         if st.button("🔎 Extract text & continue", type="primary",
                      disabled=not (url.strip() or uploaded), key=f"{_FA}extract"):
@@ -817,9 +821,10 @@ def _render_doc_compare(client):
             ).strip().upper()
         with col2:
             uploaded = st.file_uploader(
-                "Price document (PDF, Word, Excel…)",
+                "Price document (PDF, Word, Excel, or image…)",
                 key=f"{_KEY}dc_upload",
                 accept_multiple_files=False,
+                type=["pdf", "docx", "xlsx", "pptx", "csv", "jpg", "jpeg", "png", "webp"],
             )
 
         if not st.button("Extract & compare", key=f"{_KEY}dc_go",
