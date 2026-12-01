@@ -25,6 +25,17 @@ When building bulk update tools for **transport**, **transfers**, or **tickets**
 
 **Summary rule**: display cheaper prices as a warning/hint, but the Apply action must leave prices unchanged (or apply the same existing price, not the cheaper one).
 
+## ClosedTour cluster pricing type (CRITICAL — API limitation confirmed)
+
+For **ClosedTour clusters**, the TC API only accepts **DISTRIBUTION** pricing type on write.
+OCCUPANCY pricing type is **not accepted** by the cluster API endpoint.
+
+- The TC API endpoint `PUT /closedtour/{supplierId}/{closedTourCode}` requires `priceType: "DISTRIBUTION"` in the option payload.
+- Even though TC stores and returns prices as `singlePrice/doublePrice/triplePrice/quadruplePrice` fields (confirmed from live BKI-3 JSON), the write path must use DISTRIBUTION.
+- **Never use OCCUPANCY as the priceType for ClosedTour cluster options.**
+- This applies to both create (`POST`) and update (`PUT`) of ClosedTour options.
+- Confirmed by product owner observation: TC UI also only shows distribution mode for cluster editing.
+
 ## ClosedTour pricing structure (CRITICAL)
 
 When creating or building prices for a **ClosedTour**:

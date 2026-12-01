@@ -316,6 +316,9 @@ class PriceListEntry(BaseModel):
 class ContractClosedTourOptionVO(BaseModel):
     id: Optional[int] = None
     code: str
+    # CONFIRMED (product owner, 2026-12-01): ClosedTour cluster API only accepts DISTRIBUTION on write.
+    # OCCUPANCY is rejected. Always send "DISTRIBUTION".
+    priceType: str = "DISTRIBUTION"
     operationalDays: List[str] = WEEKDAY_NAMES.copy()  # weekday NAMES, e.g. "MONDAY" - confirmed real schema
     stopSales: List[StopSale] = []
     priceList: List[PriceListEntry] = Field(..., description="REQUIRED by the API - seasonal pricing matrix")
