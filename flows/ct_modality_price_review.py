@@ -11,7 +11,7 @@ import os
 import tempfile
 import streamlit as st
 
-FLOW_BUILD = "2026-11-27-ct-price-review-v1"
+FLOW_BUILD = "2026-12-01-deploy"
 
 # ── Session-state helpers ──────────────────────────────────────────────────────
 
@@ -383,6 +383,95 @@ def render_ct_modality_price_review(client):
                     "Operational days", list(WEEKDAY_NAMES),
                     default=st.session_state[op_key], key=f"{op_key}_ms"
                 )
+
+                # ── AI instruction prompt ──────────────────────────────────
+                st.markdown("---")
+                st.markdown("**✏️ AI adjustment prompt** _(optional)_")
+                st.caption(
+                    "Describe what needs to change — e.g. \"Extend all seasons by 3 months\", "
+                    "\"Increase all prices by 10%\", \"Change operational days to Mon–Fri only\", "
+                    "\"The tour now runs 3 nights instead of 2 — update dates accordingly\"."
+                )
+                ai_prompt_key = f"ctpr_ai_prompt_{mi}"
+                ai_prompt = st.text_area(
+                    "Instruction for AI",
+                    value=_s(ai_prompt_key, ""),
+                    key=f"{ai_prompt_key}_ta",
+                    placeholder="e.g. Extend the season end date by 6 months and increase all prices by 8%",
+                    label_visibility="collapsed",
+                )
+                if st.button("🤖 Apply AI instruction", key=f"ctpr_ai_adjust_{mi}",
+                             disabled=not ai_prompt.strip()):
+                    import json as _json
+                    import anthropic as _anthropic
+                    _client_ai = _anthropic.Anthropic()
+                    # Snapshot current edited prices to pass to AI
+                    _current_pl_snapshot = []
+                    for _si, _row in enumerate(ai_pl):
+                        _snap_row = dict(_row)
+                        _snap_prices = {}
+                        for _occ_key in _OCC_KEYS:
+                            _edit_key = f"ctpr_edit_{mi}_{_si}_{_occ_key}"
+                            _snap_prices[_occ_key] = st.session_state.get(_edit_key,
+                                _price_from_row(_row, _occ_key) or 0.0)
+                        _snap_row["price"] = {k: {"amount": v, "currencyCode": currency}
+                                               for k, v in _snap_prices.items()}
+                        _current_pl_snapshot.append(_snap_row)
+                    _current_op_days = st.session_state.get(f"{op_key}_ms", live_op_days)
+                    _system = (
+                        "You are a travel pricing assistant. The user will give you a current "
+                        "price list and operational days for a ClosedTour modality, plus an "
+                        "instruction for what to change. Return ONLY valid JSON with keys "
+                        "\"price_list\" (array of updated season rows, same structure) and "
+                        "\"operational_days\" (array of weekday strings like MONDAY, TUESDAY…). "
+                        "If the instruction does not affect operational_days, return the original. "
+                        "Each price_list row must have startDate, endDate, name, and price with "
+                        "keys singlePrice/doublePrice/triplePrice/quadruplePrice each being "
+                        "{\"amount\": <number>, \"currencyCode\": \"" + currency + "\"}. "
+                        "Prices must satisfy: singlePrice >= doublePrice >= triplePrice >= quadruplePrice. "
+                        "Round prices to 2 decimal places. No extra text, only JSON."
+                    )
+                    _user_msg = (
+                        f"Current price list:\n{_json.dumps(_current_pl_snapshot, indent=2)}\n\n"
+                        f"Current operational days: {_current_op_days}\n\n"
+                        f"Instruction: {ai_prompt.strip()}"
+                    )
+                    with st.spinner("AI is adjusting prices…"):
+                        try:
+                            _resp = _client_ai.messages.create(
+                                model="claude-sonnet-4-6",
+                                max_tokens=4096,
+                                messages=[{"role": "user", "content": _user_msg}],
+                                system=_system,
+                            )
+                            _raw_text = _resp.content[0].text.strip()
+                            # Strip markdown code fences if present
+                            if _raw_text.startswith("```"):
+                                _raw_text = "\n".join(
+                                    l for l in _raw_text.splitlines()
+                                    if not l.startswith("```")
+                                ).strip()
+                            _adjusted = _json.loads(_raw_text)
+                            _new_pl = _adjusted.get("price_list") or []
+                            _new_op_days = _adjusted.get("operational_days") or _current_op_days
+                            # Store updated price list back into ai_results so the page rerenders
+                            _ai_results = st.session_state.get("ctpr_ai_results", [])
+                            for _r in _ai_results:
+                                if _r["code"] == mcode:
+                                    _r["data"] = dict(_r.get("data") or {})
+                                    _r["data"]["price_list"] = _new_pl
+                                    break
+                            st.session_state.ctpr_ai_results = _ai_results
+                            # Clear per-cell edits for this modality so they reload from new ai_pl
+                            for _si2 in range(len(_current_pl_snapshot) + len(_new_pl) + 5):
+                                for _ok in _OCC_KEYS:
+                                    st.session_state.pop(f"ctpr_edit_{mi}_{_si2}_{_ok}", None)
+                            # Update operational days
+                            st.session_state[f"{op_key}_ms"] = _new_op_days
+                            st.session_state[ai_prompt_key] = ""
+                            st.rerun()
+                        except Exception as _e:
+                            st.error(f"AI adjustment failed: {_e}")
 
                 # On-request (from live, editable)
                 or_key = f"ctpr_or_{mi}"
