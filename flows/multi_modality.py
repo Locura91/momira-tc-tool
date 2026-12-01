@@ -379,6 +379,56 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                             show_publish_error(f"publish **{q['code']}**", result)
                         else:
                             st.success(f"✅ **{q['code']}**: published successfully (code `{used_code}`).")
+                            # Merge any extracted supplements (e.g. peak surcharges) into the
+                            # main tour via a follow-up PUT — supplements live on the tour,
+                            # not the option, and TC validates modalityCodes against existing
+                            # options so this must run AFTER the option is created.
+                            new_supplements = q["data"].get("supplements") or []
+                            if new_supplements:
+                                with st.spinner(f"Adding **{q['code']}**'s supplements to the tour…"):
+                                    old_tour = st.session_state.get("fetched_tour")
+                                    if not isinstance(old_tour, dict) or "error" in old_tour:
+                                        old_tour, _ = try_code_variants(
+                                            lambda c: client.get_closed_tour(supplier_id, c),
+                                            existing_tour_code
+                                        )
+                                    if not isinstance(old_tour, dict) or "error" in old_tour:
+                                        st.warning(
+                                            f"⚠️ **{q['code']}** was created, but its {len(new_supplements)} "
+                                            f"supplement(s) were NOT added — couldn't fetch the tour's current live data. "
+                                            f"Use 'Update an existing tour's details' to add the supplements separately."
+                                        )
+                                    else:
+                                        import re as _re
+                                        from builder import build_supplement_vos
+                                        _new_supp_notes = []
+                                        new_vos = [v.dict() for v in build_supplement_vos(new_supplements, notes=_new_supp_notes)]
+                                        _existing_supp = old_tour.get("supplements") or []
+                                        _existing_names = {
+                                            _re.sub(r"\s+", " ", ((s.get("translations") or {}).get("EN") or {}).get("name", "").strip().lower())
+                                            for s in _existing_supp if isinstance(s, dict)
+                                        }
+                                        _deduped_new = [
+                                            v for v in new_vos
+                                            if _re.sub(r"\s+", " ", ((v.get("translations") or {}).get("EN") or {}).get("name", "").strip().lower())
+                                            not in _existing_names
+                                        ]
+                                        if _deduped_new:
+                                            update_payload = dict(old_tour)
+                                            update_payload["supplements"] = _existing_supp + _deduped_new
+                                            update_payload["modalityCodes"] = list(dict.fromkeys(
+                                                (old_tour.get("modalityCodes") or []) + [q["code"]]
+                                            ))
+                                            supp_result, _ = try_code_variants(
+                                                lambda c: client.update_closed_tour(supplier_id, {**update_payload, "code": c}),
+                                                existing_tour_code
+                                            )
+                                            if "error" in supp_result:
+                                                show_publish_error(f"add **{q['code']}**'s supplements to the tour", supp_result)
+                                            else:
+                                                st.success(f"✅ **{q['code']}**: {len(_deduped_new)} supplement(s) added to the tour.")
+                                        else:
+                                            st.info(f"ℹ️ **{q['code']}**: supplements already exist on the tour — skipped (no duplicates added).")
                     except Exception as e:
                         show_publish_error(f"publish **{q['code']}** (unexpected error - skipped, rest of batch continues)", str(e))
                         continue
