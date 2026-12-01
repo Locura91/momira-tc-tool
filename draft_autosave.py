@@ -52,7 +52,7 @@ import streamlit as st
 
 import platform_store
 
-MODULE_BUILD = "2026-10-24-rollover-ext"
+MODULE_BUILD = "2026-12-01-deploy"
 
 _NAMESPACE = "wizard_drafts"
 _QUERY_PARAM = "draft"

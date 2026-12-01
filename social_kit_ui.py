@@ -19,7 +19,7 @@ scheduled job, per README_SOCIAL_KIT.md) - only this app screen is Momira-only.
 
 from __future__ import annotations
 
-MODULE_BUILD = "2026-10-24-rollover-ext"
+MODULE_BUILD = "2026-12-01-deploy"
 
 import streamlit as st
 
