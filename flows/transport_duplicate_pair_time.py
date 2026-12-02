@@ -30,7 +30,7 @@ TOOL_VERSION = "2026-12-02-deploy"
 
 _PAGE_SIZE = 25
 _RESET_KEYS = ("dptime_pairs", "dptime_supplier_id", "dptime_added_times",
-               "dptime_result", "dptime_page", "dptime_tt_filter")
+               "dptime_pair_times", "dptime_result", "dptime_page", "dptime_tt_filter")
 
 
 def _parse_time(text: str) -> Optional[str]:
@@ -309,73 +309,87 @@ def _render_pair_selection_and_times(client, supplier_id):
                     else:
                         st.markdown(f"**{label}: {t_name}** — no description")
 
-    # --- Time input section ---
+    # --- Per-pair time input ---
     accepted = [p for p in pairs if p["accepted"]]
     st.markdown("---")
-    st.markdown("#### New departure time(s)")
-    st.caption("Add one or more new departure times (HH:MM). Both directions of every selected "
-               "pair will get these new times. Arrival is calculated from the original duration.")
 
-    added_times = st.session_state.get("dptime_added_times") or []
+    if not accepted:
+        st.warning("Select at least one pair above to add departure times.")
+    else:
+        st.markdown("#### Set departure time(s) per pair")
+        st.caption("Add one or more new departure times for each selected pair individually. "
+                   "Arrival is calculated automatically from the original duration.")
 
-    if added_times:
-        st.markdown("**Times added:**")
-        for i, t in enumerate(added_times):
-            col1, col2 = st.columns([5, 1])
-            with col1:
-                st.write(f"**{t[:5]}**")
-            with col2:
-                if st.button("Remove", key=f"dptime_rm_{i}"):
-                    added_times.pop(i)
-                    st.session_state.dptime_added_times = added_times
-                    st.rerun()
-
-    new_time_text = st.text_input(
-        "New departure time (HH:MM)",
-        placeholder="14:00",
-        key="dptime_new_time_input"
-    )
-
-    if st.button("Add time", key="dptime_add_time", disabled=not new_time_text.strip()):
-        parsed = _parse_time(new_time_text.strip())
-        if not parsed:
-            st.error(f"Invalid time format: {new_time_text} — use HH:MM (e.g. 14:00)")
-        elif parsed in added_times:
-            st.warning(f"{parsed[:5]} is already in the list.")
-        else:
-            added_times.append(parsed)
-            st.session_state.dptime_added_times = added_times
-            st.rerun()
-
-    # --- Summary and publish ---
-    total_new = len(accepted) * len(added_times) * 2
-    can_publish = bool(accepted) and bool(added_times)
-
-    if accepted and added_times:
-        st.markdown("---")
-        st.markdown("#### Preview")
-        st.info(f"Will create **{total_new}** new transport(s) "
-                f"({len(accepted)} pair(s) x {len(added_times)} time(s) x 2 directions)")
+        # Per-pair times stored as dict: pair index -> list of HH:MM:SS strings
+        pair_times = st.session_state.get("dptime_pair_times") or {}
 
         for p in accepted:
-            a_times = _get_segment_times(p["a"])
-            b_times = _get_segment_times(p["b"])
-            st.markdown(f"**{p['a_dep_name']} ↔ {p['a_arr_name']}**")
-            for t in added_times:
-                a_arr, a_plus = _calc_arrival(
-                    t, a_times["departureTime"], a_times["arrivalTime"], a_times["plusDays"])
-                b_arr, b_plus = _calc_arrival(
-                    t, b_times["departureTime"], b_times["arrivalTime"], b_times["plusDays"])
-                plus_a = f" (+{a_plus}d)" if a_plus else ""
-                plus_b = f" (+{b_plus}d)" if b_plus else ""
-                st.write(
-                    f"  dep **{t[:5]}** — "
-                    f"A→B arr {a_arr[:5]}{plus_a}, "
-                    f"B→A arr {b_arr[:5]}{plus_b}")
-    elif not accepted:
-        st.warning("Select at least one pair above.")
-    elif not added_times:
-        st.warning("Add at least one departure time.")
+            pidx = str(p["index"])
+            a = p["a"]
+            b = p["b"]
+            a_seg = _get_segment_times(a)
+            b_seg = _get_segment_times(b)
+            times_for_pair = pair_times.get(pidx) or []
+
+            st.markdown(f"**{p['a_dep_name']} ↔ {p['a_arr_name']}** "
+                        f"(current dep: {a_seg['departureTime'][:5]})")
+
+            if times_for_pair:
+                for i, t in enumerate(times_for_pair):
+                    a_arr, a_plus = _calc_arrival(
+                        t, a_seg["departureTime"], a_seg["arrivalTime"], a_seg["plusDays"])
+                    b_arr, b_plus = _calc_arrival(
+                        t, b_seg["departureTime"], b_seg["arrivalTime"], b_seg["plusDays"])
+                    plus_a = f" (+{a_plus}d)" if a_plus else ""
+                    plus_b = f" (+{b_plus}d)" if b_plus else ""
+                    col1, col2 = st.columns([5, 1])
+                    with col1:
+                        st.write(f"dep **{t[:5]}** — A→B arr {a_arr[:5]}{plus_a}, "
+                                 f"B→A arr {b_arr[:5]}{plus_b}")
+                    with col2:
+                        if st.button("Remove", key=f"dptime_rm_{pidx}_{i}"):
+                            times_for_pair.pop(i)
+                            pair_times[pidx] = times_for_pair
+                            st.session_state.dptime_pair_times = pair_times
+                            st.rerun()
+
+            tcol1, tcol2 = st.columns([3, 1])
+            with tcol1:
+                new_t = st.text_input("HH:MM", placeholder="14:00",
+                                      key=f"dptime_tinput_{pidx}", label_visibility="collapsed")
+            with tcol2:
+                if st.button("Add time", key=f"dptime_tadd_{pidx}", disabled=not new_t.strip()):
+                    parsed = _parse_time(new_t.strip())
+                    if not parsed:
+                        st.error(f"Invalid: {new_t} — use HH:MM")
+                    elif parsed in times_for_pair:
+                        st.warning(f"{parsed[:5]} already added for this pair.")
+                    else:
+                        times_for_pair.append(parsed)
+                        pair_times[pidx] = times_for_pair
+                        st.session_state.dptime_pair_times = pair_times
+                        st.rerun()
+
+            st.markdown("")  # spacing between pairs
+
+    # --- Summary and publish ---
+    pair_times = st.session_state.get("dptime_pair_times") or {}
+    total_new = 0
+    publishable = []
+    for p in accepted:
+        pidx = str(p["index"])
+        t_list = pair_times.get(pidx) or []
+        if t_list:
+            total_new += len(t_list) * 2
+            publishable.append((p, t_list))
+
+    can_publish = total_new > 0
+
+    if publishable:
+        st.markdown("---")
+        st.markdown("#### Summary")
+        st.info(f"Will create **{total_new}** new transport(s) across "
+                f"{len(publishable)} pair(s)")
 
     st.markdown("---")
     if st.button(f"Publish — create {total_new} transport(s)", type="primary",
@@ -384,10 +398,10 @@ def _render_pair_selection_and_times(client, supplier_id):
         results = []
         step = 0
 
-        for p in accepted:
+        for p, t_list in publishable:
             a = p["a"]
             b = p["b"]
-            for new_dep in added_times:
+            for new_dep in t_list:
                 for source, direction_label in [
                     (a, f"{p['a_dep_name']}→{p['a_arr_name']}"),
                     (b, f"{p['a_arr_name']}→{p['a_dep_name']}")
