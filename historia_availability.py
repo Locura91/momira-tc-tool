@@ -152,119 +152,149 @@ _MONTH_HEADER_RE = _re.compile(
 )
 
 
-def _read_month_headers(page) -> List[Tuple[int, int]]:
-    """Return (year, month) tuples for visible month headers, left-to-right order.
+_READ_MONTH_HEADERS_JS = r"""
+() => {
+    const MONTH_RE = /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d\d)$/;
+    const out = [];
+    for (const el of document.querySelectorAll('*')) {
+        try {
+            if (el.children.length > 5) continue;
+            // Use innerText so CSS content is included
+            const t = (el.innerText || el.textContent || '').trim();
+            const m = MONTH_RE.exec(t);
+            if (!m) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 20) continue;
+            out.push({text: t, cx: Math.round(r.left + r.width / 2)});
+        } catch(e) {}
+    }
+    return out;
+}
+"""
 
-    Uses Playwright's text locator to find elements whose full text is exactly
-    "MonthName YYYY" — far more reliable than a JS querySelectorAll scan."""
+
+def _read_month_headers(page) -> List[Tuple[int, int]]:
+    """Return (year, month) tuples for visible month headers, left-to-right order."""
+    try:
+        raw = page.evaluate(_READ_MONTH_HEADERS_JS) or []
+    except Exception:
+        raw = []
     seen: Dict[Tuple[int, int], float] = {}
-    for month_name, month_num in _MONTH_NAMES.items():
-        try:
-            # Match any element whose visible text is "MonthName 20XX"
-            locator = page.locator(f"text={month_name}").filter(
-                has_text=_re.compile(rf"^{month_name}\s+20\d\d$")
-            )
-            count = locator.count()
-            for i in range(count):
-                el = locator.nth(i)
-                try:
-                    text = (el.text_content() or "").strip()
-                    m = _MONTH_HEADER_RE.match(text)
-                    if not m:
-                        continue
-                    year = int(m.group(2))
-                    key = (year, month_num)
-                    box = el.bounding_box(timeout=500)
-                    cx = (box["x"] + box["width"] / 2) if box else 640
-                    if key not in seen:
-                        seen[key] = cx
-                except Exception:
-                    pass
-        except Exception:
-            pass
-    return [k for k, _ in sorted(seen.items(), key=lambda kv: kv[1])]
+    for item in raw:
+        m = _MONTH_HEADER_RE.match(item.get("text", ""))
+        if m:
+            key = (int(m.group(2)), _MONTH_NAMES[m.group(1)])
+            if key not in seen:
+                seen[key] = float(item.get("cx", 640))
+    result = [k for k, _ in sorted(seen.items(), key=lambda kv: kv[1])]
+    print(f"[historia] month headers: {result}", file=_sys.stderr)
+    return result
+
+
+# JS that scans for "Check-out only" cells using el.innerText (not textContent).
+# innerText includes CSS ::before/::after pseudo-element content — textContent does NOT.
+# TravelClick renders the "Check-out only" label via CSS content, so only innerText works.
+_CHECKOUT_ONLY_JS = r"""
+() => {
+    const results = [];
+    for (const el of document.querySelectorAll('*')) {
+        try {
+            // Skip large containers — the cell is small
+            if (el.children.length > 8) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 10 || r.width > 350 || r.height < 10 || r.height > 200) continue;
+            if (r.top < 0 || r.left < 0) continue;
+
+            // innerText includes CSS ::before/::after content; textContent does not
+            const inner = (el.innerText || '').trim();
+            if (!/check[\s\-]?out\s+only/i.test(inner)) continue;
+
+            // The cell text should start with a 1-2 digit day number
+            // Try this element and its parent to find the day number
+            let dayNum = null;
+            let cx = Math.round(r.left);
+            const m = inner.match(/^(\d{1,2})(?:\s|$)/);
+            if (m) {
+                dayNum = parseInt(m[1], 10);
+            } else if (el.parentElement) {
+                const pt = (el.parentElement.innerText || '').trim();
+                const pm = pt.match(/^(\d{1,2})(?:\s|$)/);
+                if (pm) {
+                    dayNum = parseInt(pm[1], 10);
+                    const pr = el.parentElement.getBoundingClientRect();
+                    cx = Math.round(pr.left);
+                }
+            }
+
+            if (dayNum === null || dayNum < 1 || dayNum > 31) continue;
+
+            results.push({
+                dayNum: dayNum,
+                x: cx,
+                y: Math.round(r.top),
+                preview: inner.substring(0, 60),
+            });
+        } catch(e) {}
+    }
+    return results;
+}
+"""
 
 
 def _find_checkout_only_dates(page, months: List[Tuple[int, int]],
                                target_weekday: int) -> List[_dt.date]:
-    """Find all departure dates on the current calendar view that are marked
-    'Check-out only', filtering to those that fall on target_weekday.
+    """Find departure dates on the current calendar view marked 'Check-out only'.
 
-    Uses Playwright's native text locator — no raw JS DOM scanning.
-    For each matching element: extracts the day number from the cell text,
-    assigns a month by left/right position vs month headers, verifies the
-    resulting date's weekday."""
+    Uses el.innerText (not textContent) so CSS ::before/::after pseudo-element
+    text is included — that is how TravelClick renders the 'Check-out only' label."""
     if not months:
         return []
 
-    # Viewport midpoint: left calendar vs right calendar
-    mid_x = 760.0
-
-    closed: List[_dt.date] = []
-
-    # Find all elements that contain "Check-out only" text (case-insensitive)
     try:
-        locator = page.locator("*").filter(
-            has_text=_re.compile(r"check.?out\s*only", _re.IGNORECASE)
-        )
-        count = locator.count()
-    except Exception:
+        raw = page.evaluate(_CHECKOUT_ONLY_JS) or []
+    except Exception as exc:
+        print(f"[historia] _find_checkout_only_dates JS error: {exc}", file=_sys.stderr)
         return []
 
-    for i in range(count):
-        el = locator.nth(i)
-        try:
-            # Try this element first, then its parent — to find the day number
-            day_num: Optional[int] = None
-            box: Optional[Dict] = None
+    print(f"[historia] 'Check-out only' cells found on this view: {len(raw)}", file=_sys.stderr)
+    for item in raw:
+        print(f"[historia]   day={item.get('dayNum')} x={item.get('x')} "
+              f"preview={item.get('preview', '')!r}", file=_sys.stderr)
 
-            for target in [el, el.locator("xpath=..")]:
-                try:
-                    text = (target.text_content() or "").strip()
-                    m = _re.match(r'^(\d{1,2})', text)
-                    if m:
-                        candidate = int(m.group(1))
-                        if 1 <= candidate <= 31:
-                            day_num = candidate
-                            box = target.bounding_box(timeout=500)
-                            break
-                except Exception:
-                    pass
+    mid_x = 760.0
+    closed: List[_dt.date] = []
 
-            if day_num is None or not months:
+    for item in raw:
+        day_num = item.get("dayNum")
+        if not day_num or not (1 <= day_num <= 31):
+            continue
+
+        el_x = float(item.get("x", mid_x))
+        if len(months) >= 2:
+            month_idx = 0 if el_x < mid_x else 1
+        else:
+            month_idx = 0
+
+        candidates = [month_idx]
+        if len(months) >= 2:
+            candidates.append(1 - month_idx)
+
+        date: Optional[_dt.date] = None
+        for idx in candidates:
+            if idx >= len(months):
                 continue
+            yr, mo = months[idx]
+            try:
+                date = _dt.date(yr, mo, day_num)
+                break
+            except ValueError:
+                pass
 
-            # Determine which month column this element is in by left-edge position
-            el_x = box["x"] if box else mid_x
-            if len(months) >= 2:
-                month_idx = 0 if el_x < mid_x else 1
-            else:
-                month_idx = 0
+        if date is None:
+            continue
 
-            # Try primary month first, fall back to the other
-            candidates = [month_idx]
-            if len(months) >= 2:
-                candidates.append(1 - month_idx)
-
-            date: Optional[_dt.date] = None
-            for idx in candidates:
-                if idx >= len(months):
-                    continue
-                yr, mo = months[idx]
-                try:
-                    date = _dt.date(yr, mo, day_num)
-                    break
-                except ValueError:
-                    pass
-
-            if date is None:
-                continue
-
-            if date.weekday() == target_weekday:
-                closed.append(date)
-
-        except Exception:
-            pass
+        if date.weekday() == target_weekday:
+            closed.append(date)
 
     return closed
 
