@@ -140,7 +140,13 @@ def _build_time_shifted_transport(client, supplier_id: str, source: Dict[str, An
     for opt_code in (source.get("optionCodes") or []):
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
-            source_options.append(copy.deepcopy(opt))
+            opt_copy = copy.deepcopy(opt)
+            prices = opt_copy.get("prices") or []
+            inventories = opt_copy.get("inventories") or []
+            print(f"[dptime] option '{opt_code}': {len(prices)} price(s), {len(inventories)} inventory(ies)")
+            source_options.append(opt_copy)
+        else:
+            print(f"[dptime] option '{opt_code}' fetch failed: {opt}")
 
     payload["optionCodes"] = [o.get("code") for o in source_options if o.get("code")]
 
@@ -179,8 +185,20 @@ def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
             continue
         if isinstance(opt_result, dict) and "error" in opt_result:
             failed_options.append(f"{opt.get('code')}: {opt_result.get('message', opt_result)}")
-        else:
-            created_codes.append(opt.get("code"))
+            continue
+        created_codes.append(opt.get("code"))
+        prices = opt_payload.get("prices") or []
+        print(f"[dptime] created option '{opt.get('code')}' on {new_id}, "
+              f"sent {len(prices)} price(s), result keys: {list(opt_result.keys()) if isinstance(opt_result, dict) else type(opt_result)}")
+        if prices:
+            try:
+                put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
+                if isinstance(put_result, dict) and "error" in put_result:
+                    failed_options.append(f"{opt.get('code')} (PUT prices): {put_result.get('message', put_result)}")
+                else:
+                    print(f"[dptime] PUT option '{opt.get('code')}' prices OK")
+            except Exception as e:
+                failed_options.append(f"{opt.get('code')} (PUT prices): {e}")
 
     detail_parts = []
     if failed_options:
