@@ -198,7 +198,7 @@ def _render_duplicate_pair_time_body(client, supplier_id):
 
 
 def _render_scan(client, supplier_id):
-    tt_options = ["All", "CAR", "COMBINED"]
+    tt_options = ["All", "CAR", "BOAT", "COMBINED", "VAN"]
     tt_choice = st.selectbox("Transport type", tt_options, key="dptime_tt_select")
     tt_filter = None if tt_choice == "All" else tt_choice
 
