@@ -88,11 +88,13 @@ def _render_selection_and_apply(client, supplier_id):
         if st.button("Select all", key="ttbc_select_all", use_container_width=True):
             for t in transports:
                 t["accepted"] = True
+                st.session_state[f"ttbc_ok_{t['index']}"] = True
             st.rerun()
     with acol2:
         if st.button("Clear all", key="ttbc_clear_all"):
             for t in transports:
                 t["accepted"] = False
+                st.session_state[f"ttbc_ok_{t['index']}"] = False
             st.rerun()
 
     for t in transports:
