@@ -761,6 +761,7 @@ from flows.transport_inventory_audit import render_transport_inventory_audit_flo
 from flows.image_bulk import render_image_bulk_flow
 from flexible_schedule_audit import render_flexible_schedule_audit
 from flows.transport_segment_model_clear import render_transport_segment_model_clear
+from flows.transport_type_bulk_change import render_transport_type_bulk_change_flow
 
 
 
@@ -1266,6 +1267,7 @@ TRANSPORT_INVENTORY_AUDIT_CHOICE = "Transport inventory audit (check modality co
 INVENTORY_AUDIT_CHOICE = "Inventory audit"
 FLEXIBLE_SCHEDULE_AUDIT_CHOICE = "Flexible schedule audit"
 TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE = "Clear Transport segment Model field"
+TRANSPORT_TYPE_BULK_CHANGE_CHOICE = "Bulk change transport type"
 PRICE_AUDIT_CHOICE = "Price audit"
 # CONFIRMED PRODUCT-OWNER REQUEST (2026-10-18): merge the two separate image-bulk entry points
 # into one "Bulk-change images" destination under the new Update tool, with Transfer/Transport
@@ -1634,6 +1636,11 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         st.rerun()
     st.caption("Find all transport segments with a non-empty Model field (e.g. \"Private\") and clear it.")
 
+    if st.button(TRANSPORT_TYPE_BULK_CHANGE_CHOICE, key="bulk_choice_ttbc", use_container_width=True):
+        st.session_state.bulk_action = TRANSPORT_TYPE_BULK_CHANGE_CHOICE
+        st.rerun()
+    st.caption("Change transport type (e.g. VAN → CAR) for many transports of one supplier at once.")
+
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE and \
@@ -1661,6 +1668,8 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         render_flexible_schedule_audit(client)
     elif _bulk == TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE:
         render_transport_segment_model_clear(client)
+    elif _bulk == TRANSPORT_TYPE_BULK_CHANGE_CHOICE:
+        render_transport_type_bulk_change_flow(client)
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE:
