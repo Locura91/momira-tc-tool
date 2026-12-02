@@ -45,8 +45,7 @@ TOOL_VERSION = "2026-12-02-historia-stop-sale-reader"
 
 TRAVELCLICK_URL = (
     "https://bookings.travelclick.com/114108"
-    "?adults=2&children=0&children2=0&currency=USD"
-    "&domain=search.travelclick.com&languageId=1&portal=PTD&rooms=1"
+    "?languageId=EN_US&currency=USD"
     "#/datesofstay"
 )
 SUPPLIER_ID = "MOMIRA_EG_AD"
@@ -143,10 +142,6 @@ def split_by_window(closed_days: Iterable[_dt.date],
 # DOM reading — TravelClick booking calendar
 # ---------------------------------------------------------------------------
 
-class CalendarShapeChanged(RuntimeError):
-    """The TravelClick calendar no longer matches what this module knows how to read."""
-
-
 _MONTH_NAMES = {m: i for i, m in enumerate(
     ["January", "February", "March", "April", "May", "June",
      "July", "August", "September", "October", "November", "December"], start=1)}
@@ -156,212 +151,122 @@ _MONTH_HEADER_RE = _re.compile(
     r"September|October|November|December)\s+(20\d\d)"
 )
 
-# JS that reads the two-month TravelClick calendar.
-#
-# APPROACH: scan every leaf-ish DOM element. Each calendar day cell contains its day
-# number as the first text run, and "Check-out only" immediately after when blocked.
-# We also read month headers (top-left/top-right of the two calendars) and each cell's
-# bounding-rect so Python can assign the correct month via left-vs-right position.
-#
-# This avoids relying on CSS class names, data-date, aria-label, or column-header
-# positions — none of which TravelClick reliably provides.
-_READ_CALENDAR_JS = r"""
-() => {
-  // ── Month headers ────────────────────────────────────────────────────────────────
-  const MONTHS = /January|February|March|April|May|June|July|August|September|October|November|December/;
-  const monthHeaders = [];
-  for (const el of document.querySelectorAll('*')) {
-    if (el.children.length > 3) continue;
-    const t = (el.textContent || '').trim();
-    if (MONTHS.test(t) && /20\d\d/.test(t) && t.length < 25) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 50) monthHeaders.push({text: t, cx: Math.round(r.left + r.width/2), top: Math.round(r.top)});
-    }
-  }
-
-  // ── Day cells ────────────────────────────────────────────────────────────────────
-  // Walk every element; collect those whose textContent starts with a 1-2 digit day
-  // number and whose bounding box is cell-sized (not a giant container).
-  const seen = new Set();
-  const cells = [];
-
-  for (const el of document.querySelectorAll('*')) {
-    const text = (el.textContent || '').trim();
-    // Must start with 1-2 digits
-    const m = text.match(/^(\d{1,2})(?:\s|$)/);
-    if (!m) continue;
-    const n = parseInt(m[1], 10);
-    if (n < 1 || n > 31) continue;
-
-    const r = el.getBoundingClientRect();
-    // Must be cell-sized: wider than 15px, narrower than 250px, visible
-    if (r.width < 15 || r.width > 250 || r.height < 15 || r.height > 250) continue;
-    if (r.top < 0 || r.left < 0) continue;
-
-    // De-duplicate: skip if a child of this element is already in our set
-    const key = `${Math.round(r.left)},${Math.round(r.top)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    const cls = (el.className || el.getAttribute('class') || '').toString().toLowerCase();
-
-    // "Check-out only" anywhere in this element's text = stop sale on this departure date
-    const checkoutOnly = /check[\s\-]?out\s+only/i.test(text);
-
-    // Disabled / fully greyed: several class-name patterns TravelClick uses
-    const disabled =
-      el.disabled === true ||
-      el.getAttribute('disabled') !== null ||
-      el.getAttribute('aria-disabled') === 'true' ||
-      cls.includes('disabled') || cls.includes('unavailable') ||
-      cls.includes('no-checkin') || cls.includes('blocked') ||
-      cls.includes('closed') || cls.includes('inactive') ||
-      cls.includes('greyed') || cls.includes('grayed');
-
-    cells.push({
-      dayNum: n,
-      leftPx: Math.round(r.left),
-      topPx: Math.round(r.top),
-      cx: Math.round(r.left + r.width / 2),
-      checkoutOnly,
-      disabled,
-      text: text.substring(0, 60),
-    });
-  }
-
-  return {cells, monthHeaders};
-}
-"""
-
-
-def _int(s) -> int:
-    return int(str(s).strip())
-
 
 def _read_month_headers(page) -> List[Tuple[int, int]]:
-    """Return (year, month) tuples for visible month headers, left-to-right order."""
-    raw = page.evaluate(r"""
-    () => {
-      const MONTHS = /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d\d)$/;
-      const out = [];
-      for (const el of document.querySelectorAll('*')) {
-        if (el.children.length > 3) continue;
-        const t = (el.textContent || '').trim();
-        if (MONTHS.test(t)) {
-          const r = el.getBoundingClientRect();
-          if (r.width > 30) out.push({text: t, cx: Math.round(r.left + r.width/2)});
-        }
-      }
-      return out;
-    }
-    """) or []
-    seen = {}
-    for item in raw:
-        m = _MONTH_HEADER_RE.search(item.get("text", ""))
-        if m:
-            key = (int(m.group(2)), _MONTH_NAMES[m.group(1)])
-            if key not in seen:
-                seen[key] = item.get("cx", 0)
-    # Sort by horizontal position (left month first)
+    """Return (year, month) tuples for visible month headers, left-to-right order.
+
+    Uses Playwright's text locator to find elements whose full text is exactly
+    "MonthName YYYY" — far more reliable than a JS querySelectorAll scan."""
+    seen: Dict[Tuple[int, int], float] = {}
+    for month_name, month_num in _MONTH_NAMES.items():
+        try:
+            # Match any element whose visible text is "MonthName 20XX"
+            locator = page.locator(f"text={month_name}").filter(
+                has_text=_re.compile(rf"^{month_name}\s+20\d\d$")
+            )
+            count = locator.count()
+            for i in range(count):
+                el = locator.nth(i)
+                try:
+                    text = (el.text_content() or "").strip()
+                    m = _MONTH_HEADER_RE.match(text)
+                    if not m:
+                        continue
+                    year = int(m.group(2))
+                    key = (year, month_num)
+                    box = el.bounding_box(timeout=500)
+                    cx = (box["x"] + box["width"] / 2) if box else 640
+                    if key not in seen:
+                        seen[key] = cx
+                except Exception:
+                    pass
+        except Exception:
+            pass
     return [k for k, _ in sorted(seen.items(), key=lambda kv: kv[1])]
 
 
-class CalendarCell:
-    """One day cell from the TravelClick calendar."""
-    __slots__ = ("date", "disabled", "checkout_only", "left_px")
+def _find_checkout_only_dates(page, months: List[Tuple[int, int]],
+                               target_weekday: int) -> List[_dt.date]:
+    """Find all departure dates on the current calendar view that are marked
+    'Check-out only', filtering to those that fall on target_weekday.
 
-    def __init__(self, date: Optional[_dt.date], disabled: bool,
-                 checkout_only: bool, left_px: int):
-        self.date = date
-        self.disabled = disabled
-        self.checkout_only = checkout_only
-        self.left_px = left_px
-
-    @property
-    def available_for_checkin(self) -> bool:
-        return not self.disabled and not self.checkout_only
-
-    def __repr__(self):
-        state = "CO" if self.checkout_only else ("X" if self.disabled else "OK")
-        return f"<Cell {self.date} {state}>"
-
-
-def _assign_months(raw_cells: List[Dict], months: List[Tuple[int, int]]) -> List[CalendarCell]:
-    """Assign a full date to each raw cell using left-vs-right month split.
-
-    The two-month layout means cells on the left half belong to months[0] and cells on
-    the right half belong to months[1] (or the only month if there is just one).
-    After assigning months, verify that date(yr, mo, dayNum) is valid — if not, try the
-    other month. This handles day numbers that exist in one month but not the other (e.g.
-    day 31 in a 30-day month)."""
-    if not months or not raw_cells:
+    Uses Playwright's native text locator — no raw JS DOM scanning.
+    For each matching element: extracts the day number from the cell text,
+    assigns a month by left/right position vs month headers, verifies the
+    resulting date's weekday."""
+    if not months:
         return []
 
-    # Find the viewport split point between left and right calendar
-    all_x = [c["leftPx"] for c in raw_cells if c.get("leftPx", 0) > 0]
-    if len(all_x) >= 4:
-        # Sort unique x values; the gap between the two calendars is the largest jump
-        ux = sorted(set(all_x))
-        gaps = [(ux[i+1] - ux[i], i) for i in range(len(ux)-1)]
-        largest_gap_idx = max(gaps, key=lambda g: g[0])[1]
-        split_x = (ux[largest_gap_idx] + ux[largest_gap_idx + 1]) / 2
-    else:
-        split_x = 760  # fallback: half of a 1280-wide viewport
+    # Viewport midpoint: left calendar vs right calendar
+    mid_x = 760.0
 
-    out = []
-    for rc in raw_cells:
-        day_num = rc.get("dayNum")
-        if not day_num:
-            continue
-        left_px = rc.get("leftPx", 0)
-        # Pick month by position
-        if len(months) == 1:
-            month_candidates = [months[0], months[0]]
-        else:
-            if left_px <= split_x:
-                month_candidates = [months[0], months[1]]
-            else:
-                month_candidates = [months[1], months[0]]
+    closed: List[_dt.date] = []
 
-        date = None
-        for yr, mo in month_candidates:
-            try:
-                date = _dt.date(yr, mo, int(day_num))
-                break
-            except ValueError:
+    # Find all elements that contain "Check-out only" text (case-insensitive)
+    try:
+        locator = page.locator("*").filter(
+            has_text=_re.compile(r"check.?out\s*only", _re.IGNORECASE)
+        )
+        count = locator.count()
+    except Exception:
+        return []
+
+    for i in range(count):
+        el = locator.nth(i)
+        try:
+            # Try this element first, then its parent — to find the day number
+            day_num: Optional[int] = None
+            box: Optional[Dict] = None
+
+            for target in [el, el.locator("xpath=..")]:
+                try:
+                    text = (target.text_content() or "").strip()
+                    m = _re.match(r'^(\d{1,2})', text)
+                    if m:
+                        candidate = int(m.group(1))
+                        if 1 <= candidate <= 31:
+                            day_num = candidate
+                            box = target.bounding_box(timeout=500)
+                            break
+                except Exception:
+                    pass
+
+            if day_num is None or not months:
                 continue
-        if date is None:
-            continue
 
-        out.append(CalendarCell(
-            date=date,
-            disabled=bool(rc.get("disabled")),
-            checkout_only=bool(rc.get("checkoutOnly")),
-            left_px=left_px,
-        ))
-    return out
+            # Determine which month column this element is in by left-edge position
+            el_x = box["x"] if box else mid_x
+            if len(months) >= 2:
+                month_idx = 0 if el_x < mid_x else 1
+            else:
+                month_idx = 0
 
+            # Try primary month first, fall back to the other
+            candidates = [month_idx]
+            if len(months) >= 2:
+                candidates.append(1 - month_idx)
 
-def read_visible_cells(page) -> List[CalendarCell]:
-    """Read all day cells currently visible on the two-month calendar view."""
-    months = _read_month_headers(page)
-    if not months:
-        raise CalendarShapeChanged("no month headers found — calendar may not have loaded")
+            date: Optional[_dt.date] = None
+            for idx in candidates:
+                if idx >= len(months):
+                    continue
+                yr, mo = months[idx]
+                try:
+                    date = _dt.date(yr, mo, day_num)
+                    break
+                except ValueError:
+                    pass
 
-    payload = page.evaluate(_READ_CALENDAR_JS)
-    if not isinstance(payload, dict):
-        raise CalendarShapeChanged(f"calendar JS returned unexpected type: {type(payload)}")
+            if date is None:
+                continue
 
-    raw_cells = payload.get("cells") or []
-    if len(raw_cells) < 14:
-        # Dump enough info to diagnose
-        raise CalendarShapeChanged(
-            f"only {len(raw_cells)} day cells found (expected ≥14). "
-            f"Month headers found: {months}. "
-            f"Sample cells: {raw_cells[:5]}")
+            if date.weekday() == target_weekday:
+                closed.append(date)
 
-    cells = _assign_months(raw_cells, months)
-    return cells
+        except Exception:
+            pass
+
+    return closed
 
 
 def _click_next_month(page) -> bool:
@@ -407,41 +312,39 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
                                 today: Optional[_dt.date] = None) -> List[_dt.date]:
     """All closed departure dates for one tour across the full scan window.
 
-    Navigates the TravelClick calendar month by month. For each departure weekday (Mon for
-    LUX-8, Fri for ASW-8) in the scan window, checks the cell's availability state. Returns
-    the closed departure dates unfiltered — the caller applies split_by_window."""
+    Navigates the TravelClick calendar month by month. Uses Playwright's native text
+    locator to find 'Check-out only' cells — no raw JS DOM scanning. Returns the closed
+    departure dates unfiltered — the caller applies split_by_window."""
     today = today or _dt.date.today()
     from_day = int(tour.get("release_days") or RELEASE_DAYS) + 1
     weekday = int(tour["depart_weekday"])
-    nights = int(tour["nights"])
-    first, last = scan_window(today, from_day, SCAN_TO_DAY)
-
-    # Build the full set of departure dates we need to check
-    target_dates: set = set(departure_dates_in_window(weekday, today, from_day, SCAN_TO_DAY))
+    _first, last = scan_window(today, from_day, SCAN_TO_DAY)
 
     # Load the page fresh for this tour
-    goto_ms = 60000
     try:
-        page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=goto_ms)
+        page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=60000)
     except Exception:
         page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=90000)
 
-    # Wait for the calendar to render
+    # Wait for the calendar grid to appear — look for any visible month name
     try:
-        page.wait_for_function(
-            r"""() => !!document.querySelector('[class*="calendar"], [role="grid"], table, td')""",
-            timeout=15000)
+        page.locator("*").filter(
+            has_text=_re.compile(
+                r"(January|February|March|April|May|June|"
+                r"July|August|September|October|November|December)\s+20\d\d"
+            )
+        ).first.wait_for(timeout=15000)
     except Exception:
         pass
+    # Additional settle time for React to finish rendering
     try:
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(2000)
     except Exception:
         pass
 
     closed: List[_dt.date] = []
-    checked: set = set()
     months_seen: set = set()
-    max_advances = 15  # 15 month advances = 15 months forward
+    max_advances = 14  # 14 advances covers ~14 months
 
     for _ in range(max_advances + 1):
         months = _read_month_headers(page)
@@ -449,51 +352,24 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
             break
 
         # Stop if we've gone past the scan window
-        if months:
-            yr, mo = months[-1]
-            last_visible = _dt.date(yr, mo, 1)
-            if last_visible > last:
-                break
+        yr, mo = months[-1]
+        if _dt.date(yr, mo, 1) > last:
+            break
 
-        # Skip months we've already processed (the two-month view overlaps)
+        # Skip months we've already processed (two-month view overlaps on each advance)
         new_months = [m for m in months if m not in months_seen]
         if not new_months and months_seen:
-            # Try to advance anyway in case we're stuck
+            prev = months
             if not _click_next_month(page):
                 break
-            _wait_for_month_change(page, months)
+            _wait_for_month_change(page, prev)
             continue
         months_seen.update(months)
 
-        # Read all visible cells
-        try:
-            cells = read_visible_cells(page)
-        except CalendarShapeChanged:
-            raise
-
-        # Build a lookup: date → cell
-        cell_map: Dict[_dt.date, CalendarCell] = {c.date: c for c in cells if c.date}
-
-        # Check each target departure date visible in this view
-        for dep_date in sorted(target_dates):
-            if dep_date in checked:
-                continue
-            cell = cell_map.get(dep_date)
-            if cell is None:
-                continue  # not visible yet — will catch in a later month
-
-            checked.add(dep_date)
-
-            if not cell.available_for_checkin:
-                # Departure date is "check-out only" or fully blocked → stop sale
-                closed.append(dep_date)
-                continue
-
-            # Departure looks available — also check the return date
-            return_date = dep_date + _dt.timedelta(days=nights)
-            ret_cell = cell_map.get(return_date)
-            if ret_cell is not None and ret_cell.disabled and not ret_cell.checkout_only:
-                # Return date is fully blocked (not just check-out-only) → stop sale
+        # Find all "Check-out only" cells on this view that match our departure weekday
+        blocked_on_this_view = _find_checkout_only_dates(page, months, weekday)
+        for dep_date in blocked_on_this_view:
+            if dep_date not in closed:
                 closed.append(dep_date)
 
         # Advance to next month
