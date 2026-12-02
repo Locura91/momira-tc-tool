@@ -35,7 +35,7 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-01-deploy"
+MODULE_BUILD = "2026-12-02-deploy"
 
 _DUE_SOON_DAYS = 60   # yellow zone: not yet urgent but worth keeping an eye on
 
@@ -180,6 +180,28 @@ def _build_rows(packages: List[Dict[str, Any]], today: date) -> List[Dict[str, A
     return rows
 
 
+def _fetch_by_ids(api: TravelCompositorAPI, ids: List[str]) -> List[Dict[str, Any]]:
+    """Fetches individual packages by ID via get_holiday_package_info.
+    TC's list endpoint only returns future/active packages — this lets the user
+    track specific overdue packages that the list endpoint silently drops."""
+    out = []
+    for pkg_id in ids:
+        pkg_id = pkg_id.strip()
+        if not pkg_id:
+            continue
+        try:
+            info = api.get_holiday_package_info(api.microsite_id, pkg_id)
+        except Exception:
+            continue
+        if not isinstance(info, dict) or "error" in info:
+            continue
+        # Inject an `id` key so _build_rows can find it
+        if "id" not in info and "holidayPackageId" not in info:
+            info = {**info, "id": pkg_id}
+        out.append(info)
+    return out
+
+
 def render_package_staleness_tool():
     st.title("📋 Packages Needing Update")
     st.caption(
@@ -189,6 +211,24 @@ def render_package_staleness_tool():
     )
 
     today = date.today()
+
+    # ---- Extra IDs the user wants tracked (TC list endpoint silently drops overdue packages) ----
+    with st.expander("➕ Track specific package IDs (overdue packages not shown by TC list)", expanded=False):
+        st.caption(
+            "TC's list API only returns packages with a future departure date. "
+            "Paste IDs of overdue packages here (one per line, e.g. 56268391) "
+            "and they will be fetched individually and merged into the list below."
+        )
+        extra_ids_raw = st.text_area(
+            "Package IDs to track",
+            value="\n".join(st.session_state.get("pst_extra_ids", [])),
+            key="pst_extra_ids_input",
+            height=100,
+            placeholder="56268391\n56269513",
+        )
+        extra_ids = [i.strip() for i in extra_ids_raw.splitlines() if i.strip()]
+        # Persist the entered IDs so they survive auto-refresh
+        st.session_state["pst_extra_ids"] = extra_ids
 
     # ---- Controls row -------------------------------------------------------
     col_refresh, col_filter = st.columns([1, 3])
@@ -203,14 +243,27 @@ def render_package_staleness_tool():
             label_visibility="collapsed",
         )
 
+    # ---- Auto-refresh if data is from a previous day -------------------------
+    fetched_at = st.session_state.get("pst_fetched_at", "")
+    data_is_stale = fetched_at != today.isoformat()
+    if data_is_stale and not do_fetch:
+        if fetched_at:
+            st.info(f"ℹ️ Data is from {fetched_at} — auto-refreshing…")
+        do_fetch = True  # trigger a fresh load automatically
+
     # ---- Fetch / cache -------------------------------------------------------
     if do_fetch or "pst_rows" not in st.session_state:
         api = _get_api_client()
         with st.spinner("Fetching all packages from Travel Compositor…"):
             packages, err = _fetch_all_packages(api)
-        if err:
+            if extra_ids:
+                extra_pkgs = _fetch_by_ids(api, extra_ids)
+                packages = packages + extra_pkgs
+        if err and not packages:
             st.error(f"Travel Compositor returned an error: {err}")
             st.stop()
+        elif err:
+            st.warning(f"TC list returned an error ({err}) but extra IDs were loaded.")
         rows = _build_rows(packages, today)
         st.session_state.pst_rows = rows
         st.session_state.pst_fetched_at = today.isoformat()
