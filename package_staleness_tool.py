@@ -27,6 +27,7 @@ import streamlit as st
 import streamlit.components.v1 as _components
 
 import package_rollover_rules as prr
+import platform_store as _ps
 from travelcompositor_api import TravelCompositorAPI
 from package_rollover_tool import (
     _momira_url,
@@ -35,7 +36,18 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-02b-deploy"
+
+_PS_NAMESPACE = "package_staleness"
+_PS_KEY_PINNED = "pinned_overdue_ids"
+
+
+def _load_pinned_ids() -> List[str]:
+    return _ps.get(_PS_NAMESPACE, _PS_KEY_PINNED) or []
+
+
+def _save_pinned_ids(ids: List[str]) -> None:
+    _ps.set(_PS_NAMESPACE, _PS_KEY_PINNED, ids)
 
 _DUE_SOON_DAYS = 60   # yellow zone: not yet urgent but worth keeping an eye on
 
@@ -224,6 +236,23 @@ def _build_rows(packages: List[Dict[str, Any]], today: date) -> List[Dict[str, A
     return rows
 
 
+def _fetch_pinned_packages(api: TravelCompositorAPI, pinned_ids: List[str]) -> List[Dict[str, Any]]:
+    """Fetches individual packages by ID for those TC excludes from the list endpoint.
+    TC's list API only returns future-departure packages. Pinned IDs cover overdue ones."""
+    out = []
+    for pkg_id in pinned_ids:
+        try:
+            info = api.get_holiday_package_info(api.microsite_id, pkg_id)
+        except Exception:
+            continue
+        if not isinstance(info, dict) or "error" in info:
+            continue
+        if "id" not in info and "holidayPackageId" not in info:
+            info = {**info, "id": pkg_id}
+        out.append(info)
+    return out
+
+
 def render_package_staleness_tool():
     st.title("📋 Packages Needing Update")
     st.caption(
@@ -233,6 +262,40 @@ def render_package_staleness_tool():
     )
 
     today = date.today()
+
+    # ---- Pinned overdue package IDs (Supabase-persisted) ---------------------
+    # TC's list API silently excludes packages where departureDate is in the past.
+    # We've confirmed this via the diagnostic: the packages are active+visible in TC
+    # but won't appear in GET /package/{micrositeId} once their departure date passes.
+    # Pinned IDs are fetched individually every refresh and merged into the list.
+    # They are stored in Supabase so they survive redeploys and don't need re-entry.
+    pinned_ids: List[str] = _load_pinned_ids()
+    with st.expander(
+        f"📌 Overdue packages (TC API limitation) — {len(pinned_ids)} pinned",
+        expanded=len(pinned_ids) == 0,
+    ):
+        st.caption(
+            "TC's list API only returns packages with a **future** departure date. "
+            "Once a package's departure date passes, TC drops it from the list — even if "
+            "it's still active and visible. Enter the IDs of such packages here **once**: "
+            "they are saved to the database and auto-fetched on every refresh."
+        )
+        raw = st.text_area(
+            "Package IDs (one per line)",
+            value="\n".join(pinned_ids),
+            key="pst_pinned_input",
+            height=90,
+            placeholder="56268391\n56269513",
+        )
+        if st.button("💾 Save pinned IDs", key="pst_pinned_save"):
+            new_ids = [i.strip() for i in raw.splitlines() if i.strip()]
+            _save_pinned_ids(new_ids)
+            pinned_ids = new_ids
+            # Clear cached rows so the next render re-fetches with updated IDs
+            st.session_state.pop("pst_rows", None)
+            st.session_state.pop("pst_fetched_at", None)
+            st.success(f"Saved {len(new_ids)} pinned ID(s) to database.")
+            st.rerun()
 
     # ---- Controls row -------------------------------------------------------
     col_refresh, col_filter = st.columns([1, 3])
@@ -260,14 +323,16 @@ def render_package_staleness_tool():
         api = _get_api_client()
         with st.spinner("Fetching all packages from Travel Compositor…"):
             packages, err, tc_total = _fetch_all_packages(api)
-        if err:
+            if pinned_ids:
+                # Fetch pinned overdue packages individually and merge in
+                pinned_pkgs = _fetch_pinned_packages(api, pinned_ids)
+                packages = packages + pinned_pkgs
+        if err and not packages:
             st.error(f"Travel Compositor returned an error: {err}")
             st.stop()
         rows = _build_rows(packages, today)
         st.session_state.pst_rows = rows
         st.session_state.pst_fetched_at = today.isoformat()
-        st.session_state.pst_tc_total = tc_total
-        st.session_state.pst_fetched_ids = {r["pkg_id"] for r in rows}
 
     rows: List[Dict[str, Any]] = st.session_state.get("pst_rows", [])
     fetched_at = st.session_state.get("pst_fetched_at", "")
@@ -289,33 +354,9 @@ def render_package_staleness_tool():
     ]):
         col.metric(f"{_STATUS_EMOJI[status]} {label}", counts[status])
 
-    tc_total = st.session_state.get("pst_tc_total", 0)
-    tc_total_note = f"  ·  TC reports {tc_total} total" if tc_total and tc_total != len(rows) else ""
     if fetched_at:
-        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages fetched{tc_total_note}")
-
-    # ---- Diagnostic: check a specific package ID ---------------------------
-    with st.expander("🔍 Diagnose: why is a specific package missing?", expanded=False):
-        st.caption("Enter a package ID from momira.travel to find out if TC returned it and what departure date it has.")
-        diag_id = st.text_input("Package ID", key="pst_diag_id", placeholder="56268391")
-        if diag_id and st.button("Check", key="pst_diag_check"):
-            fetched_ids = st.session_state.get("pst_fetched_ids", set())
-            if diag_id in fetched_ids:
-                match = next((r for r in rows if r["pkg_id"] == diag_id), None)
-                if match:
-                    st.success(f"✅ Package {diag_id} IS in the list — status: {match['status']}, departure: {match['dep_date_display']}")
-            else:
-                st.warning(f"❌ Package {diag_id} was NOT returned by TC's list API.")
-                api = _get_api_client()
-                with st.spinner("Fetching package directly by ID…"):
-                    info = api.get_holiday_package_info(api.microsite_id, diag_id)
-                if isinstance(info, dict) and "error" not in info:
-                    _, dep = prr.find_departure_date(info)
-                    dep_str = dep.strftime("%d/%m/%Y") if dep else "— (no date found in response)"
-                    st.info(f"Package IS accessible by direct fetch. Departure date found: **{dep_str}**. TC excludes it from the list endpoint.")
-                    st.json(info)
-                else:
-                    st.error(f"Direct fetch also failed: {info}")
+        pinned_note = f"  ·  {len(pinned_ids)} pinned overdue ID(s) also fetched" if pinned_ids else ""
+        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages total{pinned_note}")
 
     st.divider()
 
