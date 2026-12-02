@@ -38,7 +38,7 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02e-deploy"
+MODULE_BUILD = "2026-12-02f-deploy"
 
 _PS_NAMESPACE = "package_staleness"
 _PS_KEY_SEEN = "all_seen_package_ids"   # accumulates every ID ever seen
@@ -331,40 +331,6 @@ def render_package_staleness_tool():
 
     today = date.today()
 
-    # ---- Pinned overdue package IDs (Supabase-persisted) ---------------------
-    # TC's list API silently excludes packages where departureDate is in the past.
-    # We've confirmed this via the diagnostic: the packages are active+visible in TC
-    # but won't appear in GET /package/{micrositeId} once their departure date passes.
-    # Overdue packages are auto-discovered via sitemap + seen-ID accumulation.
-    # Pinned IDs are a manual override for packages not yet picked up automatically.
-    pinned_ids: List[str] = _load_pinned_ids()
-    with st.expander(
-        f"📌 Manual overrides — {len(pinned_ids)} pinned ID(s)",
-        expanded=False,
-    ):
-        st.caption(
-            "TC's list API only returns packages with a **future** departure date. "
-            "Once a package's departure date passes, TC drops it from the list — even if "
-            "it's still active and visible. Enter the IDs of such packages here **once**: "
-            "they are saved to the database and auto-fetched on every refresh."
-        )
-        raw = st.text_area(
-            "Package IDs (one per line)",
-            value="\n".join(pinned_ids),
-            key="pst_pinned_input",
-            height=90,
-            placeholder="56268391\n56269513",
-        )
-        if st.button("💾 Save pinned IDs", key="pst_pinned_save"):
-            new_ids = [i.strip() for i in raw.splitlines() if i.strip()]
-            _save_pinned_ids(new_ids)
-            pinned_ids = new_ids
-            # Clear cached rows so the next render re-fetches with updated IDs
-            st.session_state.pop("pst_rows", None)
-            st.session_state.pop("pst_fetched_at", None)
-            st.success(f"Saved {len(new_ids)} pinned ID(s) to database.")
-            st.rerun()
-
     # ---- Controls row -------------------------------------------------------
     col_refresh, col_filter = st.columns([1, 3])
     with col_refresh:
@@ -453,7 +419,9 @@ def render_package_staleness_tool():
                 f"margin-bottom:6px;display:flex;align-items:center;gap:12px;'>"
                 f"<span style='font-size:1.2em'>{emoji}</span>"
                 f"<span style='flex:1'><strong>{row['title']}</strong>"
-                f"<span style='color:#555;font-size:0.85em'> — ID {row['pkg_id']}</span></span>"
+                f" <a href='https://online.travelcompositor.com/idea/{row['pkg_id']}' "
+                f"target='_blank' style='color:#555;font-size:0.85em;text-decoration:none'>"
+                f"ID {row['pkg_id']} ↗</a></span>"
                 f"<span style='color:#333;font-size:0.9em;white-space:nowrap'>"
                 f"🗓 {dep_str} <em>({age_str})</em></span>"
                 f"</div>",
