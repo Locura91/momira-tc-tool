@@ -29,7 +29,7 @@ Requires: requests, Pillow.
 
 from __future__ import annotations
 
-MODULE_BUILD = "2026-12-01-deploy"
+MODULE_BUILD = "2026-12-02-deploy"
 
 import io
 import os

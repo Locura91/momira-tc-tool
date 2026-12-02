@@ -13,7 +13,7 @@ Flow:
 import os
 import re
 
-MODULE_BUILD = "2026-12-01-deploy"
+MODULE_BUILD = "2026-12-02-deploy"
 
 _BASE = "https://momira.travel"
 _LOGIN_URL = f"{_BASE}/login.xhtml"

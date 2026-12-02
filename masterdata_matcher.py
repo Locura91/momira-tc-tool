@@ -27,7 +27,7 @@ local partners never carry a GIATA id, so it's not a usable signal on our input 
 Travel Compositor's own data carries one.
 """
 
-MODULE_BUILD = "2026-12-01-deploy"
+MODULE_BUILD = "2026-12-02-deploy"
 
 import math
 from difflib import SequenceMatcher
