@@ -38,7 +38,7 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02d-deploy"
+MODULE_BUILD = "2026-12-02e-deploy"
 
 _PS_NAMESPACE = "package_staleness"
 _PS_KEY_SEEN = "all_seen_package_ids"   # accumulates every ID ever seen
@@ -241,6 +241,9 @@ def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]],
         except Exception:
             continue
         if not isinstance(info, dict) or "error" in info:
+            continue
+        # Skip if no longer active+visible in TC (e.g. manually deactivated)
+        if not info.get("active") or not info.get("visible"):
             continue
         # Only include if departure date is confirmed in the past
         _, dep = prr.find_departure_date(info)
