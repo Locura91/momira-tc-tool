@@ -125,6 +125,10 @@ def _render_selection_and_apply(client, supplier_id):
                                 "detail": full.get("message", str(full))})
                 continue
             full["transportType"] = to_type
+            if not full.get("airlineCode"):
+                full["airlineCode"] = ""
+            if "companyName" not in full or full.get("companyName") is None:
+                full["companyName"] = ""
             try:
                 up_result = client.update_transport(supplier_id, full)
             except Exception as e:
