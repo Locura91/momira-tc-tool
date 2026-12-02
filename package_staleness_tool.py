@@ -8,7 +8,7 @@ view — same concept, adapted for Momira.
 
 Status colours (confirmed departure-date rules from package_rollover_rules.py):
   🔴 OVERDUE   — departure date is in the past
-  🟠 URGENT    — departure is within CLOSED_WITHIN_DAYS (14 days) — "closing soon"
+  🟠 URGENT    — departure is within URGENT_DAYS (28 days) — "closing soon"
   🟡 DUE SOON  — departure is within 60 days (needs attention)
   🟢 OK        — departure is 60+ days out
 
@@ -22,9 +22,11 @@ in one place and stays in sync with the rollover tool.
 from datetime import date, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 
+import re as _re
 import json as _json
 import streamlit as st
 import streamlit.components.v1 as _components
+import requests as _requests
 
 import package_rollover_rules as prr
 import platform_store as _ps
@@ -36,10 +38,20 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02b-deploy"
+MODULE_BUILD = "2026-12-02d-deploy"
 
 _PS_NAMESPACE = "package_staleness"
-_PS_KEY_PINNED = "pinned_overdue_ids"
+_PS_KEY_SEEN = "all_seen_package_ids"   # accumulates every ID ever seen
+_PS_KEY_PINNED = "pinned_overdue_ids"   # manual seed for already-overdue packages
+
+_MOMIRA_DOMAIN = "momira.travel"
+_SITEMAP_URLS = [
+    f"https://{_MOMIRA_DOMAIN}/sitemap.xml",
+    f"https://{_MOMIRA_DOMAIN}/sitemap_index.xml",
+    f"https://{_MOMIRA_DOMAIN}/en/sitemap.xml",
+]
+# Pattern: /idea/{numeric_id}/  or  /idea/{numeric_id}?...
+_IDEA_ID_RE = _re.compile(r"/idea/(\d+)[/?]")
 
 
 def _load_pinned_ids() -> List[str]:
@@ -49,6 +61,48 @@ def _load_pinned_ids() -> List[str]:
 def _save_pinned_ids(ids: List[str]) -> None:
     _ps.set(_PS_NAMESPACE, _PS_KEY_PINNED, ids)
 
+
+def _load_seen_ids() -> set:
+    return set(_ps.get(_PS_NAMESPACE, _PS_KEY_SEEN) or [])
+
+
+def _accumulate_seen_ids(new_ids: List[str]) -> None:
+    """Add newly-found IDs to the persistent seen-IDs set in Supabase."""
+    existing = _load_seen_ids()
+    combined = existing | set(new_ids)
+    if combined != existing:
+        _ps.set(_PS_NAMESPACE, _PS_KEY_SEEN, list(combined))
+
+
+def _ids_from_sitemap() -> List[str]:
+    """Fetch momira.travel sitemap(s) and extract all /idea/{id} package IDs.
+    The sitemap has no TC date filter so it lists overdue packages too."""
+    found: set = set()
+    for url in _SITEMAP_URLS:
+        try:
+            resp = _requests.get(url, timeout=15)
+            if resp.status_code != 200:
+                continue
+            text = resp.text
+            # Collect sub-sitemap URLs if this is a sitemap index
+            sub_urls = _re.findall(r"<loc>(https?://[^<]+sitemap[^<]+)</loc>", text)
+            # Extract idea IDs from this document
+            found.update(_IDEA_ID_RE.findall(text))
+            # Also fetch each sub-sitemap
+            for sub in sub_urls[:20]:  # safety cap
+                try:
+                    r2 = _requests.get(sub, timeout=15)
+                    if r2.status_code == 200:
+                        found.update(_IDEA_ID_RE.findall(r2.text))
+                except Exception:
+                    pass
+            if found:
+                break  # got IDs from the first working URL
+        except Exception:
+            continue
+    return list(found)
+
+_URGENT_DAYS = 28     # orange zone: departure within 28 days
 _DUE_SOON_DAYS = 60   # yellow zone: not yet urgent but worth keeping an eye on
 
 # Status constants (text only — emoji added at render time so sorting stays numeric)
@@ -101,35 +155,34 @@ def _classify(dep_date: Optional[date], today: date) -> str:
     delta = (dep_date - today).days
     if delta < 0:
         return _STATUS_OVERDUE
-    if delta < prr.CLOSED_WITHIN_DAYS:
+    if delta < _URGENT_DAYS:
         return _STATUS_URGENT
     if delta < _DUE_SOON_DAYS:
         return _STATUS_DUE_SOON
     return _STATUS_OK
 
 
-def _paginate(api: TravelCompositorAPI, extra_params: dict) -> List[Dict[str, Any]]:
-    """Single pagination pass with given extra params. Returns all packages found."""
+def _tc_list(api: TravelCompositorAPI) -> List[Dict[str, Any]]:
+    """Fetch all future packages from TC's list API (paginated)."""
     collected: List[Dict[str, Any]] = []
     for page_size in (200, 100):
         result = api.get_holiday_packages(
-            api.microsite_id, lang="EN", page=1, pageSize=page_size, **extra_params
+            api.microsite_id, lang="EN", page=1, pageSize=page_size
         )
         if isinstance(result, dict) and "error" in result:
             return []
         pkgs = result.get("package", []) if isinstance(result, dict) else []
         if not isinstance(pkgs, list) or not pkgs:
-            continue  # try smaller page_size
+            continue
         collected.extend(pkgs)
         pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
         total = int(pagination.get("totalResults") or pagination.get("total") or 0)
         if (total and len(collected) >= total) or len(pkgs) < page_size:
             return collected
-        # More pages
         page = 2
         while page <= 200:
             r2 = api.get_holiday_packages(
-                api.microsite_id, lang="EN", page=page, pageSize=page_size, **extra_params
+                api.microsite_id, lang="EN", page=page, pageSize=page_size
             )
             if isinstance(r2, dict) and "error" in r2:
                 break
@@ -147,93 +200,56 @@ def _paginate(api: TravelCompositorAPI, extra_params: dict) -> List[Dict[str, An
 
 
 def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
-    """Fetches ALL active + visible packages including overdue ones.
-    TC's list endpoint by default only returns future-departure packages.
-    We try multiple parameter strategies and merge results to cast the
-    widest possible net. _build_rows deduplicates by package ID.
+    """Fetch all active+visible packages including overdue ones.
+
+    TC's list API only returns future-departure packages. To find overdue ones:
+    1. Fetch future packages from TC list API → save their IDs to Supabase
+    2. Fetch sitemap from momira.travel → all published idea IDs (no date filter)
+    3. Also load any IDs previously seen in Supabase (accumulates over time)
+    4. For IDs found in sitemap/seen but missing from TC list → fetch individually
+    5. Those with past departure dates appear as OVERDUE in the final list
+
+    _build_rows deduplicates by package ID so overlap is harmless.
     """
-    # Strategy 1: plain call — confirmed to return all FUTURE packages
-    s1 = _paginate(api, {})
+    today = date.today()
 
-    # Strategy 2: sort by departure date ASC so overdue ones come first
-    # TC frontend uses sortby=original_traveldate&sort_direction=ASC
-    s2 = _paginate(api, {"sortBy": "departureDate", "sortOrder": "ASC"})
-    s3 = _paginate(api, {"sortby": "original_traveldate", "sort_direction": "ASC"})
-    s4 = _paginate(api, {"sortBy": "originalTravelDate", "sortDirection": "ASC"})
+    # Step 1: TC list (future packages only, confirmed working)
+    future_pkgs = _tc_list(api)
+    future_ids = {
+        str(p.get("id") or p.get("holidayPackageId") or p.get("packageId") or "")
+        for p in future_pkgs if isinstance(p, dict)
+    } - {""}
 
-    # Strategy 3: explicit date range from far in the past
-    s5 = _paginate(api, {"fromDate": "2000-01-01"})
-    s6 = _paginate(api, {"travelDateFrom": "2000-01-01"})
-    s7 = _paginate(api, {"departureDateFrom": "2000-01-01"})
+    # Accumulate seen IDs in Supabase (builds up the history automatically)
+    _accumulate_seen_ids(list(future_ids))
 
-    # Strategy 4: explicit active + visible flags (might affect server-side filter)
-    s8 = _paginate(api, {"active": "true", "visible": "true"})
+    # Step 2: Sitemap-based discovery (no date filter — lists all published ideas)
+    sitemap_ids = set(_ids_from_sitemap())
 
-    all_packages = s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8
-    if not all_packages and not s1:
-        return [], "No packages returned by any API strategy", 0
+    # Step 3: Previously seen IDs from Supabase + manually pinned IDs
+    seen_ids = _load_seen_ids()
+    pinned_ids = set(_load_pinned_ids())
 
-    tc_reported_total = len(s1)  # best-effort: s1 is the baseline
+    # All candidate IDs for individual fetch = everything NOT in TC's current list
+    candidate_ids = (sitemap_ids | seen_ids | pinned_ids) - future_ids
 
-    # NOTE: _build_rows deduplicates by pkg_id so overlapping results are harmless
-    return all_packages, None, tc_reported_total
-
-
-def _fetch_all_packages_UNUSED(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
-    """Old single-strategy implementation kept for reference."""
-    all_packages: List[Dict[str, Any]] = []
-    tc_reported_total = 0
-
-    for page_size in (200, 100):
-        result = api.get_holiday_packages(
-            api.microsite_id, lang="EN", page=1, pageSize=page_size
-        )
-        if isinstance(result, dict) and "error" in result:
-            return [], str(result["error"]), 0
-        packages = result.get("package", []) if isinstance(result, dict) else []
-        if not isinstance(packages, list):
-            packages = []
-        pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
-        tc_reported_total = int(
-            pagination.get("totalResults") or pagination.get("total") or 0
-        )
-        all_packages.extend(packages)
-
-        if not packages:
-            all_packages = []
+    # Step 4: Fetch candidates individually and keep only the overdue ones
+    extra_pkgs: List[Dict[str, Any]] = []
+    for pkg_id in candidate_ids:
+        try:
+            info = api.get_holiday_package_info(api.microsite_id, str(pkg_id))
+        except Exception:
             continue
+        if not isinstance(info, dict) or "error" in info:
+            continue
+        # Only include if departure date is confirmed in the past
+        _, dep = prr.find_departure_date(info)
+        if dep is not None and dep < today:
+            if "id" not in info and "holidayPackageId" not in info:
+                info = {**info, "id": pkg_id}
+            extra_pkgs.append(info)
 
-        if tc_reported_total and len(all_packages) >= tc_reported_total:
-            return all_packages, None, tc_reported_total
-        if len(packages) < page_size:
-            return all_packages, None, tc_reported_total
-
-        page = 2
-        while True:
-            result = api.get_holiday_packages(
-                api.microsite_id, lang="EN", page=page, pageSize=page_size
-            )
-            if isinstance(result, dict) and "error" in result:
-                break
-            pkgs = result.get("package", []) if isinstance(result, dict) else []
-            if not isinstance(pkgs, list) or not pkgs:
-                break
-            all_packages.extend(pkgs)
-            pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
-            tc_reported_total = int(
-                pagination.get("totalResults") or pagination.get("total") or tc_reported_total
-            )
-            if tc_reported_total and len(all_packages) >= tc_reported_total:
-                break
-            if len(pkgs) < page_size:
-                break
-            page += 1
-            if page > 200:
-                break
-
-        return all_packages, None, tc_reported_total
-
-    return all_packages, None, tc_reported_total
+    return future_pkgs + extra_pkgs, None, len(future_pkgs)
 
 
 def _build_rows(packages: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
@@ -316,12 +332,12 @@ def render_package_staleness_tool():
     # TC's list API silently excludes packages where departureDate is in the past.
     # We've confirmed this via the diagnostic: the packages are active+visible in TC
     # but won't appear in GET /package/{micrositeId} once their departure date passes.
-    # Pinned IDs are fetched individually every refresh and merged into the list.
-    # They are stored in Supabase so they survive redeploys and don't need re-entry.
+    # Overdue packages are auto-discovered via sitemap + seen-ID accumulation.
+    # Pinned IDs are a manual override for packages not yet picked up automatically.
     pinned_ids: List[str] = _load_pinned_ids()
     with st.expander(
-        f"📌 Overdue packages (TC API limitation) — {len(pinned_ids)} pinned",
-        expanded=len(pinned_ids) == 0,
+        f"📌 Manual overrides — {len(pinned_ids)} pinned ID(s)",
+        expanded=False,
     ):
         st.caption(
             "TC's list API only returns packages with a **future** departure date. "
@@ -354,7 +370,7 @@ def render_package_staleness_tool():
         status_filter = st.multiselect(
             "Show statuses",
             options=[_STATUS_OVERDUE, _STATUS_URGENT, _STATUS_DUE_SOON, _STATUS_OK],
-            default=[_STATUS_OVERDUE, _STATUS_URGENT, _STATUS_DUE_SOON],
+            default=[_STATUS_OVERDUE, _STATUS_URGENT],
             format_func=lambda s: f"{_STATUS_EMOJI[s]} {s}",
             label_visibility="collapsed",
         )
@@ -372,10 +388,6 @@ def render_package_staleness_tool():
         api = _get_api_client()
         with st.spinner("Fetching all packages from Travel Compositor…"):
             packages, err, tc_total = _fetch_all_packages(api)
-            if pinned_ids:
-                # Fetch pinned overdue packages individually and merge in
-                pinned_pkgs = _fetch_pinned_packages(api, pinned_ids)
-                packages = packages + pinned_pkgs
         if err and not packages:
             st.error(f"Travel Compositor returned an error: {err}")
             st.stop()
@@ -397,15 +409,14 @@ def render_package_staleness_tool():
     badge_cols = st.columns(4)
     for col, (status, label) in zip(badge_cols, [
         (_STATUS_OVERDUE,  "Overdue"),
-        (_STATUS_URGENT,   "Urgent (≤14 d)"),
+        (_STATUS_URGENT,   "Urgent (≤28 d)"),
         (_STATUS_DUE_SOON, "Due soon (≤60 d)"),
         (_STATUS_OK,       "OK"),
     ]):
         col.metric(f"{_STATUS_EMOJI[status]} {label}", counts[status])
 
     if fetched_at:
-        pinned_note = f"  ·  {len(pinned_ids)} pinned overdue ID(s) also fetched" if pinned_ids else ""
-        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages total{pinned_note}")
+        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages total")
 
     st.divider()
 
