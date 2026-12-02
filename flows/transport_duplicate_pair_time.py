@@ -115,12 +115,11 @@ def _sanitize_transport_payload(payload: Dict[str, Any]) -> None:
 
 def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, Any],
                                      new_dep_hms: str, label: str) -> Dict[str, Any]:
-    """Create a time-shifted duplicate using the safe 3-step approach:
-    1. POST exact duplicate (same times) — TC preserves all prices/supplements on POST
-    2. POST each option (same as source) — prices are on the source, TC keeps them
-    3. PUT parent with new times + link options + activate
-
-    This avoids the TC bug where option POST silently drops price supplements."""
+    """Create a time-shifted duplicate using the safe 4-step approach:
+    1. POST parent (inactive, no options)
+    2. POST each option (creates the option — TC drops prices on POST)
+    3. PUT each option (updates with full payload including prices/supplements)
+    4. PUT parent (link options, set new times, activate)"""
     transport_id = source.get("id")
     if transport_id:
         full = client.get_transport(supplier_id, transport_id)
@@ -153,7 +152,7 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
         return {"status": "failed", "label": label, "new_id": None,
                 "detail": "created but no id returned"}
 
-    # --- Step 2: POST each option (exact copy from source) ---
+    # --- Step 2: POST each option (creates shell) ---
     created_codes = []
     failed_options = []
     for opt in source_options:
@@ -162,14 +161,27 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
         try:
             opt_result = client.create_transport_option(supplier_id, new_id, opt_payload)
         except Exception as e:
-            failed_options.append(f"{opt.get('code')}: {e}")
+            failed_options.append(f"{opt.get('code')}: POST {e}")
             continue
         if isinstance(opt_result, dict) and "error" in opt_result:
-            failed_options.append(f"{opt.get('code')}: {opt_result.get('message', opt_result)}")
+            failed_options.append(f"{opt.get('code')}: POST {opt_result.get('message', opt_result)}")
             continue
         created_codes.append(opt.get("code"))
 
-    # --- Step 3: PUT parent with new times + link options + activate ---
+    # --- Step 3: PUT each option (sets prices/supplements/inventories) ---
+    for opt in source_options:
+        if opt.get("code") not in created_codes:
+            continue
+        opt_payload = copy.deepcopy(opt)
+        opt_payload["active"] = True
+        try:
+            put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
+            if isinstance(put_result, dict) and "error" in put_result:
+                failed_options.append(f"{opt.get('code')}: PUT prices {put_result.get('message', put_result)}")
+        except Exception as e:
+            failed_options.append(f"{opt.get('code')}: PUT prices {e}")
+
+    # --- Step 4: PUT parent with new times + link options + activate ---
     update_payload = copy.deepcopy(source)
     update_payload["id"] = new_id
     update_payload["optionCodes"] = created_codes
