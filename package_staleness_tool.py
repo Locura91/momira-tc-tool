@@ -108,34 +108,91 @@ def _classify(dep_date: Optional[date], today: date) -> str:
     return _STATUS_OK
 
 
-def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
-    """Fetches ALL active + visible packages via paginated calls.
-    Returns (packages_list, error_message, tc_reported_total).
+def _paginate(api: TravelCompositorAPI, extra_params: dict) -> List[Dict[str, Any]]:
+    """Single pagination pass with given extra params. Returns all packages found."""
+    collected: List[Dict[str, Any]] = []
+    for page_size in (200, 100):
+        result = api.get_holiday_packages(
+            api.microsite_id, lang="EN", page=1, pageSize=page_size, **extra_params
+        )
+        if isinstance(result, dict) and "error" in result:
+            return []
+        pkgs = result.get("package", []) if isinstance(result, dict) else []
+        if not isinstance(pkgs, list) or not pkgs:
+            continue  # try smaller page_size
+        collected.extend(pkgs)
+        pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
+        total = int(pagination.get("totalResults") or pagination.get("total") or 0)
+        if (total and len(collected) >= total) or len(pkgs) < page_size:
+            return collected
+        # More pages
+        page = 2
+        while page <= 200:
+            r2 = api.get_holiday_packages(
+                api.microsite_id, lang="EN", page=page, pageSize=page_size, **extra_params
+            )
+            if isinstance(r2, dict) and "error" in r2:
+                break
+            p2 = r2.get("package", []) if isinstance(r2, dict) else []
+            if not isinstance(p2, list) or not p2:
+                break
+            collected.extend(p2)
+            pag2 = r2.get("pagination", {}) if isinstance(r2, dict) else {}
+            tot2 = int(pag2.get("totalResults") or pag2.get("total") or total)
+            if (tot2 and len(collected) >= tot2) or len(p2) < page_size:
+                break
+            page += 1
+        return collected
+    return []
 
-    Uses a large page size first (TC may allow up to 500) to get everything
-    in a single call. Falls back to paginated 100-per-page calls if TC caps
-    the page size. Passes fromDate=2000-01-01 to include overdue packages
-    (TC defaults to future-only departures).
+
+def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
+    """Fetches ALL active + visible packages including overdue ones.
+    TC's list endpoint by default only returns future-departure packages.
+    We try multiple parameter strategies and merge results to cast the
+    widest possible net. _build_rows deduplicates by package ID.
     """
+    # Strategy 1: plain call — confirmed to return all FUTURE packages
+    s1 = _paginate(api, {})
+
+    # Strategy 2: sort by departure date ASC so overdue ones come first
+    # TC frontend uses sortby=original_traveldate&sort_direction=ASC
+    s2 = _paginate(api, {"sortBy": "departureDate", "sortOrder": "ASC"})
+    s3 = _paginate(api, {"sortby": "original_traveldate", "sort_direction": "ASC"})
+    s4 = _paginate(api, {"sortBy": "originalTravelDate", "sortDirection": "ASC"})
+
+    # Strategy 3: explicit date range from far in the past
+    s5 = _paginate(api, {"fromDate": "2000-01-01"})
+    s6 = _paginate(api, {"travelDateFrom": "2000-01-01"})
+    s7 = _paginate(api, {"departureDateFrom": "2000-01-01"})
+
+    # Strategy 4: explicit active + visible flags (might affect server-side filter)
+    s8 = _paginate(api, {"active": "true", "visible": "true"})
+
+    all_packages = s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8
+    if not all_packages and not s1:
+        return [], "No packages returned by any API strategy", 0
+
+    tc_reported_total = len(s1)  # best-effort: s1 is the baseline
+
+    # NOTE: _build_rows deduplicates by pkg_id so overlapping results are harmless
+    return all_packages, None, tc_reported_total
+
+
+def _fetch_all_packages_UNUSED(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
+    """Old single-strategy implementation kept for reference."""
     all_packages: List[Dict[str, Any]] = []
     tc_reported_total = 0
 
-    # Try a large page size first — if TC allows it, one call is enough
-    for page_size in (500, 200, 100):
+    for page_size in (200, 100):
         result = api.get_holiday_packages(
-            api.microsite_id,
-            lang="EN",
-            page=1,
-            pageSize=page_size,
-            fromDate="2000-01-01",
+            api.microsite_id, lang="EN", page=1, pageSize=page_size
         )
         if isinstance(result, dict) and "error" in result:
             return [], str(result["error"]), 0
-
         packages = result.get("package", []) if isinstance(result, dict) else []
         if not isinstance(packages, list):
             packages = []
-
         pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
         tc_reported_total = int(
             pagination.get("totalResults") or pagination.get("total") or 0
@@ -143,26 +200,18 @@ def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]],
         all_packages.extend(packages)
 
         if not packages:
-            # TC returned nothing — likely page_size rejected; try smaller
             all_packages = []
             continue
 
-        # If TC gave us everything in one page, we're done
         if tc_reported_total and len(all_packages) >= tc_reported_total:
             return all_packages, None, tc_reported_total
         if len(packages) < page_size:
-            # Fewer results than requested → definitely the last page
             return all_packages, None, tc_reported_total
 
-        # Need more pages — paginate from page 2 with this page_size
         page = 2
         while True:
             result = api.get_holiday_packages(
-                api.microsite_id,
-                lang="EN",
-                page=page,
-                pageSize=page_size,
-                fromDate="2000-01-01",
+                api.microsite_id, lang="EN", page=page, pageSize=page_size
             )
             if isinstance(result, dict) and "error" in result:
                 break
