@@ -151,16 +151,64 @@ class CalendarShapeChanged(RuntimeError):
 
 
 # Injected into the page once the calendar is visible.
-# Returns a list of day-cell records for all visible months.
-# Uses three strategies in order; the first that returns ≥28 cells wins.
-# Falls back to a structure dump so a human can update the selectors.
+#
+# PRIMARY APPROACH: column-header anchoring.
+#   TravelClick shows a Mon–Sun column grid. We read the x-centre of each weekday
+#   header cell, then assign each day cell the weekday whose header centre is closest.
+#   Combined with the month context (read separately via _read_month_headers) this
+#   gives a full date without needing data-date or aria-label.
+#
+# FALLBACK A: data-date / aria-label attributes — used when present, skip the column math.
+# FALLBACK B: diagnostic HTML dump — raised as CalendarShapeChanged when nothing works,
+#   so a shape change surfaces immediately rather than silently returning zero stop sales.
 _READ_DAYS_JS = r"""
 () => {
-  function cellRecord(el) {
+  // ── 1. Weekday column headers ──────────────────────────────────────────────────
+  const WD = {MON:0,MO:0,TUE:1,TU:1,WED:2,WE:2,THU:3,TH:3,FRI:4,FR:4,SAT:5,SA:5,SUN:6,SU:6};
+  const colCenters = [];  // [{cx, weekday}]
+
+  const hdrCandidates = [...document.querySelectorAll(
+    'th, [role="columnheader"], thead td, thead th, ' +
+    '[class*="weekday"], [class*="week-day"], [class*="DayName"], ' +
+    '[class*="day-label"], [class*="dayLabel"], [class*="header-cell"]'
+  )];
+  for (const h of hdrCandidates) {
+    const t = (h.textContent || '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 3);
+    if (WD[t] !== undefined) {
+      const r = h.getBoundingClientRect();
+      colCenters.push({cx: r.left + r.width / 2, weekday: WD[t]});
+    }
+  }
+
+  // ── 2. Day cells ───────────────────────────────────────────────────────────────
+  // Cast a wide net: any small-ish interactive or table element that leads with a
+  // 1–2 digit number. "Check-out only" text in the SAME cell is the key signal.
+  const candidates = [...document.querySelectorAll(
+    'td, button, [role="gridcell"], [role="button"], [role="cell"], ' +
+    '[class*="day-cell"], [class*="DayCell"], [class*="cal-day"], ' +
+    '[class*="CalDay"], [class*="date-cell"], [class*="DateCell"]'
+  )];
+
+  const cells = [];
+  for (const el of candidates) {
     const text = (el.textContent || '').trim();
-    const checkoutOnly = /check.?out only/i.test(text);
-    // Greyed / disabled: check multiple signals TravelClick may use
+    // Must start with a 1–2 digit day number (possibly followed by a newline/space
+    // and "Check-out only" or similar)
+    const m = text.match(/^(\d{1,2})(?:\s|$)/);
+    if (!m) continue;
+    const n = parseInt(m[1], 10);
+    if (n < 1 || n > 31) continue;
+
+    // Filter out containers that are too tall/wide to be a single day cell
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.width > 300 || r.height < 10 || r.height > 300) continue;
+    // Skip if this element is an ancestor of another candidate we already found
+    // (avoid double-counting: pick the innermost matching element)
+    if (candidates.some(other => other !== el && el.contains(other) &&
+        (other.textContent || '').trim().startsWith(m[1]))) continue;
+
     const cls = (el.className || el.getAttribute('class') || '').toString().toLowerCase();
+    const checkoutOnly = /check[\s-]?out only/i.test(text);
     const disabled =
       el.disabled === true ||
       el.getAttribute('disabled') !== null ||
@@ -171,64 +219,50 @@ _READ_DAYS_JS = r"""
       cls.includes('no-checkin') ||
       cls.includes('blocked') ||
       cls.includes('past') ||
-      cls.includes('inactive');
-    // Extract day number (1-31) from the first run of digits in the cell's own text
-    const numMatch = text.match(/\b(\d{1,2})\b/);
-    const dayNum = numMatch ? parseInt(numMatch[1], 10) : null;
+      cls.includes('inactive') ||
+      cls.includes('greyed') ||
+      cls.includes('grayed');
 
-    return {
-      tag: el.tagName.toLowerCase(),
-      dataDate: el.getAttribute('data-date') || el.getAttribute('data-day') ||
-                el.getAttribute('data-checkin') || null,
-      ariaLabel: el.getAttribute('aria-label') || null,
+    // Best-effort: data-date or aria-label (use if present)
+    const dataDate = el.getAttribute('data-date') || el.getAttribute('data-day') ||
+                     el.getAttribute('data-checkin') || null;
+    const ariaLabel = el.getAttribute('aria-label') || null;
+
+    // Nearest weekday column
+    const cx = r.left + r.width / 2;
+    let nearestWD = null, minDist = Infinity;
+    for (const col of colCenters) {
+      const d = Math.abs(col.cx - cx);
+      if (d < minDist) { minDist = d; nearestWD = col.weekday; }
+    }
+
+    cells.push({
+      dayNum: n,
+      weekday: nearestWD,       // 0=Mon..6=Sun from column headers, null if no headers found
+      leftPx: Math.round(r.left),
+      centerX: Math.round(cx),
+      disabled,
+      checkoutOnly,
+      dataDate,
+      ariaLabel,
       text: text.substring(0, 80),
-      cls: cls.substring(0, 300),
-      disabled: disabled,
-      checkoutOnly: checkoutOnly,
-      dayNum: dayNum,
-      // rect so we can infer which calendar column (Mon/Fri) each cell is in
-      left: Math.round(el.getBoundingClientRect().left),
-    };
+      cls: cls.substring(0, 200),
+    });
   }
 
-  // Strategy 1: data-date attribute (most reliable — many React booking UIs use this)
-  let cells = [...document.querySelectorAll('[data-date]')];
-  if (cells.length >= 28) return { strategy: 1, cells: cells.map(cellRecord) };
+  if (cells.length >= 14) return {strategy: 'col', cells, colCenters};
 
-  // Strategy 2: aria-label containing a date string
-  cells = [...document.querySelectorAll('[aria-label]')].filter(el => {
-    const lbl = (el.getAttribute('aria-label') || '');
-    return /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i.test(lbl);
-  });
-  if (cells.length >= 28) return { strategy: 2, cells: cells.map(cellRecord) };
-
-  // Strategy 3: table cells or role="gridcell" / role="button" containing a bare number
-  cells = [...document.querySelectorAll('td, [role="gridcell"], [role="button"], [role="cell"]')]
-    .filter(el => {
-      // Must have a small day number as direct text (not inside a deeply nested container)
-      const direct = [...el.childNodes]
-        .filter(n => n.nodeType === 3)
-        .map(n => n.textContent.trim())
-        .join('');
-      if (/^\d{1,2}$/.test(direct)) return true;
-      // Or a single child span containing the number
-      if (el.children.length <= 3) {
-        const spans = [...el.querySelectorAll('span, div')];
-        return spans.some(s => /^\d{1,2}$/.test((s.textContent || '').trim()));
-      }
-      return false;
-    });
-  if (cells.length >= 28) return { strategy: 3, cells: cells.map(cellRecord) };
-
-  // No strategy worked — dump the structure for a human to inspect
+  // ── 3. Diagnostic fallback ─────────────────────────────────────────────────────
   const cal = document.querySelector(
-    '[class*="calendar"], [class*="datepicker"], [role="grid"], ' +
-    '[class*="Calendar"], [class*="DatePicker"]'
-  ) || document.querySelector('table') || document.body;
+    '[class*="calendar"], [class*="Calendar"], [role="grid"], table, ' +
+    '[class*="datepicker"], [class*="DatePicker"]'
+  ) || document.body;
   return {
-    strategy: 0,
+    strategy: 'diagnostic',
     diagnostic: true,
-    html: cal.outerHTML.substring(0, 4000),
+    colCentersFound: colCenters.length,
+    rawCellsFound: cells.length,
+    html: cal.outerHTML.substring(0, 6000),
   };
 }
 """
@@ -326,71 +360,105 @@ class CalendarCell:
 
 def _cells_from_payload(payload: Dict[str, Any],
                          months_on_page: List[Tuple[int, int]]) -> List[CalendarCell]:
-    """Turn the JS payload into CalendarCell objects, inferring dates where needed."""
+    """Turn the JS payload into CalendarCell objects with dates resolved."""
     if payload.get("diagnostic"):
         raise CalendarShapeChanged(
-            "TravelClick calendar DOM did not match any known structure.\n"
-            "Diagnostic HTML dump:\n" + (payload.get("html") or "(empty)"))
+            f"TravelClick calendar DOM did not match known structure "
+            f"(colCenters={payload.get('colCentersFound', '?')}, "
+            f"rawCells={payload.get('rawCellsFound', '?')}).\n"
+            "Diagnostic HTML:\n" + (payload.get("html") or "(empty)"))
 
     raw_cells = payload.get("cells") or []
     if not raw_cells:
-        raise CalendarShapeChanged("calendar returned zero day cells")
+        raise CalendarShapeChanged("calendar JS returned zero day cells")
 
     out = []
-    # Build a mapping: left_px → column index (to infer weekday when no data-date)
-    # (We group cells by left position to identify columns Mon=0..Sun=6)
-
     for rc in raw_cells:
+        # Try explicit date attributes first
         date = _parse_data_date(rc.get("dataDate")) or _parse_aria_label(rc.get("ariaLabel"))
-        if date is None:
-            # Try to infer from day number + visible months
-            day_num = rc.get("dayNum")
-            if day_num and months_on_page:
-                # Will be resolved below after sorting by position
-                pass
         out.append(CalendarCell(
             date=date,
             disabled=bool(rc.get("disabled")),
             checkout_only=bool(rc.get("checkoutOnly")),
-            left_px=int(rc.get("left") or 0),
+            left_px=int(rc.get("leftPx") or rc.get("left") or 0),
             raw=rc,
         ))
 
-    # If dates are still missing, try to infer from day numbers + month context
-    # (Strategy 3 may not have data-date — assign months by horizontal position)
-    missing = [c for c in out if c.date is None and c.raw.get("dayNum")]
+    # Resolve dates using weekday-column anchoring (the primary approach)
+    missing = [c for c in out if c.date is None]
     if missing and months_on_page:
-        _infer_dates_by_position(missing, out, months_on_page)
+        _resolve_dates_by_weekday_column(missing, months_on_page)
 
-    # Drop cells we still cannot date
-    return [c for c in out if c.date is not None]
+    # Fallback: split by left/right half of viewport for cells still undated
+    still_missing = [c for c in out if c.date is None]
+    if still_missing and months_on_page:
+        _resolve_dates_by_halfpage(still_missing, months_on_page)
+
+    resolved = [c for c in out if c.date is not None]
+    return resolved
 
 
-def _infer_dates_by_position(missing: List[CalendarCell],
-                              all_cells: List[CalendarCell],
-                              months_on_page: List[Tuple[int, int]]) -> None:
-    """Assign dates to undated cells using horizontal position to split left/right month."""
+def _resolve_dates_by_weekday_column(cells: List[CalendarCell],
+                                      months_on_page: List[Tuple[int, int]]) -> None:
+    """Assign dates using the weekday stored in raw['weekday'] (from column-header anchoring).
+
+    For each cell: we know dayNum (1-31) and weekday (0=Mon..6=Sun). We try each visible month
+    and pick the month where date(yr, mo, dayNum).weekday() matches. The two-month layout means
+    at most two candidates; if both match (day number exists in both months on the same weekday)
+    we use left_px to pick left vs right month."""
     if not months_on_page:
         return
-    dated = [c for c in all_cells if c.date is not None]
-    if not dated and len(months_on_page) >= 1:
-        # No reference cells — use viewport midpoint as split
-        mid_px = 640  # rough guess for a typical 1280-wide browser
-    elif dated:
-        lefts = sorted(set(c.left_px for c in dated))
-        mid_px = (min(lefts) + max(lefts)) / 2 if len(lefts) > 1 else 0
-    else:
-        mid_px = 640
 
-    for cell in missing:
-        month_idx = 0 if cell.left_px <= mid_px else 1
-        if month_idx < len(months_on_page):
-            yr, mo = months_on_page[month_idx]
-            day = cell.raw.get("dayNum")
+    # Determine viewport midpoint from cell x-positions (split left/right month)
+    all_x = [c.left_px for c in cells if c.left_px > 0]
+    mid_px = (min(all_x) + max(all_x)) / 2 if len(all_x) >= 2 else 640
+
+    for cell in cells:
+        rc = cell.raw
+        weekday = rc.get("weekday")  # 0=Mon..6=Sun, may be None
+        day_num = rc.get("dayNum")
+        if not day_num:
+            continue
+
+        candidates = []
+        for yr, mo in months_on_page:
             try:
-                cell.date = _dt.date(yr, mo, int(day))
-            except (ValueError, TypeError):
-                pass
+                d = _dt.date(yr, mo, int(day_num))
+                if weekday is None or d.weekday() == int(weekday):
+                    candidates.append(d)
+            except ValueError:
+                continue  # day_num doesn't exist in this month
+
+        if len(candidates) == 1:
+            cell.date = candidates[0]
+        elif len(candidates) > 1:
+            # Both months match — use left_px to pick left vs right month
+            month_idx = 0 if cell.left_px <= mid_px else min(1, len(months_on_page) - 1)
+            # Recompute from that specific month
+            yr, mo = months_on_page[month_idx]
+            try:
+                cell.date = _dt.date(yr, mo, int(day_num))
+            except ValueError:
+                cell.date = candidates[0]
+
+
+def _resolve_dates_by_halfpage(cells: List[CalendarCell],
+                                months_on_page: List[Tuple[int, int]]) -> None:
+    """Last-resort: assign month by left-vs-right half of viewport, ignore weekday check."""
+    if not months_on_page:
+        return
+    all_x = [c.left_px for c in cells if c.left_px > 0]
+    mid_px = (min(all_x) + max(all_x)) / 2 if len(all_x) >= 2 else 640
+    for cell in cells:
+        day_num = cell.raw.get("dayNum")
+        if not day_num:
+            continue
+        month_idx = 0 if cell.left_px <= mid_px else min(1, len(months_on_page) - 1)
+        yr, mo = months_on_page[month_idx]
+        try:
+            cell.date = _dt.date(yr, mo, int(day_num))
+        except ValueError:
+            pass
 
 
 def read_visible_cells(page) -> List[CalendarCell]:
