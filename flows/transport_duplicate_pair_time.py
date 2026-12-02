@@ -93,25 +93,12 @@ def _get_segment_times(transport: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _build_time_shifted_transport(client, supplier_id: str, source: Dict[str, Any],
-                                   new_dep_hms: str) -> Dict[str, Any]:
-    """Build a full transport payload from source with a new departure time and
-    calculated arrival time. Copies everything else as-is."""
-    transport_id = source.get("id")
-    if transport_id:
-        full = client.get_transport(supplier_id, transport_id)
-        if isinstance(full, dict) and "error" not in full:
-            source = full
-
-    payload = copy.deepcopy(source)
-    payload.pop("id", None)
-    payload["active"] = False
-
+def _sanitize_transport_payload(payload: Dict[str, Any]) -> None:
+    """Apply TC field sanitization rules in-place."""
     if not payload.get("airlineCode"):
         payload["airlineCode"] = ""
     if "companyName" not in payload or payload.get("companyName") is None:
         payload["companyName"] = ""
-
     min_child = payload.get("minChildAge")
     max_child = payload.get("maxChildAge")
     min_infant = payload.get("minInfantAge")
@@ -125,40 +112,34 @@ def _build_time_shifted_transport(client, supplier_id: str, source: Dict[str, An
     if not isinstance(max_infant, int) or max_infant < payload.get("minInfantAge", 0):
         payload["maxInfantAge"] = 2
 
-    segments = payload.get("segments") or []
-    for seg in segments:
-        orig_dep = seg.get("departureTime") or "00:00:00"
-        orig_arr = seg.get("arrivalTime") or "00:00:00"
-        orig_plus = seg.get("plusDays") or 0
-        new_arr, new_plus = _calc_arrival(new_dep_hms, orig_dep, orig_arr, orig_plus)
-        seg["departureTime"] = new_dep_hms
-        seg["arrivalTime"] = new_arr
-        seg["plusDays"] = new_plus
-    payload["segments"] = segments
 
+def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, Any],
+                                     new_dep_hms: str, label: str) -> Dict[str, Any]:
+    """Create a time-shifted duplicate using the safe 3-step approach:
+    1. POST exact duplicate (same times) — TC preserves all prices/supplements on POST
+    2. POST each option (same as source) — prices are on the source, TC keeps them
+    3. PUT parent with new times + link options + activate
+
+    This avoids the TC bug where option POST silently drops price supplements."""
+    transport_id = source.get("id")
+    if transport_id:
+        full = client.get_transport(supplier_id, transport_id)
+        if isinstance(full, dict) and "error" not in full:
+            source = full
+
+    # Fetch all source options with their prices
     source_options = []
     for opt_code in (source.get("optionCodes") or []):
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
-            opt_copy = copy.deepcopy(opt)
-            prices = opt_copy.get("prices") or []
-            inventories = opt_copy.get("inventories") or []
-            print(f"[dptime] option '{opt_code}': {len(prices)} price(s), {len(inventories)} inventory(ies)")
-            source_options.append(opt_copy)
-        else:
-            print(f"[dptime] option '{opt_code}' fetch failed: {opt}")
+            source_options.append(copy.deepcopy(opt))
 
-    payload["optionCodes"] = [o.get("code") for o in source_options if o.get("code")]
-
-    return {"payload": payload, "options": source_options}
-
-
-def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
-                       options: List[Dict[str, Any]], label: str) -> Dict[str, Any]:
-    """Two-phase create: parent (inactive, empty optionCodes) -> options -> link+activate."""
-    create_payload = copy.deepcopy(payload)
+    # --- Step 1: POST parent as exact duplicate (original times, inactive) ---
+    create_payload = copy.deepcopy(source)
+    create_payload.pop("id", None)
     create_payload["optionCodes"] = []
     create_payload["active"] = False
+    _sanitize_transport_payload(create_payload)
 
     try:
         result = client.create_transport(supplier_id, create_payload)
@@ -167,15 +148,15 @@ def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
     if isinstance(result, dict) and "error" in result:
         return {"status": "failed", "label": label, "new_id": None,
                 "detail": result.get("message", str(result))}
-
     new_id = result.get("id") if isinstance(result, dict) else None
     if not new_id:
         return {"status": "failed", "label": label, "new_id": None,
                 "detail": "created but no id returned"}
 
+    # --- Step 2: POST each option (exact copy from source) ---
     created_codes = []
     failed_options = []
-    for opt in options:
+    for opt in source_options:
         opt_payload = copy.deepcopy(opt)
         opt_payload["active"] = True
         try:
@@ -187,34 +168,35 @@ def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
             failed_options.append(f"{opt.get('code')}: {opt_result.get('message', opt_result)}")
             continue
         created_codes.append(opt.get("code"))
-        prices = opt_payload.get("prices") or []
-        print(f"[dptime] created option '{opt.get('code')}' on {new_id}, "
-              f"sent {len(prices)} price(s), result keys: {list(opt_result.keys()) if isinstance(opt_result, dict) else type(opt_result)}")
-        if prices:
-            try:
-                put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
-                if isinstance(put_result, dict) and "error" in put_result:
-                    failed_options.append(f"{opt.get('code')} (PUT prices): {put_result.get('message', put_result)}")
-                else:
-                    print(f"[dptime] PUT option '{opt.get('code')}' prices OK")
-            except Exception as e:
-                failed_options.append(f"{opt.get('code')} (PUT prices): {e}")
+
+    # --- Step 3: PUT parent with new times + link options + activate ---
+    update_payload = copy.deepcopy(source)
+    update_payload["id"] = new_id
+    update_payload["optionCodes"] = created_codes
+    update_payload["active"] = True
+    _sanitize_transport_payload(update_payload)
+
+    segments = update_payload.get("segments") or []
+    for seg in segments:
+        orig_dep = seg.get("departureTime") or "00:00:00"
+        orig_arr = seg.get("arrivalTime") or "00:00:00"
+        orig_plus = seg.get("plusDays") or 0
+        new_arr, new_plus = _calc_arrival(new_dep_hms, orig_dep, orig_arr, orig_plus)
+        seg["departureTime"] = new_dep_hms
+        seg["arrivalTime"] = new_arr
+        seg["plusDays"] = new_plus
+    update_payload["segments"] = segments
 
     detail_parts = []
     if failed_options:
         detail_parts.append(f"Option errors: {'; '.join(failed_options)}")
 
-    if created_codes:
-        link_payload = copy.deepcopy(payload)
-        link_payload["id"] = new_id
-        link_payload["optionCodes"] = created_codes
-        link_payload["active"] = True
-        try:
-            link_result = client.update_transport(supplier_id, link_payload)
-            if isinstance(link_result, dict) and "error" in link_result:
-                detail_parts.append(f"Link error: {link_result.get('message', link_result)}")
-        except Exception as e:
-            detail_parts.append(f"Link error: {e}")
+    try:
+        link_result = client.update_transport(supplier_id, update_payload)
+        if isinstance(link_result, dict) and "error" in link_result:
+            detail_parts.append(f"Time update error: {link_result.get('message', link_result)}")
+    except Exception as e:
+        detail_parts.append(f"Time update error: {e}")
 
     status = "created"
     if failed_options and created_codes:
@@ -480,9 +462,8 @@ def _render_pair_selection_and_times(client, supplier_id):
                     bar.progress(min(step / max(total_new, 1), 1.0),
                                  text=f"Creating {label}...")
 
-                    built = _build_time_shifted_transport(client, supplier_id, source, new_dep)
-                    outcome = _publish_transport(
-                        client, supplier_id, built["payload"], built["options"], label)
+                    outcome = _publish_time_shifted_transport(
+                        client, supplier_id, source, new_dep, label)
                     results.append(outcome)
                     step += 1
 
