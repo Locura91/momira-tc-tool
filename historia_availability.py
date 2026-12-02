@@ -144,330 +144,224 @@ def split_by_window(closed_days: Iterable[_dt.date],
 # ---------------------------------------------------------------------------
 
 class CalendarShapeChanged(RuntimeError):
-    """The TravelClick calendar no longer matches what this module knows how to read.
-
-    Raised rather than falling back — a shape change must reach a human, not be papered over.
-    See module docstring for why guessing in either direction is dangerous."""
+    """The TravelClick calendar no longer matches what this module knows how to read."""
 
 
-# Injected into the page once the calendar is visible.
+_MONTH_NAMES = {m: i for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June",
+     "July", "August", "September", "October", "November", "December"], start=1)}
+
+_MONTH_HEADER_RE = _re.compile(
+    r"(January|February|March|April|May|June|July|August|"
+    r"September|October|November|December)\s+(20\d\d)"
+)
+
+# JS that reads the two-month TravelClick calendar.
 #
-# PRIMARY APPROACH: column-header anchoring.
-#   TravelClick shows a Mon–Sun column grid. We read the x-centre of each weekday
-#   header cell, then assign each day cell the weekday whose header centre is closest.
-#   Combined with the month context (read separately via _read_month_headers) this
-#   gives a full date without needing data-date or aria-label.
+# APPROACH: scan every leaf-ish DOM element. Each calendar day cell contains its day
+# number as the first text run, and "Check-out only" immediately after when blocked.
+# We also read month headers (top-left/top-right of the two calendars) and each cell's
+# bounding-rect so Python can assign the correct month via left-vs-right position.
 #
-# FALLBACK A: data-date / aria-label attributes — used when present, skip the column math.
-# FALLBACK B: diagnostic HTML dump — raised as CalendarShapeChanged when nothing works,
-#   so a shape change surfaces immediately rather than silently returning zero stop sales.
-_READ_DAYS_JS = r"""
+# This avoids relying on CSS class names, data-date, aria-label, or column-header
+# positions — none of which TravelClick reliably provides.
+_READ_CALENDAR_JS = r"""
 () => {
-  // ── 1. Weekday column headers ──────────────────────────────────────────────────
-  const WD = {MON:0,MO:0,TUE:1,TU:1,WED:2,WE:2,THU:3,TH:3,FRI:4,FR:4,SAT:5,SA:5,SUN:6,SU:6};
-  const colCenters = [];  // [{cx, weekday}]
-
-  const hdrCandidates = [...document.querySelectorAll(
-    'th, [role="columnheader"], thead td, thead th, ' +
-    '[class*="weekday"], [class*="week-day"], [class*="DayName"], ' +
-    '[class*="day-label"], [class*="dayLabel"], [class*="header-cell"]'
-  )];
-  for (const h of hdrCandidates) {
-    const t = (h.textContent || '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 3);
-    if (WD[t] !== undefined) {
-      const r = h.getBoundingClientRect();
-      colCenters.push({cx: r.left + r.width / 2, weekday: WD[t]});
+  // ── Month headers ────────────────────────────────────────────────────────────────
+  const MONTHS = /January|February|March|April|May|June|July|August|September|October|November|December/;
+  const monthHeaders = [];
+  for (const el of document.querySelectorAll('*')) {
+    if (el.children.length > 3) continue;
+    const t = (el.textContent || '').trim();
+    if (MONTHS.test(t) && /20\d\d/.test(t) && t.length < 25) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 50) monthHeaders.push({text: t, cx: Math.round(r.left + r.width/2), top: Math.round(r.top)});
     }
   }
 
-  // ── 2. Day cells ───────────────────────────────────────────────────────────────
-  // Cast a wide net: any small-ish interactive or table element that leads with a
-  // 1–2 digit number. "Check-out only" text in the SAME cell is the key signal.
-  const candidates = [...document.querySelectorAll(
-    'td, button, [role="gridcell"], [role="button"], [role="cell"], ' +
-    '[class*="day-cell"], [class*="DayCell"], [class*="cal-day"], ' +
-    '[class*="CalDay"], [class*="date-cell"], [class*="DateCell"]'
-  )];
-
+  // ── Day cells ────────────────────────────────────────────────────────────────────
+  // Walk every element; collect those whose textContent starts with a 1-2 digit day
+  // number and whose bounding box is cell-sized (not a giant container).
+  const seen = new Set();
   const cells = [];
-  for (const el of candidates) {
+
+  for (const el of document.querySelectorAll('*')) {
     const text = (el.textContent || '').trim();
-    // Must start with a 1–2 digit day number (possibly followed by a newline/space
-    // and "Check-out only" or similar)
+    // Must start with 1-2 digits
     const m = text.match(/^(\d{1,2})(?:\s|$)/);
     if (!m) continue;
     const n = parseInt(m[1], 10);
     if (n < 1 || n > 31) continue;
 
-    // Filter out containers that are too tall/wide to be a single day cell
     const r = el.getBoundingClientRect();
-    if (r.width < 10 || r.width > 300 || r.height < 10 || r.height > 300) continue;
-    // Skip if this element is an ancestor of another candidate we already found
-    // (avoid double-counting: pick the innermost matching element)
-    if (candidates.some(other => other !== el && el.contains(other) &&
-        (other.textContent || '').trim().startsWith(m[1]))) continue;
+    // Must be cell-sized: wider than 15px, narrower than 250px, visible
+    if (r.width < 15 || r.width > 250 || r.height < 15 || r.height > 250) continue;
+    if (r.top < 0 || r.left < 0) continue;
+
+    // De-duplicate: skip if a child of this element is already in our set
+    const key = `${Math.round(r.left)},${Math.round(r.top)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     const cls = (el.className || el.getAttribute('class') || '').toString().toLowerCase();
-    const checkoutOnly = /check[\s-]?out only/i.test(text);
+
+    // "Check-out only" anywhere in this element's text = stop sale on this departure date
+    const checkoutOnly = /check[\s\-]?out\s+only/i.test(text);
+
+    // Disabled / fully greyed: several class-name patterns TravelClick uses
     const disabled =
       el.disabled === true ||
       el.getAttribute('disabled') !== null ||
       el.getAttribute('aria-disabled') === 'true' ||
-      cls.includes('disabled') ||
-      cls.includes('closed') ||
-      cls.includes('unavailable') ||
-      cls.includes('no-checkin') ||
-      cls.includes('blocked') ||
-      cls.includes('past') ||
-      cls.includes('inactive') ||
-      cls.includes('greyed') ||
-      cls.includes('grayed');
-
-    // Best-effort: data-date or aria-label (use if present)
-    const dataDate = el.getAttribute('data-date') || el.getAttribute('data-day') ||
-                     el.getAttribute('data-checkin') || null;
-    const ariaLabel = el.getAttribute('aria-label') || null;
-
-    // Nearest weekday column
-    const cx = r.left + r.width / 2;
-    let nearestWD = null, minDist = Infinity;
-    for (const col of colCenters) {
-      const d = Math.abs(col.cx - cx);
-      if (d < minDist) { minDist = d; nearestWD = col.weekday; }
-    }
+      cls.includes('disabled') || cls.includes('unavailable') ||
+      cls.includes('no-checkin') || cls.includes('blocked') ||
+      cls.includes('closed') || cls.includes('inactive') ||
+      cls.includes('greyed') || cls.includes('grayed');
 
     cells.push({
       dayNum: n,
-      weekday: nearestWD,       // 0=Mon..6=Sun from column headers, null if no headers found
       leftPx: Math.round(r.left),
-      centerX: Math.round(cx),
-      disabled,
+      topPx: Math.round(r.top),
+      cx: Math.round(r.left + r.width / 2),
       checkoutOnly,
-      dataDate,
-      ariaLabel,
-      text: text.substring(0, 80),
-      cls: cls.substring(0, 200),
+      disabled,
+      text: text.substring(0, 60),
     });
   }
 
-  if (cells.length >= 14) return {strategy: 'col', cells, colCenters};
-
-  // ── 3. Diagnostic fallback ─────────────────────────────────────────────────────
-  const cal = document.querySelector(
-    '[class*="calendar"], [class*="Calendar"], [role="grid"], table, ' +
-    '[class*="datepicker"], [class*="DatePicker"]'
-  ) || document.body;
-  return {
-    strategy: 'diagnostic',
-    diagnostic: true,
-    colCentersFound: colCenters.length,
-    rawCellsFound: cells.length,
-    html: cal.outerHTML.substring(0, 6000),
-  };
+  return {cells, monthHeaders};
 }
 """
-
-# Month header pattern: "March 2027", "April 2027"
-_MONTH_HEADER_RE = _re.compile(
-    r"^(January|February|March|April|May|June|July|August|September|October|November|December)"
-    r"\s+(20\d\d)$"
-)
-_MONTH_NAMES = {m: i for i, m in enumerate(
-    ["January", "February", "March", "April", "May", "June",
-     "July", "August", "September", "October", "November", "December"], start=1)}
-
-
-def _read_month_headers(page) -> List[Tuple[int, int]]:
-    """Return (year, month) pairs for all month headers visible on the page."""
-    raw = page.evaluate(r"""
-    () => [...document.querySelectorAll('*')]
-      .filter(el => {
-        const t = (el.textContent || '').trim();
-        return el.children.length <= 2 &&
-          /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+20\d\d$/.test(t);
-      })
-      .map(el => el.textContent.trim())
-    """)
-    out = []
-    for label in (raw or []):
-        m = _MONTH_HEADER_RE.match(label.strip())
-        if m:
-            out.append((_int(m.group(2)), _MONTH_NAMES[m.group(1)]))
-    return list(dict.fromkeys(out))  # deduplicate, preserve order
 
 
 def _int(s) -> int:
     return int(str(s).strip())
 
 
-def _parse_data_date(s: Optional[str]) -> Optional[_dt.date]:
-    """Parse a data-date string in common formats: YYYY-MM-DD, MM/DD/YYYY, etc."""
-    if not s:
-        return None
-    s = s.strip()
-    # YYYY-MM-DD
-    m = _re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
-    if m:
-        try:
-            return _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        except ValueError:
-            return None
-    # MM/DD/YYYY
-    m = _re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
-    if m:
-        try:
-            return _dt.date(int(m.group(3)), int(m.group(1)), int(m.group(2)))
-        except ValueError:
-            return None
-    return None
-
-
-def _parse_aria_label(s: Optional[str]) -> Optional[_dt.date]:
-    """Parse a date from aria-label like 'March 1, 2027' or 'Monday, March 1, 2027'."""
-    if not s:
-        return None
-    m = _re.search(
-        r"(January|February|March|April|May|June|July|August|September|"
-        r"October|November|December)\s+(\d{1,2}),?\s+(\d{4})", s, _re.I)
-    if m:
-        try:
-            return _dt.date(int(m.group(3)), _MONTH_NAMES[m.group(1).capitalize()], int(m.group(2)))
-        except (ValueError, KeyError):
-            return None
-    return None
+def _read_month_headers(page) -> List[Tuple[int, int]]:
+    """Return (year, month) tuples for visible month headers, left-to-right order."""
+    raw = page.evaluate(r"""
+    () => {
+      const MONTHS = /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d\d)$/;
+      const out = [];
+      for (const el of document.querySelectorAll('*')) {
+        if (el.children.length > 3) continue;
+        const t = (el.textContent || '').trim();
+        if (MONTHS.test(t)) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 30) out.push({text: t, cx: Math.round(r.left + r.width/2)});
+        }
+      }
+      return out;
+    }
+    """) or []
+    seen = {}
+    for item in raw:
+        m = _MONTH_HEADER_RE.search(item.get("text", ""))
+        if m:
+            key = (int(m.group(2)), _MONTH_NAMES[m.group(1)])
+            if key not in seen:
+                seen[key] = item.get("cx", 0)
+    # Sort by horizontal position (left month first)
+    return [k for k, _ in sorted(seen.items(), key=lambda kv: kv[1])]
 
 
 class CalendarCell:
     """One day cell from the TravelClick calendar."""
-    __slots__ = ("date", "disabled", "checkout_only", "left_px", "raw")
+    __slots__ = ("date", "disabled", "checkout_only", "left_px")
 
-    def __init__(self, date: Optional[_dt.date], disabled: bool, checkout_only: bool,
-                 left_px: int, raw: Dict):
+    def __init__(self, date: Optional[_dt.date], disabled: bool,
+                 checkout_only: bool, left_px: int):
         self.date = date
         self.disabled = disabled
         self.checkout_only = checkout_only
         self.left_px = left_px
-        self.raw = raw
 
     @property
     def available_for_checkin(self) -> bool:
         return not self.disabled and not self.checkout_only
 
     def __repr__(self):
-        state = "OK" if self.available_for_checkin else ("CO" if self.checkout_only else "X")
+        state = "CO" if self.checkout_only else ("X" if self.disabled else "OK")
         return f"<Cell {self.date} {state}>"
 
 
-def _cells_from_payload(payload: Dict[str, Any],
-                         months_on_page: List[Tuple[int, int]]) -> List[CalendarCell]:
-    """Turn the JS payload into CalendarCell objects with dates resolved."""
-    if payload.get("diagnostic"):
-        raise CalendarShapeChanged(
-            f"TravelClick calendar DOM did not match known structure "
-            f"(colCenters={payload.get('colCentersFound', '?')}, "
-            f"rawCells={payload.get('rawCellsFound', '?')}).\n"
-            "Diagnostic HTML:\n" + (payload.get("html") or "(empty)"))
+def _assign_months(raw_cells: List[Dict], months: List[Tuple[int, int]]) -> List[CalendarCell]:
+    """Assign a full date to each raw cell using left-vs-right month split.
 
-    raw_cells = payload.get("cells") or []
-    if not raw_cells:
-        raise CalendarShapeChanged("calendar JS returned zero day cells")
+    The two-month layout means cells on the left half belong to months[0] and cells on
+    the right half belong to months[1] (or the only month if there is just one).
+    After assigning months, verify that date(yr, mo, dayNum) is valid — if not, try the
+    other month. This handles day numbers that exist in one month but not the other (e.g.
+    day 31 in a 30-day month)."""
+    if not months or not raw_cells:
+        return []
+
+    # Find the viewport split point between left and right calendar
+    all_x = [c["leftPx"] for c in raw_cells if c.get("leftPx", 0) > 0]
+    if len(all_x) >= 4:
+        # Sort unique x values; the gap between the two calendars is the largest jump
+        ux = sorted(set(all_x))
+        gaps = [(ux[i+1] - ux[i], i) for i in range(len(ux)-1)]
+        largest_gap_idx = max(gaps, key=lambda g: g[0])[1]
+        split_x = (ux[largest_gap_idx] + ux[largest_gap_idx + 1]) / 2
+    else:
+        split_x = 760  # fallback: half of a 1280-wide viewport
 
     out = []
     for rc in raw_cells:
-        # Try explicit date attributes first
-        date = _parse_data_date(rc.get("dataDate")) or _parse_aria_label(rc.get("ariaLabel"))
+        day_num = rc.get("dayNum")
+        if not day_num:
+            continue
+        left_px = rc.get("leftPx", 0)
+        # Pick month by position
+        if len(months) == 1:
+            month_candidates = [months[0], months[0]]
+        else:
+            if left_px <= split_x:
+                month_candidates = [months[0], months[1]]
+            else:
+                month_candidates = [months[1], months[0]]
+
+        date = None
+        for yr, mo in month_candidates:
+            try:
+                date = _dt.date(yr, mo, int(day_num))
+                break
+            except ValueError:
+                continue
+        if date is None:
+            continue
+
         out.append(CalendarCell(
             date=date,
             disabled=bool(rc.get("disabled")),
             checkout_only=bool(rc.get("checkoutOnly")),
-            left_px=int(rc.get("leftPx") or rc.get("left") or 0),
-            raw=rc,
+            left_px=left_px,
         ))
-
-    # Resolve dates using weekday-column anchoring (the primary approach)
-    missing = [c for c in out if c.date is None]
-    if missing and months_on_page:
-        _resolve_dates_by_weekday_column(missing, months_on_page)
-
-    # Fallback: split by left/right half of viewport for cells still undated
-    still_missing = [c for c in out if c.date is None]
-    if still_missing and months_on_page:
-        _resolve_dates_by_halfpage(still_missing, months_on_page)
-
-    resolved = [c for c in out if c.date is not None]
-    return resolved
-
-
-def _resolve_dates_by_weekday_column(cells: List[CalendarCell],
-                                      months_on_page: List[Tuple[int, int]]) -> None:
-    """Assign dates using the weekday stored in raw['weekday'] (from column-header anchoring).
-
-    For each cell: we know dayNum (1-31) and weekday (0=Mon..6=Sun). We try each visible month
-    and pick the month where date(yr, mo, dayNum).weekday() matches. The two-month layout means
-    at most two candidates; if both match (day number exists in both months on the same weekday)
-    we use left_px to pick left vs right month."""
-    if not months_on_page:
-        return
-
-    # Determine viewport midpoint from cell x-positions (split left/right month)
-    all_x = [c.left_px for c in cells if c.left_px > 0]
-    mid_px = (min(all_x) + max(all_x)) / 2 if len(all_x) >= 2 else 640
-
-    for cell in cells:
-        rc = cell.raw
-        weekday = rc.get("weekday")  # 0=Mon..6=Sun, may be None
-        day_num = rc.get("dayNum")
-        if not day_num:
-            continue
-
-        candidates = []
-        for yr, mo in months_on_page:
-            try:
-                d = _dt.date(yr, mo, int(day_num))
-                if weekday is None or d.weekday() == int(weekday):
-                    candidates.append(d)
-            except ValueError:
-                continue  # day_num doesn't exist in this month
-
-        if len(candidates) == 1:
-            cell.date = candidates[0]
-        elif len(candidates) > 1:
-            # Both months match — use left_px to pick left vs right month
-            month_idx = 0 if cell.left_px <= mid_px else min(1, len(months_on_page) - 1)
-            # Recompute from that specific month
-            yr, mo = months_on_page[month_idx]
-            try:
-                cell.date = _dt.date(yr, mo, int(day_num))
-            except ValueError:
-                cell.date = candidates[0]
-
-
-def _resolve_dates_by_halfpage(cells: List[CalendarCell],
-                                months_on_page: List[Tuple[int, int]]) -> None:
-    """Last-resort: assign month by left-vs-right half of viewport, ignore weekday check."""
-    if not months_on_page:
-        return
-    all_x = [c.left_px for c in cells if c.left_px > 0]
-    mid_px = (min(all_x) + max(all_x)) / 2 if len(all_x) >= 2 else 640
-    for cell in cells:
-        day_num = cell.raw.get("dayNum")
-        if not day_num:
-            continue
-        month_idx = 0 if cell.left_px <= mid_px else min(1, len(months_on_page) - 1)
-        yr, mo = months_on_page[month_idx]
-        try:
-            cell.date = _dt.date(yr, mo, int(day_num))
-        except ValueError:
-            pass
+    return out
 
 
 def read_visible_cells(page) -> List[CalendarCell]:
     """Read all day cells currently visible on the two-month calendar view."""
     months = _read_month_headers(page)
-    payload = page.evaluate(_READ_DAYS_JS)
+    if not months:
+        raise CalendarShapeChanged("no month headers found — calendar may not have loaded")
+
+    payload = page.evaluate(_READ_CALENDAR_JS)
     if not isinstance(payload, dict):
         raise CalendarShapeChanged(f"calendar JS returned unexpected type: {type(payload)}")
-    return _cells_from_payload(payload, months)
+
+    raw_cells = payload.get("cells") or []
+    if len(raw_cells) < 14:
+        # Dump enough info to diagnose
+        raise CalendarShapeChanged(
+            f"only {len(raw_cells)} day cells found (expected ≥14). "
+            f"Month headers found: {months}. "
+            f"Sample cells: {raw_cells[:5]}")
+
+    cells = _assign_months(raw_cells, months)
+    return cells
 
 
 def _click_next_month(page) -> bool:
