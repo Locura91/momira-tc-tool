@@ -38,7 +38,7 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02f-deploy"
+MODULE_BUILD = "2026-12-02g-deploy"
 
 _PS_NAMESPACE = "package_staleness"
 _PS_KEY_SEEN = "all_seen_package_ids"   # accumulates every ID ever seen
@@ -330,6 +330,29 @@ def render_package_staleness_tool():
     )
 
     today = date.today()
+
+    # ---- Seed overdue IDs (one-time manual entry for already-overdue packages) --
+    with st.expander("➕ Add overdue package IDs manually", expanded=False):
+        st.caption(
+            "Use this **once** to add package IDs that were already overdue before the tool "
+            "started tracking. After saving, they are stored permanently in the database and "
+            "auto-fetched on every refresh. Going forward, new packages are tracked automatically."
+        )
+        existing_pinned = _load_pinned_ids()
+        raw_pinned = st.text_area(
+            "Package IDs (one per line)",
+            value="\n".join(existing_pinned),
+            key="pst_pinned_input",
+            height=90,
+            placeholder="56268391\n56269513",
+        )
+        if st.button("💾 Save", key="pst_pinned_save"):
+            new_ids = [i.strip() for i in raw_pinned.splitlines() if i.strip()]
+            _save_pinned_ids(new_ids)
+            st.session_state.pop("pst_rows", None)
+            st.session_state.pop("pst_fetched_at", None)
+            st.success(f"Saved {len(new_ids)} ID(s). Refresh the list to apply.")
+            st.rerun()
 
     # ---- Controls row -------------------------------------------------------
     col_refresh, col_filter = st.columns([1, 3])
