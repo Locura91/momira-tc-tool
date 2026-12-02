@@ -96,48 +96,83 @@ def _classify(dep_date: Optional[date], today: date) -> str:
     return _STATUS_OK
 
 
-def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def _fetch_all_packages(api: TravelCompositorAPI) -> Tuple[List[Dict[str, Any]], Optional[str], int]:
     """Fetches ALL active + visible packages via paginated calls.
-    Returns (packages_list, error_message).
+    Returns (packages_list, error_message, tc_reported_total).
 
-    TC's list endpoint by default only returns packages with departure dates
-    in the future. To include overdue packages we pass fromDate far in the
-    past so TC returns every active/visible package regardless of departure date.
+    Uses a large page size first (TC may allow up to 500) to get everything
+    in a single call. Falls back to paginated 100-per-page calls if TC caps
+    the page size. Passes fromDate=2000-01-01 to include overdue packages
+    (TC defaults to future-only departures).
     """
     all_packages: List[Dict[str, Any]] = []
-    page = 1
-    page_size = 100  # larger page → fewer round trips
+    tc_reported_total = 0
 
-    while True:
+    # Try a large page size first — if TC allows it, one call is enough
+    for page_size in (500, 200, 100):
         result = api.get_holiday_packages(
             api.microsite_id,
             lang="EN",
-            page=page,
+            page=1,
             pageSize=page_size,
-            # Include packages with departure dates in the past (overdue).
-            # TC defaults to future-only; fromDate=2000-01-01 lifts that filter.
             fromDate="2000-01-01",
         )
         if isinstance(result, dict) and "error" in result:
-            return [], str(result["error"])
+            return [], str(result["error"]), 0
 
         packages = result.get("package", []) if isinstance(result, dict) else []
         if not isinstance(packages, list):
-            break
-        all_packages.extend(packages)
+            packages = []
 
         pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
-        total = int(pagination.get("totalResults") or pagination.get("total") or 0)
-        if total and len(all_packages) >= total:
-            break
-        if not packages:
-            # No more results even without a totalResults hint
-            break
-        page += 1
-        if page > 200:
-            break
+        tc_reported_total = int(
+            pagination.get("totalResults") or pagination.get("total") or 0
+        )
+        all_packages.extend(packages)
 
-    return all_packages, None
+        if not packages:
+            # TC returned nothing — likely page_size rejected; try smaller
+            all_packages = []
+            continue
+
+        # If TC gave us everything in one page, we're done
+        if tc_reported_total and len(all_packages) >= tc_reported_total:
+            return all_packages, None, tc_reported_total
+        if len(packages) < page_size:
+            # Fewer results than requested → definitely the last page
+            return all_packages, None, tc_reported_total
+
+        # Need more pages — paginate from page 2 with this page_size
+        page = 2
+        while True:
+            result = api.get_holiday_packages(
+                api.microsite_id,
+                lang="EN",
+                page=page,
+                pageSize=page_size,
+                fromDate="2000-01-01",
+            )
+            if isinstance(result, dict) and "error" in result:
+                break
+            pkgs = result.get("package", []) if isinstance(result, dict) else []
+            if not isinstance(pkgs, list) or not pkgs:
+                break
+            all_packages.extend(pkgs)
+            pagination = result.get("pagination", {}) if isinstance(result, dict) else {}
+            tc_reported_total = int(
+                pagination.get("totalResults") or pagination.get("total") or tc_reported_total
+            )
+            if tc_reported_total and len(all_packages) >= tc_reported_total:
+                break
+            if len(pkgs) < page_size:
+                break
+            page += 1
+            if page > 200:
+                break
+
+        return all_packages, None, tc_reported_total
+
+    return all_packages, None, tc_reported_total
 
 
 def _build_rows(packages: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
@@ -224,13 +259,15 @@ def render_package_staleness_tool():
     if do_fetch or "pst_rows" not in st.session_state:
         api = _get_api_client()
         with st.spinner("Fetching all packages from Travel Compositor…"):
-            packages, err = _fetch_all_packages(api)
+            packages, err, tc_total = _fetch_all_packages(api)
         if err:
             st.error(f"Travel Compositor returned an error: {err}")
             st.stop()
         rows = _build_rows(packages, today)
         st.session_state.pst_rows = rows
         st.session_state.pst_fetched_at = today.isoformat()
+        st.session_state.pst_tc_total = tc_total
+        st.session_state.pst_fetched_ids = {r["pkg_id"] for r in rows}
 
     rows: List[Dict[str, Any]] = st.session_state.get("pst_rows", [])
     fetched_at = st.session_state.get("pst_fetched_at", "")
@@ -252,8 +289,33 @@ def render_package_staleness_tool():
     ]):
         col.metric(f"{_STATUS_EMOJI[status]} {label}", counts[status])
 
+    tc_total = st.session_state.get("pst_tc_total", 0)
+    tc_total_note = f"  ·  TC reports {tc_total} total" if tc_total and tc_total != len(rows) else ""
     if fetched_at:
-        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages total")
+        st.caption(f"Last fetched: {fetched_at}  ·  {len(rows)} packages fetched{tc_total_note}")
+
+    # ---- Diagnostic: check a specific package ID ---------------------------
+    with st.expander("🔍 Diagnose: why is a specific package missing?", expanded=False):
+        st.caption("Enter a package ID from momira.travel to find out if TC returned it and what departure date it has.")
+        diag_id = st.text_input("Package ID", key="pst_diag_id", placeholder="56268391")
+        if diag_id and st.button("Check", key="pst_diag_check"):
+            fetched_ids = st.session_state.get("pst_fetched_ids", set())
+            if diag_id in fetched_ids:
+                match = next((r for r in rows if r["pkg_id"] == diag_id), None)
+                if match:
+                    st.success(f"✅ Package {diag_id} IS in the list — status: {match['status']}, departure: {match['dep_date_display']}")
+            else:
+                st.warning(f"❌ Package {diag_id} was NOT returned by TC's list API.")
+                api = _get_api_client()
+                with st.spinner("Fetching package directly by ID…"):
+                    info = api.get_holiday_package_info(api.microsite_id, diag_id)
+                if isinstance(info, dict) and "error" not in info:
+                    _, dep = prr.find_departure_date(info)
+                    dep_str = dep.strftime("%d/%m/%Y") if dep else "— (no date found in response)"
+                    st.info(f"Package IS accessible by direct fetch. Departure date found: **{dep_str}**. TC excludes it from the list endpoint.")
+                    st.json(info)
+                else:
+                    st.error(f"Direct fetch also failed: {info}")
 
     st.divider()
 
