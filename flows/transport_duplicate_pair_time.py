@@ -29,7 +29,8 @@ TOOL_VERSION = "2026-12-02-deploy"
 
 _PAGE_SIZE = 25
 _RESET_KEYS = ("dptime_pairs", "dptime_supplier_id", "dptime_selected_pair",
-               "dptime_times", "dptime_result", "dptime_page", "dptime_tt_filter")
+               "dptime_times", "dptime_added_times", "dptime_result", "dptime_page",
+               "dptime_tt_filter")
 
 
 def _parse_time(text: str) -> Optional[str]:
@@ -308,36 +309,60 @@ def _render_time_input(client, supplier_id):
     if st.button("Pick a different pair", key="dptime_back_pair"):
         st.session_state.pop("dptime_selected_pair", None)
         st.session_state.pop("dptime_times", None)
+        st.session_state.pop("dptime_added_times", None)
         st.rerun()
 
     st.markdown("#### New departure time(s)")
-    st.caption("Enter one or more new departure times (HH:MM format, e.g. 11:00, 14:00, 18:00). "
-               "Both directions will get the same new departure time. The arrival time is "
-               "calculated automatically from the original duration.")
+    st.caption("Add one or more new departure times. Both directions will get the same new "
+               "departure time. The arrival time is calculated automatically from the original "
+               "duration. Click 'Add time' for each one, then 'Preview & publish' when done.")
 
-    times_text = st.text_input(
-        "New departure times (comma-separated)",
-        placeholder="11:00, 14:00, 18:00",
-        key="dptime_times_input"
+    added_times = st.session_state.get("dptime_added_times") or []
+
+    if added_times:
+        st.markdown("**Times added so far:**")
+        for i, t in enumerate(added_times):
+            new_arr_a, plus_a = _calc_arrival(
+                t, a_times["departureTime"], a_times["arrivalTime"], a_times["plusDays"])
+            new_arr_b, plus_b = _calc_arrival(
+                t, b_times["departureTime"], b_times["arrivalTime"], b_times["plusDays"])
+            col1, col2 = st.columns([5, 1])
+            with col1:
+                plus_a_str = f" (+{plus_a}d)" if plus_a else ""
+                plus_b_str = f" (+{plus_b}d)" if plus_b else ""
+                st.write(f"**{t[:5]}** — A→B arr {new_arr_a[:5]}{plus_a_str}, "
+                         f"B→A arr {new_arr_b[:5]}{plus_b_str}")
+            with col2:
+                if st.button("Remove", key=f"dptime_rm_{i}"):
+                    added_times.pop(i)
+                    st.session_state.dptime_added_times = added_times
+                    st.rerun()
+
+    new_time_text = st.text_input(
+        "New departure time (HH:MM)",
+        placeholder="14:00",
+        key="dptime_new_time_input"
     )
 
-    if st.button("Preview", type="primary", key="dptime_preview", disabled=not times_text.strip()):
-        raw_times = [t.strip() for t in times_text.split(",") if t.strip()]
-        parsed = []
-        errors = []
-        for t in raw_times:
-            p = _parse_time(t)
-            if p:
-                parsed.append(p)
-            else:
-                errors.append(t)
-        if errors:
-            st.error(f"Invalid time format: {', '.join(errors)} — use HH:MM (e.g. 14:00)")
-            return
+    if st.button("Add time", key="dptime_add_time", disabled=not new_time_text.strip()):
+        parsed = _parse_time(new_time_text.strip())
         if not parsed:
-            st.error("Enter at least one valid time.")
-            return
-        st.session_state.dptime_times = parsed
+            st.error(f"Invalid time format: {new_time_text} — use HH:MM (e.g. 14:00)")
+        elif parsed in added_times:
+            st.warning(f"{parsed[:5]} is already in the list.")
+        else:
+            added_times.append(parsed)
+            st.session_state.dptime_added_times = added_times
+            st.rerun()
+
+    total_new = len(added_times) * 2
+    if added_times:
+        st.info(f"Will create **{total_new}** new transport(s) "
+                f"({len(added_times)} time(s) x 2 directions)")
+
+    if st.button("Preview & publish", type="primary", key="dptime_preview",
+                 disabled=not added_times):
+        st.session_state.dptime_times = list(added_times)
         st.rerun()
 
 
