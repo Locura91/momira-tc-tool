@@ -1,0 +1,21 @@
+{
+  "supplier_id": "MOMIRA_EG_AD",
+  "tours": [
+    {
+      "tour_code": "LUX-8",
+      "name": "Historia Boutique Hotel Nile Cruise",
+      "depart_weekday": 0,
+      "nights": 4,
+      "release_days": 30,
+      "modality_codes": null
+    },
+    {
+      "tour_code": "ASW-8",
+      "name": "Historia Dahabiya Nile Cruise",
+      "depart_weekday": 4,
+      "nights": 3,
+      "release_days": 30,
+      "modality_codes": null
+    }
+  ]
+}
