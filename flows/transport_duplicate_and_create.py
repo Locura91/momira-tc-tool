@@ -25,6 +25,7 @@ import streamlit as st
 from app_helpers import _ur_pick_momira_supplier
 from flows.missing_transports import _render_missing_transports_body
 from flows.duplicate_transport import _render_duplicate_transport_body
+from flows.transport_duplicate_pair_time import _render_duplicate_pair_time_body
 
 
 def render_transport_duplicate_and_create_flow(client):
@@ -45,6 +46,15 @@ def render_transport_duplicate_and_create_flow(client):
 
     st.markdown("### 🔍 Scan for missing reverse-direction transports")
     _render_missing_transports_body(client, supplier_id)
+
+    st.markdown("---")
+    st.markdown("### ⏱️ Duplicate pair with new time")
+    st.caption(
+        "Find an existing A↔B pair (both directions already exist) and create copies at "
+        "one or more new departure times. Duration stays the same, arrival is calculated "
+        "automatically. Each new time creates TWO transports (one per direction)."
+    )
+    _render_duplicate_pair_time_body(client, supplier_id)
 
     st.markdown("---")
     with st.expander("🧬 Or: duplicate one specific Transport by id"):

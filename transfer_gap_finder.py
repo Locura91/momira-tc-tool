@@ -512,6 +512,83 @@ def find_missing_reverse_transports(transports: List[Dict[str, Any]], api_client
     return gaps
 
 
+def find_paired_transports(transports: List[Dict[str, Any]], api_client,
+                           transport_type_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Find transports that DO have a reverse-direction pair — the complement of
+    find_missing_reverse_transports. Returns a list of pair dicts:
+
+        {"a": transport_a, "b": transport_b,
+         "a_dep_name": str, "a_arr_name": str,
+         "transport_type": str}
+
+    where A→B and B→A are the two directions. Each pair appears once (not twice).
+    Optionally filters by transportType (CAR/COMBINED/PLANE etc.)."""
+    live = [t for t in (transports or []) if t.get("active") is not False]
+    if transport_type_filter:
+        tt_lower = transport_type_filter.strip().lower()
+        live = [t for t in live if (t.get("transportType") or "").strip().lower() == tt_lower]
+
+    name_cache: Dict[str, tuple] = {}
+
+    def _resolve_name(code: str):
+        if not code:
+            return code, False
+        if code in name_cache:
+            return name_cache[code]
+        try:
+            result = api_client.resolve_transport_base(code)
+        except Exception:
+            result = None
+        if isinstance(result, dict) and result.get("valid") and result.get("name"):
+            entry = (result["name"], True)
+        else:
+            entry = (code, False)
+        name_cache[code] = entry
+        return entry
+
+    def _name_sig(t):
+        codes = _transport_route_codes(t)
+        if not codes:
+            return None
+        dep_code, arr_code, tt = codes
+        dep_name = normalize_name(_resolve_name(dep_code)[0])
+        arr_name = normalize_name(_resolve_name(arr_code)[0])
+        if not dep_name or not arr_name:
+            return None
+        return dep_name, arr_name, tt
+
+    sig_to_transports: Dict[tuple, List[Dict[str, Any]]] = {}
+    for t in live:
+        sig = _name_sig(t)
+        if not sig:
+            continue
+        sig_to_transports.setdefault(sig, []).append(t)
+
+    pairs = []
+    seen_pairs: set = set()
+    for sig, t_list in sig_to_transports.items():
+        dep, arr, tt = sig
+        reverse = (arr, dep, tt)
+        pair_key = tuple(sorted([sig, reverse]))
+        if pair_key in seen_pairs:
+            continue
+        if reverse in sig_to_transports:
+            seen_pairs.add(pair_key)
+            a = t_list[0]
+            b = sig_to_transports[reverse][0]
+            codes_a = _transport_route_codes(a) or ("", "", "")
+            codes_b = _transport_route_codes(b) or ("", "", "")
+            a_dep_display = _resolve_name(codes_a[0])[0]
+            a_arr_display = _resolve_name(codes_a[1])[0]
+            pairs.append({
+                "a": a, "b": b,
+                "a_dep_name": a_dep_display,
+                "a_arr_name": a_arr_display,
+                "transport_type": a.get("transportType") or "",
+            })
+    return pairs
+
+
 def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any]) -> Dict[str, Any]:
     """Builds and publishes ONE new Transport as the swapped-direction duplicate of `source`,
     including every one of its existing occupancy-bracket Options - the exact same fetch-source-
