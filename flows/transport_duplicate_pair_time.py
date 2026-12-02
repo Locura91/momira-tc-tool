@@ -150,7 +150,7 @@ def _build_time_shifted_transport(client, supplier_id: str, source: Dict[str, An
 def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
                        options: List[Dict[str, Any]], label: str) -> Dict[str, Any]:
     """Two-phase create: parent (inactive, empty optionCodes) -> options -> link+activate."""
-    create_payload = dict(payload)
+    create_payload = copy.deepcopy(payload)
     create_payload["optionCodes"] = []
     create_payload["active"] = False
 
@@ -168,19 +168,44 @@ def _publish_transport(client, supplier_id: str, payload: Dict[str, Any],
                 "detail": "created but no id returned"}
 
     created_codes = []
+    failed_options = []
     for opt in options:
-        opt_result = client.create_transport_option(supplier_id, new_id, opt)
-        if isinstance(opt_result, dict) and "error" not in opt_result:
+        opt_payload = copy.deepcopy(opt)
+        opt_payload["active"] = True
+        try:
+            opt_result = client.create_transport_option(supplier_id, new_id, opt_payload)
+        except Exception as e:
+            failed_options.append(f"{opt.get('code')}: {e}")
+            continue
+        if isinstance(opt_result, dict) and "error" in opt_result:
+            failed_options.append(f"{opt.get('code')}: {opt_result.get('message', opt_result)}")
+        else:
             created_codes.append(opt.get("code"))
 
+    detail_parts = []
+    if failed_options:
+        detail_parts.append(f"Option errors: {'; '.join(failed_options)}")
+
     if created_codes:
-        link_payload = dict(payload)
+        link_payload = copy.deepcopy(payload)
         link_payload["id"] = new_id
         link_payload["optionCodes"] = created_codes
         link_payload["active"] = True
-        client.update_transport(supplier_id, link_payload)
+        try:
+            link_result = client.update_transport(supplier_id, link_payload)
+            if isinstance(link_result, dict) and "error" in link_result:
+                detail_parts.append(f"Link error: {link_result.get('message', link_result)}")
+        except Exception as e:
+            detail_parts.append(f"Link error: {e}")
 
-    return {"status": "created", "label": label, "new_id": new_id, "detail": ""}
+    status = "created"
+    if failed_options and created_codes:
+        status = "partial"
+    elif failed_options and not created_codes:
+        status = "failed"
+
+    return {"status": status, "label": label, "new_id": new_id,
+            "detail": "; ".join(detail_parts) if detail_parts else f"{len(created_codes)} options created"}
 
 
 def _render_duplicate_pair_time_body(client, supplier_id):
@@ -429,11 +454,16 @@ def _render_pair_selection_and_times(client, supplier_id):
     result = st.session_state.get("dptime_result")
     if result:
         created = [r for r in result if r["status"] == "created"]
+        partial = [r for r in result if r["status"] == "partial"]
         failed = [r for r in result if r["status"] == "failed"]
         if created:
             st.success(f"{len(created)} transport(s) created successfully:")
             for c in created:
-                st.write(f"- {c['label']} → id: {c['new_id']}")
+                st.write(f"- {c['label']} → id: {c['new_id']} ({c['detail']})")
+        if partial:
+            st.warning(f"{len(partial)} transport(s) created with issues:")
+            for p_item in partial:
+                st.write(f"- {p_item['label']} → id: {p_item['new_id']}: {p_item['detail']}")
         if failed:
             st.error(f"{len(failed)} failed:")
             for f_item in failed:
