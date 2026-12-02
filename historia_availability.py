@@ -207,7 +207,7 @@ _CHECKOUT_ONLY_JS = r"""
 
             // innerText includes CSS ::before/::after content; textContent does not
             const inner = (el.innerText || '').trim();
-            if (!/check[\s\-]?out\s+only/i.test(inner)) continue;
+            if (!/check[\s\-]*out\s*only/i.test(inner)) continue;
 
             // The cell text should start with a 1-2 digit day number
             // Try this element and its parent to find the day number
