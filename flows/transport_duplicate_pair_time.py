@@ -218,7 +218,11 @@ def _render_scan(client, supplier_id):
                     if tid:
                         full = client.get_transport(supplier_id, tid)
                         if isinstance(full, dict) and "error" not in full:
-                            p[key] = full
+                            desc = ((full.get("datasheets") or {}).get("EN") or {}).get("description", "")
+                            p[key]["_description"] = desc
+                            name = full.get("name")
+                            if name:
+                                p[key]["name"] = name
         st.session_state.dptime_pairs = [
             dict(p, accepted=False, index=i, widget_token=f"p{i}")
             for i, p in enumerate(pairs)
@@ -300,7 +304,7 @@ def _render_pair_selection_and_times(client, supplier_id):
             )
             with st.expander("Show descriptions"):
                 for label, transport in [("A→B", a), ("B→A", b)]:
-                    desc_html = ((transport.get("datasheets") or {}).get("EN") or {}).get("description", "")
+                    desc_html = transport.get("_description") or ""
                     desc_plain = _html_to_plain_for_editing(desc_html).strip() if desc_html else ""
                     t_name = transport.get("name") or "(unnamed)"
                     if desc_plain:
