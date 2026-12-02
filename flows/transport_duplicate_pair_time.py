@@ -24,6 +24,7 @@ import streamlit as st
 from typing import Any, Dict, List, Optional, Tuple
 
 import transfer_gap_finder
+from ui_components import _html_to_plain_for_editing
 
 TOOL_VERSION = "2026-12-02-deploy"
 
@@ -210,6 +211,14 @@ def _render_scan(client, supplier_id):
         existing = result.get("transport", []) if isinstance(result, dict) else (result or [])
         with st.spinner("Finding matched pairs..."):
             pairs = transfer_gap_finder.find_paired_transports(existing, client, tt_filter)
+        with st.spinner("Loading descriptions..."):
+            for p in pairs:
+                for key in ("a", "b"):
+                    tid = p[key].get("id")
+                    if tid:
+                        full = client.get_transport(supplier_id, tid)
+                        if isinstance(full, dict) and "error" not in full:
+                            p[key] = full
         st.session_state.dptime_pairs = [
             dict(p, accepted=False, index=i, widget_token=f"p{i}")
             for i, p in enumerate(pairs)
@@ -289,6 +298,16 @@ def _render_pair_selection_and_times(client, supplier_id):
                 f"  A→B: {a.get('name', '?')} (dep {a_dep_t}) · "
                 f"B→A: {b.get('name', '?')} (dep {b_dep_t})"
             )
+            with st.expander("Show descriptions"):
+                for label, transport in [("A→B", a), ("B→A", b)]:
+                    desc_html = ((transport.get("datasheets") or {}).get("EN") or {}).get("description", "")
+                    desc_plain = _html_to_plain_for_editing(desc_html).strip() if desc_html else ""
+                    t_name = transport.get("name") or "(unnamed)"
+                    if desc_plain:
+                        st.markdown(f"**{label}: {t_name}**")
+                        st.text(desc_plain)
+                    else:
+                        st.markdown(f"**{label}: {t_name}** — no description")
 
     # --- Time input section ---
     accepted = [p for p in pairs if p["accepted"]]
