@@ -3943,6 +3943,11 @@ render_memory_panel_footer()
 try:
     import eh_run_status as _eh_run_status
     _eh_run_status.render_banner(st)
+except Exception:
+    pass
+try:
+    import historia_run_status as _historia_run_status
+    _historia_run_status.render_banner(st)
     # (The on-demand "today's status" view used to be a button here too. CONFIRMED PRODUCT-OWNER
     # REQUEST (2026-10-08): it now lives inside the Stop Sales tool instead - "it's all stop
     # sales, so it should all go to the stop sales" - see stop_sales_tool.render_stop_sales_tool.

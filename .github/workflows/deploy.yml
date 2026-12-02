@@ -35,3 +35,9 @@ jobs:
               mv .env.tmp .env
             fi
             systemctl restart momira-tc.service
+            # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
+            PYTHON=/opt/momira-tc-tool/venv/bin/python
+            EH_JOB="0 3 * * * cd /opt/momira-tc-tool && $PYTHON run_eh_stop_sales.py --apply >> /var/log/momira-eh-stop-sales.log 2>&1"
+            HIS_JOB="30 3 * * * cd /opt/momira-tc-tool && $PYTHON run_historia_stop_sales.py --apply >> /var/log/momira-historia-stop-sales.log 2>&1"
+            (crontab -l 2>/dev/null | grep -qF "run_eh_stop_sales.py") || (crontab -l 2>/dev/null; echo "$EH_JOB") | crontab -
+            (crontab -l 2>/dev/null | grep -qF "run_historia_stop_sales.py") || (crontab -l 2>/dev/null; echo "$HIS_JOB") | crontab -
