@@ -363,12 +363,35 @@ def _render_pair_selection_and_times(client, supplier_id):
     if not accepted:
         st.warning("Select at least one pair above to add departure times.")
     else:
-        st.markdown("#### Set departure time(s) per pair")
-        st.caption("Add one or more new departure times for each selected pair individually. "
+        st.markdown("#### Set departure time(s)")
+        st.caption("Add a time for ALL selected pairs at once, or set times per pair individually below. "
                    "Arrival is calculated automatically from the original duration.")
 
         # Per-pair times stored as dict: pair index -> list of HH:MM:SS strings
         pair_times = st.session_state.get("dptime_pair_times") or {}
+
+        # --- Apply one time to ALL selected pairs ---
+        st.markdown("**Set time for all selected pairs**")
+        gcol1, gcol2 = st.columns([3, 1])
+        with gcol1:
+            global_t = st.text_input("HH:MM", placeholder="14:00",
+                                     key="dptime_global_time", label_visibility="collapsed")
+        with gcol2:
+            if st.button("Add to all", key="dptime_global_add", disabled=not global_t.strip()):
+                parsed = _parse_time(global_t.strip())
+                if not parsed:
+                    st.error(f"Invalid: {global_t} — use HH:MM")
+                else:
+                    for p in accepted:
+                        pidx = str(p["index"])
+                        t_list = pair_times.get(pidx) or []
+                        if parsed not in t_list:
+                            t_list.append(parsed)
+                        pair_times[pidx] = t_list
+                    st.session_state.dptime_pair_times = pair_times
+                    st.rerun()
+
+        st.markdown("**Or set per pair individually**")
 
         for p in accepted:
             pidx = str(p["index"])
