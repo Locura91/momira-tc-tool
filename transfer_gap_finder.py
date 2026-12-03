@@ -232,7 +232,10 @@ def build_and_rewrite_transfer_swap_payload(source: Dict[str, Any]):
             ((source.get("datasheets") or {}).get("EN") or {}).get(field, ""))
         field_status = swap_report.get(field)
         desc_changed = plain.strip() != original_plain.strip()
-        if field_status is not None or plain:
+        # Only run the AI / force-swap when the free literal swap did NOT already produce the
+        # new-direction text. If it did (desc_changed), `plain` is already swapped and re-running
+        # the AI on it would reverse it a second time, back to the wrong direction.
+        if not desc_changed and plain.strip():
             rewritten = rewrite_route_description_for_new_direction(
                 plain, route_info.get("old_departure_name", ""), route_info.get("old_arrival_name", ""),
                 route_info.get("new_departure_name", ""), route_info.get("new_arrival_name", ""))
@@ -289,9 +292,13 @@ def build_and_rewrite_transport_swap_payload(source: Dict[str, Any], api_client)
     # Cameron Highlands" → "One-way transfer Cameron Highlands- Taman Negara"), preserving the
     # original prefix and format exactly. No AI step needed for the name field.
 
-    # Always run the AI rewrite for the description — a literal swap cannot understand
-    # directional meaning (e.g. "We pick you up from the airport" needs pickup/drop-off roles
-    # reversed, not just city names swapped).
+    # The literal swap in builder.build_transport_swap_payload runs FIRST and, when it finds both
+    # city names in the text, has ALREADY rewritten `en["description"]` into the new direction.
+    # In that case `plain` below is the already-swapped text, so we must NOT run the AI on it
+    # (the AI would reverse it a second time, back to the wrong direction). We only run the AI /
+    # force-swap when the literal swap did NOT change the description (desc_changed == False) —
+    # which is exactly the case the product owner reported (e.g. a short "Berlin - Munich" or a
+    # full sentence the alias matcher couldn't handle).
     plain = _html_to_plain_for_editing(en.get("description", ""))
     original_plain = _html_to_plain_for_editing(
         ((source.get("datasheets") or {}).get("EN") or {}).get("description", ""))
@@ -299,54 +306,67 @@ def build_and_rewrite_transport_swap_payload(source: Dict[str, Any], api_client)
     print(f"[info] transport description rewrite: desc_changed_by_literal={desc_changed}, "
           f"plain_len={len(plain.strip())}, "
           f"old_dep={route_info.get('old_departure_name')!r}, old_arr={route_info.get('old_arrival_name')!r}")
-    rewritten = rewrite_route_description_for_new_direction(
-        plain, route_info.get("old_departure_name", ""), route_info.get("old_arrival_name", ""),
-        route_info.get("new_departure_name", ""), route_info.get("new_arrival_name", ""))
+    rewritten = ""
+    if not desc_changed and plain.strip():
+        rewritten = rewrite_route_description_for_new_direction(
+            plain, route_info.get("old_departure_name", ""), route_info.get("old_arrival_name", ""),
+            route_info.get("new_departure_name", ""), route_info.get("new_arrival_name", ""))
     if rewritten.strip() and rewritten.strip() != plain.strip():
         en["description"] = _plain_to_html_for_saving(rewritten)
         swap_report["description"] = "ai"
     elif not desc_changed and plain.strip():
         # Neither the literal swap in builder.py nor the AI rewrite changed the description.
-        # Last resort: force-swap city names in the description text.
-        # Try multiple name sources: parsed from transport name, then route_info resolved names.
+        # Last resort: force-swap the two city names in the description text. We don't know
+        # which name form the description uses (top-level name, datasheet name, or a resolved
+        # master-data name can all differ), so gather OLD (departure, arrival) candidate pairs
+        # from every available source and try each against the actual description text.
         src_name = source.get("name") or ""
-        _frm, _to = _parse_route_cities_from_name(src_name)
-        forced = None
-        # Try pairs in order: parsed cities from name, then route_info names
-        name_pairs = []
-        if _frm and _to:
-            name_pairs.append((_frm, _to))
+        src_ds_name = (((source.get("datasheets") or {}).get("EN") or {}).get("name") or "")
+        # The new (swapped) payload name reads in the NEW direction; reversing its parse gives
+        # another OLD-direction candidate pair.
+        new_name = payload.get("name") or ""
+        candidate_pairs = []
+        for nm in (src_name, src_ds_name):
+            f, t = _parse_route_cities_from_name(nm)
+            if f and t:
+                candidate_pairs.append((f, t))
+        nf, nt = _parse_route_cities_from_name(new_name)
+        if nf and nt:
+            candidate_pairs.append((nt, nf))  # reverse of the new-direction name = old pair
         ri_dep = route_info.get("old_departure_name", "")
         ri_arr = route_info.get("old_arrival_name", "")
-        if ri_dep and ri_arr and (ri_dep, ri_arr) != (_frm, _to):
-            name_pairs.append((ri_dep, ri_arr))
-        for dep_name, arr_name in name_pairs:
-            if dep_name in plain and arr_name in plain:
-                placeholder = "\x00"
-                forced = (plain.replace(dep_name, placeholder)
-                              .replace(arr_name, dep_name)
-                              .replace(placeholder, arr_name))
-                break
-            # Case-insensitive fallback
+        if ri_dep and ri_arr:
+            candidate_pairs.append((ri_dep, ri_arr))
+        # De-dup while preserving order
+        seen = set()
+        uniq_pairs = []
+        for p in candidate_pairs:
+            if p not in seen:
+                seen.add(p)
+                uniq_pairs.append(p)
+
+        import re as _re
+        forced = None
+        for dep_name, arr_name in uniq_pairs:
+            if not dep_name or not arr_name:
+                continue
             plain_lower = plain.lower()
-            dep_lower = dep_name.lower()
-            arr_lower = arr_name.lower()
-            if dep_lower in plain_lower and arr_lower in plain_lower:
-                import re as _re
-                placeholder = "\x00PLACEHOLDER\x00"
-                forced = _re.sub(_re.escape(dep_name), placeholder, plain, flags=_re.IGNORECASE)
-                forced = _re.sub(_re.escape(arr_name), dep_name, forced, flags=_re.IGNORECASE)
-                forced = forced.replace(placeholder, arr_name)
-                break
-        if forced and forced.strip() != plain.strip():
+            if dep_name.lower() in plain_lower and arr_name.lower() in plain_lower:
+                placeholder = "\x00PH\x00"
+                swapped = _re.sub(_re.escape(dep_name), placeholder, plain, flags=_re.IGNORECASE)
+                swapped = _re.sub(_re.escape(arr_name), dep_name, swapped, flags=_re.IGNORECASE)
+                swapped = swapped.replace(placeholder, arr_name)
+                if swapped.strip() != plain.strip():
+                    forced = swapped
+                    break
+        if forced:
             en["description"] = _plain_to_html_for_saving(forced)
             swap_report["description"] = "forced"
             print(f"[info] description force-swapped cities for transport '{src_name}'")
         else:
             print(f"[warn] description not rewritten for transport '{src_name}' "
-                  f"(old_dep={route_info.get('old_departure_name')!r}, "
-                  f"old_arr={route_info.get('old_arrival_name')!r}, "
-                  f"parsed_from={_frm!r}, parsed_to={_to!r})")
+                  f"(old_dep={ri_dep!r}, old_arr={ri_arr!r}, "
+                  f"candidate_pairs={uniq_pairs!r}, plain={plain[:120]!r})")
     datasheets["EN"] = en
     payload["datasheets"] = datasheets
 
