@@ -669,6 +669,9 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     for opt_code in (source.get("optionCodes") or []):
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
+            prices = opt.get("prices") or []
+            supplements = [p.get("adultPriceSupplement") for p in prices]
+            print(f"[diag-read] source option code={opt_code} prices_count={len(prices)} supplements={supplements} pricePerPax={source.get('pricePerPax')}")
             source_options.append(opt)
         # A single occupancy bracket failing to fetch is not fatal to the whole gap - matches
         # flows/duplicate_transport.py's own _fetch_source_and_options, which only warns and
