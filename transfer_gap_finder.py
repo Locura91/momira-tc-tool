@@ -666,12 +666,20 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
             source = full
 
     source_options = []
+    source_raw_dump = []
     for opt_code in (source.get("optionCodes") or []):
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
             prices = opt.get("prices") or []
             supplements = [p.get("adultPriceSupplement") for p in prices]
             print(f"[diag-read] source option code={opt_code} prices_count={len(prices)} supplements={supplements} pricePerPax={source.get('pricePerPax')}")
+            # Full raw dump of every price entry so we can see WHICH field holds the supplement
+            # (adultPriceSupplement vs adultRTPriceSupplement vs a dated entry, etc.).
+            source_raw_dump.append({
+                "code": opt_code,
+                "option_keys": sorted(opt.keys()),
+                "prices": prices,
+            })
             source_options.append(opt)
         # A single occupancy bracket failing to fetch is not fatal to the whole gap - matches
         # flows/duplicate_transport.py's own _fetch_source_and_options, which only warns and
@@ -753,4 +761,8 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
                           f"bracket(s) failed to publish: " +
                           ", ".join(code or "?" for code, _err in failed_options)}
     return {"status": "created", "name": label, "new_id": new_id, "route": route_label,
-            "supplement_report": supplement_report, "detail": ""}
+            "supplement_report": supplement_report, "source_raw_dump": source_raw_dump,
+            "source_parent": {k: source.get(k) for k in
+                              ("pricePerPax", "vehiclePrice", "baseAdultPrice", "currency",
+                               "allowOWPrice", "allowRTPrice", "startDate", "endDate")},
+            "detail": ""}

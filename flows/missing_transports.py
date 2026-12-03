@@ -196,6 +196,12 @@ def _render_missing_transports_body(client, supplier_id):
                     if sent or stored:
                         ok = "✅" if sent == stored and any(sent) else "⚠️"
                         st.caption(f"   {ok} option {sr.get('code')}: sent supplement={sent} → TC stored={stored}")
+                if c.get("source_raw_dump") or c.get("source_parent"):
+                    with st.expander("🔬 Raw source data (diagnostic — what the API GET actually returns)"):
+                        st.write("**Parent fields:**", c.get("source_parent"))
+                        for d in (c.get("source_raw_dump") or []):
+                            st.write(f"**Option `{d.get('code')}`** — keys: {d.get('option_keys')}")
+                            st.json(d.get("prices"))
         if result["partial"]:
             st.warning(f"⚠️ {len(result['partial'])} transport(s) published with issues - check "
                       "Travel Compositor directly:")
