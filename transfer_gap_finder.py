@@ -636,7 +636,8 @@ def find_paired_transports(transports: List[Dict[str, Any]], api_client,
     return pairs
 
 
-def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any]) -> Dict[str, Any]:
+def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any],
+                               supplement_override: Optional[float] = None) -> Dict[str, Any]:
     """Builds and publishes ONE new Transport as the swapped-direction duplicate of `source`,
     including every one of its existing occupancy-bracket Options - the exact same fetch-source-
     options / build-swap / create-parent-inactive / create-options / link-and-activate sequence
@@ -697,6 +698,18 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     duplicated_options = [
         build_transport_option_swap_payload(opt, new_dep_name, new_arr_name) for opt in source_options
     ]
+
+    # Manual supplement override: when TC's API returns 0 for a per-vehicle option's supplement
+    # (a confirmed TC admin-save-vs-API discrepancy — the admin UI shows a value that never
+    # persists to the contract API), the human can type the real supplement here and we write it
+    # onto every non-base bracket (one that already carries a prices[] entry; the base bracket has
+    # prices=[] and must stay at the base vehiclePrice). The supplement_report in the result then
+    # confirms whether TC accepted the API write (sent==stored).
+    if supplement_override is not None and supplement_override > 0:
+        for opt in duplicated_options:
+            for entry in (opt.get("prices") or []):
+                entry["adultPriceSupplement"] = float(supplement_override)
+
     payload["optionCodes"] = []
     payload["active"] = False
 
