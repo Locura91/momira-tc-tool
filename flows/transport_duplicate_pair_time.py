@@ -120,9 +120,10 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     2. POST each option (exact copy from source — prices included)
     3. PUT parent (link options, set new times, activate)
 
-    Per-PAX (pricePerPax=true): TC persists prices[] on POST — POST only, no PUT.
-    Per-VEHICLE (pricePerPax=false): TC ignores prices[] on POST, zeroes supplement.
-    A follow-up PUT is required for per-vehicle options that have prices."""
+    TC may not persist prices[] from the POST body for all transport types.
+    A follow-up PUT is always required for any option that has prices — this applies
+    to both per-pax (pricePerPax=true) and per-vehicle (pricePerPax=false) transports.
+    The supplement field is adultPriceSupplement in both cases."""
     transport_id = source.get("id")
     if transport_id:
         full = client.get_transport(supplier_id, transport_id)
@@ -183,10 +184,10 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
             failed_options.append(f"{orig_code}: POST {opt_result.get('message', opt_result)}")
             continue
         created_codes.append(new_code)
-        # Per-VEHICLE (pricePerPax=false): TC ignores prices[] on POST — shell only.
-        # PUT writes the real supplement. Per-PAX (pricePerPax=true): TC persists prices[]
-        # on POST correctly; a PUT would reset them to 0 — skip PUT for per-pax.
-        if opt.get("prices") and not source.get("pricePerPax", True):
+        # TC may not persist prices[] from the POST body for all transport types.
+        # A follow-up PUT writes adultPriceSupplement explicitly. This applies to
+        # both per-pax and per-vehicle transports — same field, same behaviour.
+        if opt.get("prices"):
             put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
             if isinstance(put_result, dict) and "error" in put_result:
                 failed_options.append(f"{orig_code}: supplement PUT {put_result.get('message', put_result)}")

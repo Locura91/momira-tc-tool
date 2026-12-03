@@ -709,11 +709,11 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
             failed_options.append((opt.get("code"), opt_result))
             continue
         created_codes.append(opt.get("code"))
-        # Per-VEHICLE transports (pricePerPax=false): TC ignores prices[] on POST and creates
-        # the option shell with a zeroed supplement. A follow-up PUT writes the real supplement.
-        # Per-PAX transports (pricePerPax=true): TC DOES persist prices[] on POST, so a PUT
-        # would reset them to 0 — do NOT PUT for per-pax.
-        if opt.get("prices") and not source.get("pricePerPax", True):
+        # TC may not persist prices[] from the POST body for all transport types.
+        # A follow-up PUT on the same option (identified by code in the payload body)
+        # writes adultPriceSupplement explicitly. This applies to both per-pax and
+        # per-vehicle transports — the field is adultPriceSupplement in both cases.
+        if opt.get("prices"):
             put_payload = dict(opt)
             put_payload_result = client.update_transport_option(supplier_id, new_id, put_payload)
             if isinstance(put_payload_result, dict) and "error" in put_payload_result:
