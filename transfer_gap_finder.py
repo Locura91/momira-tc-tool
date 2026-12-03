@@ -715,7 +715,10 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
         # per-vehicle transports — the field is adultPriceSupplement in both cases.
         if opt.get("prices"):
             put_payload = dict(opt)
+            supplements = [p.get("adultPriceSupplement") for p in (opt.get("prices") or [])]
+            print(f"[diag-supp] PUT option code={opt.get('code')} supplements={supplements} transport={new_id}")
             put_payload_result = client.update_transport_option(supplier_id, new_id, put_payload)
+            print(f"[diag-supp] PUT result: {put_payload_result}")
             if isinstance(put_payload_result, dict) and "error" in put_payload_result:
                 failed_options.append((opt.get("code"),
                                        {"supplement_put_failed": put_payload_result.get("message",
