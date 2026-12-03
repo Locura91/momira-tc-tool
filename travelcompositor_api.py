@@ -491,7 +491,8 @@ class TravelCompositorAPI(TravelCompositorHTTPBase):
         return self._handle_response(res, ok_codes=(200, 201))
 
     def update_transport_option(self, supplier_id: str, transport_id: str, payload: dict) -> Dict[str, Any]:
-        """Executes PUT /transport/{supplierId}/{transportId} — updates an EXISTING transport option."""
+        """Executes PUT /transport/{supplierId}/{transportId} — updates an EXISTING transport option.
+        TC identifies which option to update by the 'code' field in the payload body."""
         url = f"{self.api_base_url}/transport/{supplier_id}/{transport_id}"
         res = self._request("PUT", url, json=payload)
         return self._handle_response(res, ok_codes=(200, 201))
