@@ -16,7 +16,7 @@ import tempfile
 from contextlib import nullcontext as _nullcontext
 import streamlit as st
 
-from fts_transfer_matrix import classify_fts_matrix_file
+from fts_transfer_matrix import classify_fts_matrix_file, classify_fts_consolidated_xlsx
 from document_reader import extract_raw_text
 from ai_extractor import friendly_error_message
 import price_refresh
@@ -278,7 +278,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
                             f"matrix ({vehicles}, no AI needed, so it can't be cut off)…"):
                 findings, fts_err = price_refresh.lookup_prices_from_fts_matrix(
                     routes, sedan_csv_path=fts_csv_tmp_paths.get("sedan"),
-                    hiace_csv_path=fts_csv_tmp_paths.get("hiace"))
+                    hiace_csv_path=fts_csv_tmp_paths.get("hiace"),
+                    consolidated_xlsx_path=fts_csv_tmp_paths.get("consolidated_xlsx"))
             if fts_err:
                 st.warning(f"⚠️ This looked like an FTS rate-matrix CSV but couldn't be "
                            f"read ({fts_err}) — falling back to the normal reading.")
@@ -350,7 +351,12 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 tmp_path = tmp.name
             vehicle = (classify_fts_matrix_file(tmp_path)
                       if kind == price_refresh.KIND_TRANSPORT and suffix.lower() == ".csv" else None)
-            if vehicle and vehicle not in fts_csv_tmp_paths:
+            is_consolidated = (kind == price_refresh.KIND_TRANSPORT
+                               and suffix.lower() == ".xlsx"
+                               and classify_fts_consolidated_xlsx(tmp_path))
+            if is_consolidated and "consolidated_xlsx" not in fts_csv_tmp_paths:
+                fts_csv_tmp_paths["consolidated_xlsx"] = tmp_path
+            elif vehicle and vehicle not in fts_csv_tmp_paths:
                 fts_csv_tmp_paths[vehicle] = tmp_path
             else:
                 raw_parts.append(extract_raw_text(tmp_path))

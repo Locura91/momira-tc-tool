@@ -847,8 +847,119 @@ def lookup_prices(routes: List[Dict[str, Any]], raw_text: str,
 FTS_MATCH_MIN_SCORE = 0.5
 
 
+def _lookup_prices_from_consolidated_xlsx(
+    routes: List[Dict[str, Any]], xlsx_path: str
+) -> Tuple[Dict[int, Dict[str, Any]], Optional[str]]:
+    """Reads a consolidated Sedan+Hiace xlsx and matches each live route to a row by city name.
+
+    Same output contract as lookup_prices_from_fts_matrix: (findings, format_error).
+    Uses the same city-matching logic (match_place_to_city) the CSV path uses."""
+    combined = fts_transfer_matrix.parse_fts_consolidated_xlsx(xlsx_path)
+    if combined["format_error"]:
+        return {}, combined["format_error"]
+    if not combined["routes"]:
+        return {}, "No priced routes found in the consolidated xlsx."
+
+    all_cities = sorted({r["departure_name"] for r in combined["routes"]}
+                        | {r["arrival_name"] for r in combined["routes"]})
+
+    price_map: dict = {}
+    for r in combined["routes"]:
+        key = (r["departure_name"].lower().strip(), r["arrival_name"].lower().strip())
+        price_map[key] = (r["sedan_price"], r["hiace_price"])
+
+    findings: Dict[int, Dict[str, Any]] = {}
+    for i, route in enumerate(routes):
+        dep, arr = route_places(route)
+        dep_match = fts_transfer_matrix.match_place_to_city(dep, all_cities)
+        arr_match = fts_transfer_matrix.match_place_to_city(arr, all_cities)
+        if not dep_match["city"] or not arr_match["city"]:
+            ambiguous = [(name, m) for name, m in [(dep, dep_match), (arr, arr_match)]
+                         if m["ambiguous"]]
+            if ambiguous:
+                bits = "; ".join(f"“{name}” could be {' or '.join(m['ambiguous'])}"
+                                 for name, m in ambiguous)
+                findings[i] = {
+                    "found": False, "brackets": [], "confidence": "low", "minimum_pax": 1,
+                    "currency": "", "matched_row": "ambiguous place name",
+                    "note": (f"Not repriced because a place name on this route is ambiguous: "
+                             f"{bits}."),
+                }
+            continue
+
+        origin_city = dep_match["city"]
+        dest_city = arr_match["city"]
+        key = (origin_city.lower().strip(), dest_city.lower().strip())
+        prices = price_map.get(key)
+        if prices is None:
+            findings[i] = {
+                "found": False, "brackets": [], "confidence": "low", "minimum_pax": 1,
+                "currency": "",
+                "matched_row": f"{origin_city} -> {dest_city} (consolidated xlsx)",
+                "note": (f"Matched {origin_city} → {dest_city} but that pair has no row "
+                         f"in the consolidated sheet."),
+            }
+            continue
+
+        sedan_price, hiace_price = prices
+        best = {"score": round(min(dep_match["score"], arr_match["score"]), 3)}
+        brackets = []
+        only_option_code = None
+        priced = [(label, price, bracket) for label, price, bracket in (
+            ("Sedan", sedan_price, fts_transfer_matrix.FTS_SEDAN_BRACKET),
+            ("Hiace", hiace_price, fts_transfer_matrix.FTS_HIACE_BRACKET),
+        ) if price is not None]
+
+        if len(priced) > 1:
+            for _label, price, bracket in priced:
+                brackets.append({"min_pax": bracket[0], "max_pax": bracket[1],
+                                 "price": round_up_currency(price),
+                                 "child_price": None, "infant_price": None})
+        else:
+            vehicle_label, price, target_bracket = priced[0]
+            live_match = next((o for o in route["options"]
+                               if (o.get("min_pax"), o.get("max_pax")) == target_bracket), None)
+            if live_match is not None:
+                brackets.append({"min_pax": live_match["min_pax"], "max_pax": live_match["max_pax"],
+                                 "price": round_up_currency(price),
+                                 "child_price": None, "infant_price": None})
+                only_option_code = live_match.get("code")
+            else:
+                live_brackets = ", ".join(f"{o.get('min_pax')}-{o.get('max_pax')}"
+                                          for o in route["options"] if not o.get("fetch_failed")) \
+                    or "no brackets recorded"
+                findings[i] = {
+                    "found": False, "brackets": [], "confidence": "low", "minimum_pax": 1,
+                    "currency": "",
+                    "matched_row": f"{origin_city} -> {dest_city} (consolidated xlsx, "
+                                   f"match score {best.get('score')})",
+                    "note": (f"Found ${round_up_currency(price)} for {vehicle_label}, but this "
+                             f"transport's live option brackets ({live_brackets}) don't exactly "
+                             f"match FTS's {target_bracket[0]}-{target_bracket[1]} pax convention."),
+                }
+                continue
+
+        if not brackets:
+            continue
+        finding = {
+            "found": True,
+            "matched_row": f"{origin_city} -> {dest_city} (consolidated xlsx, "
+                           f"match score {best.get('score')})",
+            "currency": "USD",
+            "minimum_pax": 1,
+            "brackets": brackets,
+            "confidence": "high",
+            "note": "Matched deterministically from the consolidated Sedan/Hiace sheet (no AI).",
+        }
+        if only_option_code is not None:
+            finding["only_option_code"] = only_option_code
+        findings[i] = finding
+    return findings, None
+
+
 def lookup_prices_from_fts_matrix(routes: List[Dict[str, Any]], sedan_csv_path: Optional[str] = None,
-                                  hiace_csv_path: Optional[str] = None
+                                  hiace_csv_path: Optional[str] = None,
+                                  consolidated_xlsx_path: Optional[str] = None
                                   ) -> Tuple[Dict[int, Dict[str, Any]], Optional[str]]:
     """Finds each known route's price directly in FTS's own rate-matrix CSV export - no AI call,
     so it cannot overflow no matter how many routes the sheet prices (271, in the real document
@@ -890,6 +1001,9 @@ def lookup_prices_from_fts_matrix(routes: List[Dict[str, Any]], sedan_csv_path: 
     given, or when a given file doesn't parse as an FTS matrix at all - mirrors
     fts_transfer_matrix.combine_fts_transfer_matrix's own contract, so a caller can fall back to
     the normal AI-based lookup_prices() rather than silently doing nothing."""
+    if consolidated_xlsx_path:
+        return _lookup_prices_from_consolidated_xlsx(routes, consolidated_xlsx_path)
+
     if not sedan_csv_path and not hiace_csv_path:
         return {}, "No FTS rate-matrix file given."
 

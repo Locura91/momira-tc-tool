@@ -152,6 +152,117 @@ def classify_fts_matrix_file(path: str) -> Optional[str]:
     return None
 
 
+def classify_fts_consolidated_xlsx(path: str) -> bool:
+    """Returns True if *path* is a consolidated FTS Sedan/Hiace xlsx with the expected columns."""
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        ws = wb.active
+        if ws is None:
+            wb.close()
+            return False
+        header = [str(c.value or "").strip().lower() for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        wb.close()
+        needs = {"from", "to"}
+        has_sedan = any("sedan" in h for h in header)
+        has_hiace = any("hiace" in h for h in header)
+        has_from_to = all(any(n in h for h in header) for n in needs)
+        return has_from_to and has_sedan and has_hiace
+    except Exception:
+        return False
+
+
+def parse_fts_consolidated_xlsx(path: str) -> Dict[str, Any]:
+    """Reads a consolidated Sedan+Hiace xlsx into the same shape combine_fts_transfer_matrix
+    returns: {"routes": [...], "skipped": [...], "format_error": str|None}.
+
+    Expected columns (order-insensitive, case-insensitive): From, To, plus any column whose
+    header contains "sedan" (→ sedan_price) and any column containing "hiace" that does NOT
+    also contain "surcharge" (→ hiace_price).  A surcharge column is ignored — it's computed
+    from sedan/hiace prices.
+    """
+    try:
+        import openpyxl
+    except ImportError:
+        return {"routes": [], "skipped": [], "format_error": "openpyxl not installed"}
+
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    except Exception as e:
+        return {"routes": [], "skipped": [], "format_error": f"Cannot open xlsx: {e}"}
+
+    ws = wb.active
+    if ws is None:
+        wb.close()
+        return {"routes": [], "skipped": [], "format_error": "No active sheet"}
+
+    rows_iter = ws.iter_rows(values_only=True)
+    header_raw = next(rows_iter, None)
+    if header_raw is None:
+        wb.close()
+        return {"routes": [], "skipped": [], "format_error": "Empty sheet"}
+
+    header = [str(h or "").strip().lower() for h in header_raw]
+    from_idx = to_idx = sedan_idx = hiace_idx = None
+    for i, h in enumerate(header):
+        if h in ("from", "origin"):
+            from_idx = i
+        elif h in ("to", "destination"):
+            to_idx = i
+        elif "sedan" in h and "surcharge" not in h:
+            sedan_idx = i
+        elif "hiace" in h and "surcharge" not in h:
+            hiace_idx = i
+
+    if from_idx is None or to_idx is None:
+        wb.close()
+        return {"routes": [], "skipped": [], "format_error": "Missing From/To columns"}
+    if sedan_idx is None or hiace_idx is None:
+        wb.close()
+        return {"routes": [], "skipped": [], "format_error": "Missing Sedan or Hiace price column"}
+
+    routes: list = []
+    skipped: list = []
+    for row in rows_iter:
+        origin = str(row[from_idx] or "").strip() if from_idx < len(row) else ""
+        dest = str(row[to_idx] or "").strip() if to_idx < len(row) else ""
+        if not origin or not dest:
+            continue
+        sedan_raw = row[sedan_idx] if sedan_idx < len(row) else None
+        hiace_raw = row[hiace_idx] if hiace_idx < len(row) else None
+        sedan_price = _xlsx_cell_to_price(sedan_raw)
+        hiace_price = _xlsx_cell_to_price(hiace_raw)
+        if sedan_price is not None and hiace_price is not None:
+            routes.append({"departure_name": origin, "arrival_name": dest,
+                           "sedan_price": sedan_price, "hiace_price": hiace_price})
+        else:
+            skipped.append({"departure_name": origin, "arrival_name": dest,
+                            "reason": "missing_price",
+                            "sedan_kind": "priced" if sedan_price is not None else "blank",
+                            "hiace_kind": "priced" if hiace_price is not None else "blank"})
+    wb.close()
+    if not routes:
+        return {"routes": [], "skipped": skipped,
+                "format_error": "No valid price rows found in the consolidated sheet"}
+    return {"routes": routes, "skipped": skipped, "format_error": None}
+
+
+def _xlsx_cell_to_price(val) -> Optional[float]:
+    """Converts an xlsx cell value to a float price, or None if unparseable."""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if val > 0 else None
+    s = str(val).strip().lstrip("$").replace(",", "").strip()
+    if not s or s == "—" or s.lower() == "train":
+        return None
+    try:
+        f = float(s)
+        return f if f > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def combine_fts_transfer_matrix(sedan_csv_path: str, hiace_csv_path: str) -> Dict[str, Any]:
     """Reads both matrices and pairs every (origin, destination) cell across them. Returns:
         {"routes": [...one dict per city pair with a usable price in BOTH files...],
