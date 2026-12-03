@@ -2700,6 +2700,13 @@ def rewrite_route_description_for_new_direction(
         client = _get_anthropic_client()
         raw_response, _stop_reason = _stream_claude_message(client, model, 1024, system_prompt, user_content)
         rewritten = raw_response.strip()
+        if rewritten and rewritten != plain_text.strip():
+            print(f"[info] AI description rewrite succeeded "
+                  f"(old_dep={old_departure_name!r}, old_arr={old_arrival_name!r}, "
+                  f"new_dep={new_departure_name!r}, new_arr={new_arrival_name!r})")
+        else:
+            print(f"[warn] AI description rewrite returned unchanged text "
+                  f"(old_dep={old_departure_name!r}, old_arr={old_arrival_name!r})")
         return rewritten or plain_text
     except Exception as e:
         print(f"[warn] rewrite_route_description_for_new_direction failed: {e}")
