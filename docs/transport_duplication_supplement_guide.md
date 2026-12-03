@@ -97,7 +97,8 @@ Supplements shown as editable: per-pax transports show `adult_supplement`, `chil
 | Base bracket | The option with `prices = []` (no supplement entries) is the base. It costs exactly `vehiclePrice` or `baseAdultPrice`. |
 | Supplement field | Always `adultPriceSupplement`, even for per-vehicle transports. No separate vehicle-delta field exists in TC's schema. |
 | Option code uniqueness | A new transport must have option codes that don't exist on any other live transport. Reusing a code causes TC to upsert the wrong option. The pair+time flow appends `X{last6ofNewId}` to enforce this. |
-| POST does NOT carry prices | TC ignores `prices[]` in the POST body — it creates the option shell only. A follow-up PUT on the same option (code identified inside the payload body) is REQUIRED to write the supplement. Without the PUT the supplement is silently 0. |
+| POST + prices: per-pax | `pricePerPax=true`: TC **does** persist `prices[]` on POST. A follow-up PUT would reset to 0 — do NOT PUT. |
+| POST + prices: per-vehicle | `pricePerPax=false`: TC **ignores** `prices[]` on POST, creates a 0 supplement entry. A follow-up PUT is **required** to write the real supplement. |
 | startDate/endDate required | A price entry with no `startDate`/`endDate` is rejected on write. If the document provides no dates, copy from the parent's own `startDate`/`endDate`. |
 | Children/infant supplements | For per-vehicle transports, only `adultPriceSupplement` is meaningful. `childrenPriceSupplement` and `infantPriceSupplement` are set to 0. |
 
