@@ -554,13 +554,17 @@ def render_price_refresh_flow(client, preselected_kind=None):
     with acol1:
         if st.button("✅ Accept all (higher prices only)", key="pr_accept_all", use_container_width=True):
             for p in proposals:
-                if p["status"] == "changed" and not _has_cheaper_price(p):
-                    p["accepted"] = True
+                want = p["status"] == "changed" and not _has_cheaper_price(p)
+                p["accepted"] = want
+                ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
+                st.session_state[ck] = want
             st.rerun()
     with acol2:
         if st.button("Clear all", key="pr_clear_all"):
             for p in proposals:
                 p["accepted"] = False
+                ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
+                st.session_state[ck] = False
             st.rerun()
 
     for p in changed:
@@ -1295,12 +1299,17 @@ def render_ticket_price_refresh_flow(client):
     with acol1:
         if st.button("✅ Accept all", key="tpr_accept_all", use_container_width=True):
             for p in proposals:
-                p["accepted"] = p["status"] == "changed"
+                want = p["status"] == "changed"
+                p["accepted"] = want
+                ck = f"tpr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
+                st.session_state[ck] = want
             st.rerun()
     with acol2:
         if st.button("Clear all", key="tpr_clear_all"):
             for p in proposals:
                 p["accepted"] = False
+                ck = f"tpr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
+                st.session_state[ck] = False
             st.rerun()
 
     for p in changed:
