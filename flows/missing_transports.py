@@ -63,10 +63,31 @@ def render_missing_transports_flow(client):
     _render_missing_transports_body(client, supplier_id)
 
 
+def _render_transport_inspector(client, supplier_id):
+    """Non-destructive diagnostic: fetch and show the COMPLETE raw API response for a transport
+    (parent + every option) without creating anything. Lets us see exactly which field holds a
+    supplement when the TC admin UI and the API GET disagree."""
+    with st.expander("🔬 Inspect a transport's raw API data (no transport created)"):
+        tid = st.text_input("Transport code/id (e.g. TRANSPORT-418742)", key="mtp_inspect_id")
+        if st.button("Inspect", key="mtp_inspect_btn") and tid.strip():
+            with st.spinner(f"Fetching {tid} ..."):
+                parent = client.get_transport(supplier_id, tid.strip())
+            if isinstance(parent, dict) and "error" in parent:
+                st.error(f"Couldn't fetch parent: {parent.get('message', parent)}")
+                return
+            st.write("**Parent transport record:**")
+            st.json(parent)
+            for code in (parent.get("optionCodes") or []):
+                opt = client.get_transport_option(supplier_id, parent.get("id", tid.strip()), code)
+                st.write(f"**Option `{code}`:**")
+                st.json(opt)
+
+
 def _render_missing_transports_body(client, supplier_id):
     """Everything after the supplier is already known - split out so the combined Transport create
     screen can share ONE supplier pick with the manual duplicate-by-id flow instead of rendering
     two separate pickers. See render_missing_transports_flow's own docstring."""
+    _render_transport_inspector(client, supplier_id)
     if st.button("🔍 Scan this supplier for missing transports", type="primary", key="mtp_scan"):
         with st.spinner(f"Reading every Transport for supplier {supplier_id}..."):
             result = client.get_transports(supplier_id)
