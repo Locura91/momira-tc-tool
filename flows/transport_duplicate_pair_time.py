@@ -183,6 +183,12 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
             failed_options.append(f"{orig_code}: POST {opt_result.get('message', opt_result)}")
             continue
         created_codes.append(new_code)
+        # TC does not persist prices[] from the POST body — shell only. A follow-up PUT
+        # (option identified by code inside the payload) writes the supplement entries.
+        if opt.get("prices"):
+            put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
+            if isinstance(put_result, dict) and "error" in put_result:
+                failed_options.append(f"{orig_code}: supplement PUT {put_result.get('message', put_result)}")
 
     # --- Step 3: PUT parent with new times + link options + activate ---
     update_payload = copy.deepcopy(source)

@@ -707,8 +707,18 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
         opt_result = client.create_transport_option(supplier_id, new_id, opt)
         if isinstance(opt_result, dict) and "error" in opt_result:
             failed_options.append((opt.get("code"), opt_result))
-        else:
-            created_codes.append(opt.get("code"))
+            continue
+        created_codes.append(opt.get("code"))
+        # TC does not persist prices[] from the POST body — it creates the option shell only.
+        # A follow-up PUT on the same option (identified by code inside the payload) writes
+        # the supplement entries so they are not silently zeroed on the new transport.
+        if opt.get("prices"):
+            put_payload = dict(opt)
+            put_payload_result = client.update_transport_option(supplier_id, new_id, put_payload)
+            if isinstance(put_payload_result, dict) and "error" in put_payload_result:
+                failed_options.append((opt.get("code"),
+                                       {"supplement_put_failed": put_payload_result.get("message",
+                                                                                        str(put_payload_result))}))
 
     if created_codes:
         link_payload = dict(payload)
