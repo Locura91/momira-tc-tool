@@ -120,10 +120,9 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     2. POST each option (exact copy from source — prices included)
     3. PUT parent (link options, set new times, activate)
 
-    TC may not persist prices[] from the POST body for all transport types.
-    A follow-up PUT is always required for any option that has prices — this applies
-    to both per-pax (pricePerPax=true) and per-vehicle (pricePerPax=false) transports.
-    The supplement field is adultPriceSupplement in both cases."""
+    TC persists prices[] (including adultPriceSupplement) from the POST body for both
+    per-pax and per-vehicle transports. POST-only is sufficient — a follow-up PUT to
+    the same option URL resets prices to 0 and must NOT be used."""
     transport_id = source.get("id")
     if transport_id:
         full = client.get_transport(supplier_id, transport_id)
@@ -184,13 +183,6 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
             failed_options.append(f"{orig_code}: POST {opt_result.get('message', opt_result)}")
             continue
         created_codes.append(new_code)
-        # TC may not persist prices[] from the POST body for all transport types.
-        # A follow-up PUT writes adultPriceSupplement explicitly. This applies to
-        # both per-pax and per-vehicle transports — same field, same behaviour.
-        if opt.get("prices"):
-            put_result = client.update_transport_option(supplier_id, new_id, opt_payload)
-            if isinstance(put_result, dict) and "error" in put_result:
-                failed_options.append(f"{orig_code}: supplement PUT {put_result.get('message', put_result)}")
 
     # --- Step 3: PUT parent with new times + link options + activate ---
     update_payload = copy.deepcopy(source)
