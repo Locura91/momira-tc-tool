@@ -156,20 +156,33 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
                 "detail": "created but no id returned"}
 
     # --- Step 2: POST each option (creates shell) ---
+    # CRITICAL (confirmed 2026-12-03): the option 'code' MUST be regenerated to be unique.
+    # The source transport is still live with its own option codes, and a pair+time batch
+    # creates several new transports that all deepcopy the SAME source codes. POSTing an
+    # option whose code already exists (on the source, or on a sibling just created in this
+    # batch) makes TC link/upsert against that existing option instead of creating a fresh
+    # priced one — so the supplement/prices come through as 0. The missing-reverse flow never
+    # hit this because build_transport_option_swap_payload regenerates the code every time.
+    # The code is purely cosmetic (matching never relies on it — see
+    # transport_matcher.match_bracket_to_existing_option), so a unique suffix is always safe.
+    id_tail = "".join(ch for ch in str(new_id) if ch.isdigit())[-6:] or "0"
     created_codes = []
     failed_options = []
     for opt in source_options:
         opt_payload = copy.deepcopy(opt)
         opt_payload["active"] = True
+        orig_code = opt.get("code") or "OPT"
+        new_code = f"{orig_code}X{id_tail}"
+        opt_payload["code"] = new_code
         try:
             opt_result = client.create_transport_option(supplier_id, new_id, opt_payload)
         except Exception as e:
-            failed_options.append(f"{opt.get('code')}: POST {e}")
+            failed_options.append(f"{orig_code}: POST {e}")
             continue
         if isinstance(opt_result, dict) and "error" in opt_result:
-            failed_options.append(f"{opt.get('code')}: POST {opt_result.get('message', opt_result)}")
+            failed_options.append(f"{orig_code}: POST {opt_result.get('message', opt_result)}")
             continue
-        created_codes.append(opt.get("code"))
+        created_codes.append(new_code)
 
     # --- Step 3: PUT parent with new times + link options + activate ---
     update_payload = copy.deepcopy(source)
