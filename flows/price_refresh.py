@@ -400,10 +400,16 @@ def render_price_refresh_flow(client, preselected_kind=None):
                         st.warning(f"No routes match the selected cities — "
                                    f"checking all {_before} route(s) instead.")
                         filtered = routes
-                # Base modality is auto-detected per route by _current_base_option (the
-                # option with zero supplement). No global modality/base picker needed —
-                # routes can have different numbers of modalities (product owner, 2026-11-17).
-                if _pr_read_and_build(filtered, raw_text, fts_csv_tmp_paths, hint, None):
+                # When reading from an FTS matrix (CSV or consolidated xlsx), force
+                # Sedan (1-3 pax) as the base bracket — confirmed pricing rule.
+                # Auto-detection from live TC data gets it wrong when the live
+                # option structure is inverted or ambiguous.
+                fts_base = None
+                if fts_csv_tmp_paths:
+                    from fts_transfer_matrix import FTS_SEDAN_BRACKET
+                    fts_base = FTS_SEDAN_BRACKET
+                if _pr_read_and_build(filtered, raw_text, fts_csv_tmp_paths, hint, None,
+                                      base_bracket=fts_base):
                     st.rerun()
 
     proposals = st.session_state.get("pr_proposals")
