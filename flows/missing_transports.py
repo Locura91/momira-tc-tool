@@ -190,6 +190,12 @@ def _render_missing_transports_body(client, supplier_id):
             for c in result["created"]:
                 st.write(f"- {c['name']}: {c['route']}"
                         + (f" (new id: {c['new_id']})" if c.get("new_id") else ""))
+                for sr in (c.get("supplement_report") or []):
+                    sent = sr.get("sent") or []
+                    stored = sr.get("stored") or []
+                    if sent or stored:
+                        ok = "✅" if sent == stored and any(sent) else "⚠️"
+                        st.caption(f"   {ok} option {sr.get('code')}: sent supplement={sent} → TC stored={stored}")
         if result["partial"]:
             st.warning(f"⚠️ {len(result['partial'])} transport(s) published with issues - check "
                       "Travel Compositor directly:")

@@ -706,12 +706,24 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
 
     failed_options = []
     created_codes = []
+    supplement_report = []
     for opt in duplicated_options:
+        src_supps = [p.get("adultPriceSupplement") for p in (opt.get("prices") or [])]
         opt_result = client.create_transport_option(supplier_id, new_id, opt)
         if isinstance(opt_result, dict) and "error" in opt_result:
             failed_options.append((opt.get("code"), opt_result))
             continue
         created_codes.append(opt.get("code"))
+        # Re-fetch what TC actually stored so we can see if POST carried the supplement.
+        stored = client.get_transport_option(supplier_id, new_id, opt.get("code"))
+        stored_supps = []
+        if isinstance(stored, dict) and "error" not in stored:
+            stored_supps = [p.get("adultPriceSupplement") for p in (stored.get("prices") or [])]
+        supplement_report.append({
+            "code": opt.get("code"),
+            "sent": src_supps,
+            "stored": stored_supps,
+        })
 
     if created_codes:
         link_payload = dict(payload)
@@ -736,7 +748,9 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     transport_matcher.remember_transport_id(supplier_id, new_dep_name, new_arr_name, new_id)
     if failed_options:
         return {"status": "partial", "name": label, "new_id": new_id, "route": route_label,
+                "supplement_report": supplement_report,
                 "detail": f"{len(failed_options)} of {len(duplicated_options)} occupancy "
                           f"bracket(s) failed to publish: " +
                           ", ".join(code or "?" for code, _err in failed_options)}
-    return {"status": "created", "name": label, "new_id": new_id, "route": route_label, "detail": ""}
+    return {"status": "created", "name": label, "new_id": new_id, "route": route_label,
+            "supplement_report": supplement_report, "detail": ""}
