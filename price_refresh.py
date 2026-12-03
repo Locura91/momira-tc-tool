@@ -1935,6 +1935,12 @@ def build_proposals(routes: List[Dict[str, Any]],
                             unchanged += 1
                             any_reported = True
                             continue
+                        print(f"[diag] supplement change: route={route.get('name')}, "
+                              f"option={option.get('code')} ({option['min_pax']}-{option['max_pax']}), "
+                              f"base_ref={base_reference}, doc_price={period['price']}, "
+                              f"old_total={old_total}, existing_entry={'found' if existing_entry else 'NONE'}, "
+                              f"raw_prices_count={len((option.get('raw') or {}).get('prices') or [])}, "
+                              f"period=({period['start_date']}, {period['end_date']})")
                         changes.append({"code": option["code"], "min_pax": option["min_pax"],
                                         "max_pax": option["max_pax"],
                                         "old": old_total if old_total is not None else option["unit_price"],
