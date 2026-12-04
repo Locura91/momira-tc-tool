@@ -93,6 +93,17 @@ MATCHING A ROUTE TO A ROW - this is the part that goes wrong:
   This applies to ALL airports worldwide — if you recognize an airport name or IATA code, map it to its city.
   Similarly, "Bangkok Hotel" or "Phuket Hotel" means that city. A route "Bangkok to Pattaya" matches a row
   that says "Suvarnabhumi Airport to Pattaya" or "BKK - Pattaya Hotel".
+- SPELLING AND TRANSLITERATION VARIANTS ARE THE SAME PLACE. Place names are often spelled several
+  ways across a route list and a document (transliteration, abbreviation, an added/dropped "As"/"Al"
+  prefix, a trailing vowel). Match by the place they denote, not the exact letters: e.g. "Sifah" =
+  "Sifawy" = "As Sifah", "Al Sawadi" = "As Sawadi", "Jebel Akhdar" = "Jabal Akhdar". If a route's
+  place clearly appears inside a row's destination list (even spelled differently), that is the row.
+- NEVER MATCH A ROUTE TO A FRAGMENT / UNNAMED ROW. Extraction sometimes splits a long destination
+  name across lines, leaving a stray tail on its own row — e.g. a lone "versa" (the tail of "... or
+  vice-versa") or "Rotana)" (the tail of "...(... Rotana)"). Such a row is NOT a real destination;
+  it is the continuation of the fully-named row next to it. Do not treat a fragment as a place and
+  never match a route to it. Always match to the row whose cell actually NAMES the place. If the only
+  candidate is a fragment, set "confidence": "low" and explain in "note" rather than using its price.
 - A section heading tells you where a block of rows departs from: rows under "Transfer Fees Marsa Allam"
   are Marsa Alam departures even where the cell shows only an airport code.
 - A route may be the REVERSE of the row. Rate sheets are usually priced "per way" and list one direction
@@ -1803,6 +1814,13 @@ def build_proposals(routes: List[Dict[str, Any]],
                 elif per_pax and option["unit_price"] > 0 and _child_old > 0:
                     _child_new = round_up_currency(_child_old * new_price / option["unit_price"])
                     _child_source = "scaled"
+                elif not per_pax:
+                    # Per-vehicle: the vehicle price covers everyone in the car, so a child price
+                    # is not needed and the document never states one. Leave the existing child
+                    # price untouched (same as the infant branch below) rather than setting
+                    # child = adult, which only produced noise like "child 0.0 -> 54.0".
+                    _child_new = _child_old
+                    _child_source = "untouched (per vehicle)"
                 else:
                     _child_new = round_up_currency(new_price)
                     _child_source = "default (same as adult)"
