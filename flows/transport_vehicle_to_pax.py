@@ -50,6 +50,14 @@ def _option_key(transport_id: str, opt_code: str) -> str:
     return f"vtop_vp_{transport_id}_{opt_code}"
 
 
+def _minp_key(transport_id: str, opt_code: str) -> str:
+    return f"vtop_minp_{transport_id}_{opt_code}"
+
+
+def _maxp_key(transport_id: str, opt_code: str) -> str:
+    return f"vtop_maxp_{transport_id}_{opt_code}"
+
+
 def _selected_key(transport_id: str) -> str:
     return f"vtop_sel_{transport_id}"
 
@@ -141,8 +149,12 @@ def _compute_preview(
     global_max_pax = 0
     opt_meta = []
     for opt in options:
-        min_p = opt.get("minPassengers") or 1
-        max_p = opt.get("maxPassengers") or 1
+        min_p = int(st.session_state.get(_minp_key(transport_id, opt.get("code", "")),
+                                          opt.get("minPassengers") or 1))
+        max_p = int(st.session_state.get(_maxp_key(transport_id, opt.get("code", "")),
+                                          opt.get("maxPassengers") or 1))
+        min_p = max(1, min_p)
+        max_p = max(min_p, max_p)
         global_max_pax = max(global_max_pax, max_p)
         key = _option_key(transport_id, opt.get("code", ""))
         vp = st.session_state.get(key, parent.get("vehiclePrice") or 0.0)
@@ -378,20 +390,32 @@ def render_transport_vehicle_to_pax_flow(client):
             cols_header = st.columns([2, 2, 1, 1, 2])
             cols_header[0].markdown("**Code**")
             cols_header[1].markdown("**Name / type**")
-            cols_header[2].markdown("**Min pax**")
-            cols_header[3].markdown("**Max pax**")
-            cols_header[4].markdown(f"**Vehicle price ({currency})**")
+            cols_header[2].markdown("**Min pax** *(editable)*")
+            cols_header[3].markdown("**Max pax** *(editable)*")
+            cols_header[4].markdown(f"**Vehicle price ({currency})** *(editable)*")
 
             for opt in options:
                 ocode = opt.get("code", "")
                 okey = _option_key(tid, ocode)
+                mk = _minp_key(tid, ocode)
+                xk = _maxp_key(tid, ocode)
                 if okey not in st.session_state:
                     st.session_state[okey] = float(parent_vp)
+                if mk not in st.session_state:
+                    st.session_state[mk] = int(opt.get("minPassengers") or 1)
+                if xk not in st.session_state:
+                    st.session_state[xk] = int(opt.get("maxPassengers") or 1)
                 ocols = st.columns([2, 2, 1, 1, 2])
                 ocols[0].code(ocode)
                 ocols[1].caption(opt.get("cabinClassType") or "")
-                ocols[2].write(str(opt.get("minPassengers") or 1))
-                ocols[3].write(str(opt.get("maxPassengers") or 1))
+                ocols[2].number_input(
+                    "min pax", min_value=1, max_value=9, step=1,
+                    key=mk, label_visibility="collapsed",
+                )
+                ocols[3].number_input(
+                    "max pax", min_value=1, max_value=9, step=1,
+                    key=xk, label_visibility="collapsed",
+                )
                 ocols[4].number_input(
                     "vehicle price", min_value=0.0, step=1.0,
                     key=okey, label_visibility="collapsed",
