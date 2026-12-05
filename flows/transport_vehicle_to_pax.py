@@ -62,45 +62,85 @@ def _selected_key(transport_id: str) -> str:
     return f"vtop_sel_{transport_id}"
 
 
+def _extmax_key(transport_id: str) -> str:
+    """Session-state key for user-chosen extended global max pax (beyond current modalities)."""
+    return f"vtop_ext_{transport_id}"
+
+
+def _child_disc_key(transport_id: str) -> str:
+    """Session-state key for child discount % (0 = child pays adult price)."""
+    return f"vtop_cdisc_{transport_id}"
+
+
 def _build_pax_modalities(
     vehicle_prices_by_n: Dict[int, float],
-    max_pax: int,
+    original_max_pax: int,
     date_start: str,
     date_end: str,
     cabin_class: str = _CABIN_DEFAULT,
-) -> Tuple[List[Dict[str, Any]], float]:
+    extended_max_pax: int = 0,
+    child_discount_pct: float = 0.0,
+) -> Tuple[List[Dict[str, Any]], float, float]:
     """
-    Returns (list_of_option_payloads, base_adult_price).
-    base_adult_price = cheapest per-person price (at max_pax).
-    Each option covers exactly one pax count (minPassengers=maxPassengers=N).
-    supplement = per_person_N − base_adult_price (always ≥ 0).
-    Child supplement matches adult supplement (child pays adult rate).
-    """
-    if max_pax <= 0:
-        return [], 0.0
+    Returns (list_of_option_payloads, base_adult_price, base_child_price).
 
-    # Cheapest per-person: vehicle price that covers max_pax divided by max_pax.
-    base_vp = vehicle_prices_by_n.get(max_pax, 0.0)
-    base_per_person = _ceil_price(base_vp / max_pax) if max_pax > 0 else 0.0
+    original_max_pax: highest pax count covered by existing modalities (single-vehicle).
+    extended_max_pax: if > original_max_pax, generates extra modalities using wrap-around
+      (second-vehicle) pricing. E.g. original=4, extended=8:
+        PAX5 cost = vehicle_price_for_4 + vehicle_price_for_1  (4 in car1, 1 in car2)
+        PAX6 cost = vehicle_price_for_4 + vehicle_price_for_2
+        ... and so on. Prices "wrap around" with the same vehicle price table.
+
+    child_discount_pct: 0–100. child price = adult price × (1 − discount/100).
+      0 means child pays the same as adult (default).
+
+    supplement = per_person_N − base_adult_price (always ≥ 0).
+    base_adult_price = cheapest per-person rate = ceil(vehicle_price_at_max / max).
+    """
+    max_pax = max(original_max_pax, extended_max_pax) if extended_max_pax > 0 else original_max_pax
+    if max_pax <= 0:
+        return [], 0.0, 0.0
+
+    child_factor = max(0.0, 1.0 - child_discount_pct / 100.0)
+
+    def _total_cost_for_n(n: int) -> float:
+        """Vehicle cost to transport exactly n passengers (may need 2 cars)."""
+        if n <= original_max_pax:
+            return vehicle_prices_by_n.get(n, vehicle_prices_by_n.get(original_max_pax, 0.0))
+        # Need a second car. Fill first car to original_max_pax, second carries remainder.
+        remainder = n - original_max_pax
+        car1 = vehicle_prices_by_n.get(original_max_pax, 0.0)
+        car2 = vehicle_prices_by_n.get(remainder, vehicle_prices_by_n.get(1, 0.0))
+        return car1 + car2
+
+    # Base = cheapest per-person = at max_pax (most people sharing cost).
+    base_total = _total_cost_for_n(max_pax)
+    base_per_person = _ceil_price(base_total / max_pax) if max_pax > 0 else 0.0
+    base_child_price = _ceil_price(base_per_person * child_factor)
 
     options = []
     for n in range(1, max_pax + 1):
-        vp = vehicle_prices_by_n.get(n, base_vp)
-        per_person_n = _ceil_price(vp / n) if n > 0 else vp
-        supplement = max(0.0, per_person_n - base_per_person)
-        options.append({
+        total_cost = _total_cost_for_n(n)
+        per_person_n = _ceil_price(total_cost / n) if n > 0 else total_cost
+        adult_supp = max(0.0, per_person_n - base_per_person)
+        child_per_person = _ceil_price(per_person_n * child_factor)
+        child_supp = max(0.0, child_per_person - base_child_price)
+        entry: Dict[str, Any] = {
             "code": f"PAX{n}",
             "cabinClassType": cabin_class,
             "minPassengers": n,
             "maxPassengers": n,
             "prices": [{
-                "adultPriceSupplement": supplement,
-                "childrenPriceSupplement": supplement,
+                "adultPriceSupplement": adult_supp,
+                "childrenPriceSupplement": child_supp,
                 "startDate": date_start,
                 "endDate": date_end,
             }],
-        })
-    return options, base_per_person
+        }
+        if n > original_max_pax:
+            entry["_second_vehicle"] = True  # UI hint only, stripped before POST
+        options.append(entry)
+    return options, base_per_person, base_child_price
 
 
 def _resolve_dates(option: Dict, parent: Dict) -> Tuple[str, str]:
@@ -190,8 +230,14 @@ def _compute_preview(
 
     cabin = opt_meta[0]["cabin_class"] if opt_meta else _CABIN_DEFAULT
 
-    new_options, base_adult_price = _build_pax_modalities(
-        vehicle_prices_by_n, global_max_pax, date_start, date_end, cabin
+    extended_max = int(st.session_state.get(_extmax_key(transport_id), global_max_pax))
+    extended_max = max(extended_max, global_max_pax)
+    child_disc = float(st.session_state.get(_child_disc_key(transport_id), 0.0))
+
+    new_options, base_adult_price, base_child_price = _build_pax_modalities(
+        vehicle_prices_by_n, global_max_pax, date_start, date_end, cabin,
+        extended_max_pax=extended_max,
+        child_discount_pct=child_disc,
     )
 
     return {
@@ -201,7 +247,9 @@ def _compute_preview(
         "opt_meta": opt_meta,
         "new_options": new_options,
         "base_adult_price": base_adult_price,
+        "base_child_price": base_child_price,
         "global_max_pax": global_max_pax,
+        "extended_max_pax": extended_max,
         "currency": parent.get("currency") or "",
     }
 
@@ -230,7 +278,9 @@ def _execute_conversion(
     created_codes = []
     failed = []
     for opt in new_options:
-        res = client.create_transport_option(supplier_id, tid, opt)
+        # Strip UI-only hint before POSTing
+        post_opt = {k: v for k, v in opt.items() if not k.startswith("_")}
+        res = client.create_transport_option(supplier_id, tid, post_opt)
         if isinstance(res, dict) and "error" in res:
             failed.append((opt["code"], res.get("message", str(res))))
         else:
@@ -249,6 +299,7 @@ def _execute_conversion(
     parent_payload = {k: v for k, v in parent.items() if k not in ("optionCodes",)}
     parent_payload["pricePerPax"] = True
     parent_payload["baseAdultPrice"] = base_adult_price
+    parent_payload["baseChildrenPrice"] = preview.get("base_child_price", base_adult_price)
     parent_payload["vehiclePrice"] = 0.0  # clear the vehicle price — now per-pax
     parent_payload["optionCodes"] = created_codes
 
@@ -421,26 +472,67 @@ def render_transport_vehicle_to_pax_flow(client):
                     key=okey, label_visibility="collapsed",
                 )
 
+            # Extended max pax + child discount controls
+            orig_max = max((opt.get("maxPassengers") or 1) for opt in options) if options else 1
+            ek = _extmax_key(tid)
+            ck = _child_disc_key(tid)
+            st.session_state.setdefault(ek, orig_max)
+            st.session_state.setdefault(ck, 0.0)
+            ext_col, disc_col = st.columns(2)
+            with ext_col:
+                st.number_input(
+                    f"Extend max pax to (TC max 9; current modalities go to {orig_max})",
+                    min_value=orig_max, max_value=9, step=1, key=ek,
+                    help=(
+                        f"Set above {orig_max} to generate extra modalities for larger groups. "
+                        f"Pax {orig_max+1}–9 are priced as 2 vehicles: "
+                        f"first car at max ({orig_max} pax) + second car for the remainder."
+                    ),
+                )
+            with disc_col:
+                st.number_input(
+                    "Child discount % (0 = same price as adult)",
+                    min_value=0.0, max_value=100.0, step=5.0, key=ck,
+                    help="e.g. 50 means child pays 50% of the adult per-person price.",
+                )
+
             # Live preview
             preview = _compute_preview(tid, parent, options)
             new_opts = preview["new_options"]
             base = preview["base_adult_price"]
-            max_pax = preview["global_max_pax"]
+            base_child = preview["base_child_price"]
+            orig_max_p = preview["global_max_pax"]
+            ext_max_p = preview["extended_max_pax"]
+            ccy = preview["currency"]
 
-            st.markdown(f"**Preview — {len(new_opts)} new per-pax modalities (base adult price: {currency} {base:.0f})**")
+            st.markdown(
+                f"**Preview — {len(new_opts)} new per-pax modalities**  \n"
+                f"Base adult price: **{ccy} {base:.0f}**"
+                + (f"  ·  Base child price: **{ccy} {base_child:.0f}**" if base_child != base else "  ·  Child = adult price")
+            )
             if new_opts:
                 rows_data = []
                 for no in new_opts:
                     supp = no["prices"][0]["adultPriceSupplement"] if no.get("prices") else 0
+                    c_supp = no["prices"][0]["childrenPriceSupplement"] if no.get("prices") else 0
                     per_person = base + supp
+                    child_pp = base_child + c_supp
+                    second_veh = no.get("_second_vehicle", False)
                     rows_data.append({
                         "Code": no["code"],
-                        "Min=Max pax": no["minPassengers"],
-                        f"Per-person total ({currency})": per_person,
-                        f"Base adult price ({currency})": base,
-                        f"Adult supplement ({currency})": supp,
+                        "Pax": no["minPassengers"],
+                        "2nd vehicle": "✓" if second_veh else "",
+                        f"Adult total ({ccy})": f"{per_person:.0f}",
+                        f"Adult supplement ({ccy})": f"{supp:.0f}",
+                        f"Child total ({ccy})": f"{child_pp:.0f}",
+                        f"Child supplement ({ccy})": f"{c_supp:.0f}",
                     })
                 st.dataframe(rows_data, use_container_width=True, hide_index=True)
+                if ext_max_p > orig_max_p:
+                    st.caption(
+                        f"ℹ️ Pax {orig_max_p + 1}–{ext_max_p} use second-vehicle pricing "
+                        f"(car 1 = {orig_max_p} pax at full vehicle rate, car 2 = remainder)."
+                    )
 
             sel_key = _selected_key(tid)
             st.session_state.setdefault(sel_key, False)
