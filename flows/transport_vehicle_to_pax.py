@@ -104,10 +104,10 @@ def _build_pax_modalities(
     def _total_cost(n: int) -> float:
         if n <= original_max_pax:
             return vehicle_prices_by_n.get(n, vehicle_prices_by_n.get(original_max_pax, 0.0))
-        remainder = n - original_max_pax
+        # Second vehicle always costs the full vehicle price — the company charges per vehicle,
+        # not per person in car2. Example: vehicle=1200, PAX6 = (1200+1200)/6 = 400.
         car1 = vehicle_prices_by_n.get(original_max_pax, 0.0)
-        car2 = vehicle_prices_by_n.get(remainder, vehicle_prices_by_n.get(1, 0.0))
-        return car1 + car2
+        return car1 + car1
 
     base_per_person = _ceil_price(_total_cost(max_pax) / max_pax) if max_pax > 0 else 0.0
     base_child = _ceil_price(base_per_person * child_factor)
