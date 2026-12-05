@@ -642,6 +642,15 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     else:
                         st.markdown(f"{c['min_pax']}–{c['max_pax']} pax{_period_label}: {c['old']} → "
                                    f":red[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}{_new_period_label}")
+                    # Per-person breakdown for per-vehicle transports: show ceil(vehiclePrice/N)
+                    # for each pax count so the operator can see what each passenger pays.
+                    if c.get("per_person_info"):
+                        _ppi = c["per_person_info"]
+                        _pp_parts = [f"{n} pax→**{v:.0f}**" for n, v in sorted(_ppi.items())]
+                        st.caption(
+                            f"💡 Per person at new price: {',  '.join(_pp_parts)} {_ccy}  "
+                            "*(use the Vehicle→Pax converter to convert pricing structure)*"
+                        )
                     # Child price line — shown when present on the change (transport vehicle changes).
                     if c.get("child_old") is not None or c.get("child_new") is not None:
                         _co = c.get("child_old", 0.0)

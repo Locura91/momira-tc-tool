@@ -762,6 +762,7 @@ from flows.image_bulk import render_image_bulk_flow
 from flexible_schedule_audit import render_flexible_schedule_audit
 from flows.transport_segment_model_clear import render_transport_segment_model_clear
 from flows.transport_type_bulk_change import render_transport_type_bulk_change_flow
+from flows.transport_vehicle_to_pax import render_transport_vehicle_to_pax_flow
 
 
 
@@ -1268,6 +1269,7 @@ INVENTORY_AUDIT_CHOICE = "Inventory audit"
 FLEXIBLE_SCHEDULE_AUDIT_CHOICE = "Flexible schedule audit"
 TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE = "Clear Transport segment Model field"
 TRANSPORT_TYPE_BULK_CHANGE_CHOICE = "Bulk change transport type"
+TRANSPORT_VEHICLE_TO_PAX_CHOICE = "Rewrite Transport: per-vehicle → per-pax modalities"
 PRICE_AUDIT_CHOICE = "Price audit"
 # CONFIRMED PRODUCT-OWNER REQUEST (2026-10-18): merge the two separate image-bulk entry points
 # into one "Bulk-change images" destination under the new Update tool, with Transfer/Transport
@@ -1641,6 +1643,15 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         st.rerun()
     st.caption("Change transport type (e.g. VAN → CAR) for many transports of one supplier at once.")
 
+    if st.button(TRANSPORT_VEHICLE_TO_PAX_CHOICE, key="bulk_choice_vtop", use_container_width=True):
+        st.session_state.bulk_action = TRANSPORT_VEHICLE_TO_PAX_CHOICE
+        st.rerun()
+    st.caption(
+        "Convert per-vehicle transports to per-pax: creates one modality per passenger count "
+        "(1 pax, 2 pax, … N pax) with correct per-person prices and supplements. "
+        "Required because TC cannot persist per-vehicle supplements via the API."
+    )
+
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE and \
@@ -1670,6 +1681,8 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         render_transport_segment_model_clear(client)
     elif _bulk == TRANSPORT_TYPE_BULK_CHANGE_CHOICE:
         render_transport_type_bulk_change_flow(client)
+    elif _bulk == TRANSPORT_VEHICLE_TO_PAX_CHOICE:
+        render_transport_vehicle_to_pax_flow(client)
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE:

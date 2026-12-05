@@ -1908,6 +1908,18 @@ def build_proposals(routes: List[Dict[str, Any]],
                         if not adult_changed and not child_changed:
                             unchanged += 1
                             continue
+                        # For per-vehicle transports, add informational per-person prices for each
+                        # pax count in this modality's range (ceil(vehiclePrice/N)).  Displayed
+                        # in the UI so the operator can see what each passenger actually pays.
+                        # Structural conversion (creating PAX1..PAXmax modalities) uses the
+                        # separate "Rewrite Transport: per-vehicle → per-pax" bulk tool.
+                        _per_person_info = None
+                        if not per_pax and option["max_pax"] > 0:
+                            import math as _math
+                            _per_person_info = {
+                                n: float(_math.ceil(new_price / n))
+                                for n in range(option["min_pax"], option["max_pax"] + 1)
+                            }
                         changes.append({"code": option["code"], "min_pax": option["min_pax"],
                                         "max_pax": option["max_pax"], "old": option["unit_price"],
                                         "new": new_price, "name": option.get("name", ""),
@@ -1915,7 +1927,8 @@ def build_proposals(routes: List[Dict[str, Any]],
                                         "start_date": None, "end_date": None,
                                         "child_old": _child_old, "child_new": _child_new,
                                         "child_source": _child_source,
-                                        "infant_old": _infant_old})
+                                        "infant_old": _infant_old,
+                                        "per_person_info": _per_person_info})
                         continue
                     # A non-vehicle (supplement) bracket - every SEASON the document states for
                     # it, each written to its own period (product owner, 2026-09-11: "Hiace had
