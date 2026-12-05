@@ -579,6 +579,29 @@ def render_price_refresh_flow(client, preselected_kind=None):
                                         key=f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}")
         with cols[1]:
             st.markdown(head)
+            # If this is a per-pax transport where every modality is a single-pax bracket
+            # (minPax=maxPax=N — the structure created by the Vehicle→Pax converter), show a
+            # small note: the document may only cover PAX1–4; PAX5+ use two-vehicle pricing
+            # and must be recalculated with the converter when the base vehicle price changes.
+            _route_opts = route.get("options") or []
+            _is_converted = (
+                route.get("price_per_pax", True)
+                and len(_route_opts) >= 2
+                and all(o.get("min_pax") == o.get("max_pax") for o in _route_opts)
+            )
+            if _is_converted:
+                _orig_max = max((o.get("max_pax") or 1) for o in _route_opts)
+                _doc_opts = p.get("changes") or []
+                _missing_high = any(
+                    (o.get("max_pax") or 1) > len(_doc_opts) and o.get("min_pax") == o.get("max_pax")
+                    for o in _route_opts
+                )
+                if _missing_high or _orig_max > 4:
+                    st.caption(
+                        f"ℹ️ Per-pax transport (PAX1–{_orig_max}). "
+                        "If the tariff only lists 1–4 pax, re-run the **Vehicle→Pax converter** "
+                        "with the new vehicle price to recalculate PAX5+ (second-vehicle pricing)."
+                    )
             # CONFIRMED REAL GAP (product owner): the AI's read price used to be take-it-or-
             # leave-it - a low-confidence or wrong read (like a bundled route with two
             # different underlying prices) had no way to be corrected other than rejecting the
