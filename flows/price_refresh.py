@@ -776,11 +776,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                                  f"{_base_price or _full} | {_supp} | {_name} | {_status} |")
             if _rows:
                 if _is_per_vehicle:
-                    st.caption(
-                        "ℹ️ **Per-vehicle transport** — Full price column shows the document price "
-                        "per vehicle type. Apply is blocked (TC supplement API limitation). "
-                        "Use **Rewrite Transport: per-vehicle → per-pax** to convert, then re-run the audit."
-                    )
+                    st.caption("⚠️ Price per vehicle")
                 if _is_transfer:
                     st.markdown(
                         f"\n| Occupancy | Adult | Child | Infant | Modality | Status |\n"
