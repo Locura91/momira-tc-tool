@@ -168,11 +168,14 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     id_tail = "".join(ch for ch in str(new_id) if ch.isdigit())[-6:] or "0"
     created_codes = []
     failed_options = []
-    for opt in source_options:
+    for idx, opt in enumerate(source_options):
         opt_payload = copy.deepcopy(opt)
         opt_payload["active"] = True
         orig_code = opt.get("code") or "OPT"
-        new_code = f"{orig_code}X{id_tail}"
+        # Always index-based: source options can share the same code string (e.g. all named
+        # "Vehicle only. No Guide included."), which would produce identical new_codes and
+        # cause TC to reject every POST after the first with "already exists".
+        new_code = f"OPT{idx + 1}X{id_tail}"
         opt_payload["code"] = new_code
         try:
             opt_result = client.create_transport_option(supplier_id, new_id, opt_payload)
