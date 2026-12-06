@@ -880,21 +880,16 @@ def _cancellation_ranges_from_tiers(tiers):
     if not cleaned:
         return None
 
-    # CONFIRMED STANDING RULE (product owner, 2026-08-24, updated 2026-12-01):
-    # Nothing is refundable within 30 days of departure. ALL tiers with days <= 30
-    # collapse into a single entry: (30 days, 0% refund). Tiers with days > 30 are
-    # kept as stated in the document, except that any 100%-refund tier must be at
-    # least 31 days out (floor: push days < 31 up to 31 for 100%-refund tiers).
-    within_30 = [(d, r) for d, r in cleaned if d <= _MIN_FULL_REFUND_NOTICE_DAYS]
-    above_30 = [(d, r) for d, r in cleaned if d > _MIN_FULL_REFUND_NOTICE_DAYS]
-
+    # CONFIRMED STANDING RULE (product owner, 2026-08-24, updated 2026-12-01, 2026-12-06):
+    # Full-refund (100%) tiers with days < 30 are pushed up to day 30 (no full
+    # refund within 30 days). Partial-refund tiers below 30 are kept as stated.
+    # Tiers at day 30 or above are kept as stated.
     merged_by_day = {}
-    # All within-30-day tiers → single 0%-refund entry at day 30
-    if within_30:
-        merged_by_day[_MIN_FULL_REFUND_NOTICE_DAYS] = 0.0
-    for days, refund_pct in above_30:
-        # Floor: a 100%-refund tier must be at least 31 days out
-        effective_days = max(days, _MIN_FULL_REFUND_NOTICE_DAYS + 1) if refund_pct >= 100.0 else days
+    for days, refund_pct in cleaned:
+        if days < _MIN_FULL_REFUND_NOTICE_DAYS and refund_pct >= 100.0:
+            effective_days = _MIN_FULL_REFUND_NOTICE_DAYS
+        else:
+            effective_days = days
         merged_by_day[effective_days] = max(refund_pct, merged_by_day.get(effective_days, -1.0))
 
     cleaned = sorted(merged_by_day.items(), key=lambda pair: pair[0], reverse=True)
