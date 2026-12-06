@@ -106,8 +106,24 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
         if isinstance(parent, dict) and "error" in parent:
             st.error(f"❌ Couldn't fetch {transport_id}: {parent.get('message', parent)}")
             return None, None
+        raw_codes = parent.get("optionCodes") or []
+        unique_codes = list(dict.fromkeys(raw_codes))
+        if len(unique_codes) < len(raw_codes):
+            dup_examples = sorted(set(c for c in raw_codes if raw_codes.count(c) > 1))
+            st.error(
+                f"⛔ **Cannot duplicate — {transport_id} has duplicate option codes.**\n\n"
+                f"This transport has {len(raw_codes)} modalities but only "
+                f"{len(unique_codes)} unique code(s). "
+                f"TC's API can only address options by their code string, so the duplicate "
+                f"modalities cannot be fetched or copied individually. Duplicating would "
+                f"create wrong modalities (all identical to whichever TC returns first).\n\n"
+                f"Duplicate code(s): {', '.join(repr(c) for c in dup_examples[:3])}\n\n"
+                f"**Fix:** Open this transport in TC admin → Modality tab → give each "
+                f"modality a unique Code, then come back here to duplicate."
+            )
+            return None, None
         options = []
-        for opt_code in (parent.get("optionCodes") or []):
+        for opt_code in unique_codes:
             opt = client.get_transport_option(supplier_id, transport_id, opt_code)
             if isinstance(opt, dict) and "error" not in opt:
                 options.append(opt)

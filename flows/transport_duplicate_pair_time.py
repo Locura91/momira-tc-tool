@@ -129,9 +129,30 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
         if isinstance(full, dict) and "error" not in full:
             source = full
 
-    # Fetch all source options with their prices
+    # Fetch all source options with their prices.
+    # CRITICAL: TC GET /transport/{id}/{code} returns only ONE option per code string.
+    # If the source has multiple options sharing the same code (TC admin shows them all as
+    # e.g. "Vehicle only. No Guide included."), fetching by code returns the same option
+    # every time — we'd create N identical modalities instead of the N distinct ones.
+    # Detect this upfront and refuse to duplicate rather than silently create wrong data.
+    raw_codes = source.get("optionCodes") or []
+    unique_codes = list(dict.fromkeys(raw_codes))  # deduplicate, preserve order
+    if len(unique_codes) < len(raw_codes):
+        dup_examples = sorted(set(c for c in raw_codes if raw_codes.count(c) > 1))
+        return {
+            "status": "failed", "label": label, "new_id": None,
+            "detail": (
+                f"Source transport has {len(raw_codes)} modalities but only "
+                f"{len(unique_codes)} unique option code(s) — TC cannot address the "
+                f"duplicates individually via its API (duplicate code(s): "
+                f"{', '.join(repr(c) for c in dup_examples[:3])}). "
+                f"Fix: open the source transport in TC admin, give each modality a "
+                f"unique Code, then re-run."
+            ),
+        }
+
     source_options = []
-    for opt_code in (source.get("optionCodes") or []):
+    for opt_code in unique_codes:
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
             source_options.append(copy.deepcopy(opt))
