@@ -109,6 +109,23 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
             return None, None
         raw_codes = parent.get("optionCodes") or []
         unique_codes = list(dict.fromkeys(raw_codes))
+
+        # Block if the source has duplicate option codes — the TC API only returns one option
+        # per code, so we cannot retrieve the other modalities and would create wrong copies.
+        if len(unique_codes) < len(raw_codes):
+            dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
+            st.error(
+                f"⛔ **Cannot duplicate — source transport {transport_id} has "
+                f"{len(raw_codes)} modalities but only {len(unique_codes)} unique option "
+                f"code(s).**\n\n"
+                f"Duplicate codes: **{', '.join(dup_codes)}**\n\n"
+                f"The TC API can only retrieve one modality per code, so the other modalities "
+                f"cannot be fetched and would be created as wrong copies.\n\n"
+                f"**Fix:** Go to TC admin → open this transport → Modality tab → give each "
+                f"modality a unique **Code** (the Name can stay the same). Then retry."
+            )
+            return None, None
+
         options = []
         for opt_code in unique_codes:
             resp = client.get_transport_option(supplier_id, transport_id, opt_code)
@@ -122,10 +139,6 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
                 st.warning(f"⚠️ Couldn't fetch occupancy bracket {opt_code} of {transport_id} - "
                           f"it won't be duplicated onto the new Transport; add it manually "
                           f"afterward if it's genuinely needed.")
-        # Pad with copies if TC returned fewer options than the raw optionCodes count
-        expected = len(raw_codes)
-        while len(options) < expected and options:
-            options.append(copy.deepcopy(options[0]))
     return parent, options
 
 

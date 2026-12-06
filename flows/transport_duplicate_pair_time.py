@@ -130,14 +130,25 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
             source = full
 
     # Fetch all source options with their prices.
-    # When multiple options share the same code string (TC admin shows them all as e.g.
-    # "Vehicle only. No Guide included."), we deduplicate the codes list and fetch each
-    # unique code once. TC may return a LIST of all options sharing that code — we handle
-    # both dict (single) and list (multiple) responses. If TC only returns one option per
-    # code and there are duplicates, we still create as many options as the raw list had,
-    # but using only the data we could get (the user is warned via the detail field).
     raw_codes = source.get("optionCodes") or []
     unique_codes = list(dict.fromkeys(raw_codes))
+
+    # Block if the source has duplicate option codes — the TC API only returns one option
+    # per code, so we cannot retrieve the other modalities and would create wrong copies.
+    if len(unique_codes) < len(raw_codes):
+        dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
+        return {
+            "status": "failed",
+            "label": label,
+            "detail": (
+                f"⛔ Cannot duplicate — source transport {transport_id} has "
+                f"{len(raw_codes)} modalities but only {len(unique_codes)} unique option "
+                f"code(s). Duplicate codes: {', '.join(dup_codes)}. "
+                f"Go to TC admin → Modality tab for this transport and give each modality "
+                f"a unique Code (the Name can stay the same). Then retry."
+            ),
+        }
+
     source_options = []
     for opt_code in unique_codes:
         resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
@@ -148,13 +159,6 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
                     source_options.append(copy.deepcopy(item))
         elif isinstance(resp, dict) and "error" not in resp:
             source_options.append(copy.deepcopy(resp))
-
-    # If TC only returned one option but the parent lists more (all with the same code),
-    # pad source_options with copies so we still create the right count of modalities.
-    # Each copy gets its own unique code but same price/name as the one we could fetch.
-    expected = len(raw_codes)
-    while len(source_options) < expected and source_options:
-        source_options.append(copy.deepcopy(source_options[0]))
 
     # --- Step 1: POST parent as exact duplicate (original times, inactive) ---
     create_payload = copy.deepcopy(source)
