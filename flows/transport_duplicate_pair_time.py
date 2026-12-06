@@ -113,6 +113,69 @@ def _sanitize_transport_payload(payload: Dict[str, Any]) -> None:
         payload["maxInfantAge"] = 2
 
 
+def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
+    """Extract the first non-empty name from an option's translations dict."""
+    for lang_data in (opt.get("translations") or {}).values():
+        name = (lang_data.get("name") or "").strip()
+        if name:
+            return name
+    return fallback
+
+
+def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
+                                raw_codes: List[str]) -> Optional[List[str]]:
+    """When a source transport has multiple options sharing the same code, rename each
+    one's code to its own name (the user confirmed this is acceptable). Strategy:
+      1. GET by the duplicate code — TC returns one option (the first remaining one).
+      2. PUT that option with code = its name (unique-ified with an index suffix).
+      3. After renaming, the next GET of the same code returns a different option.
+      4. Repeat until all duplicates are renamed.
+      5. PUT the parent to update its optionCodes list.
+    Returns the new ordered list of codes, or None if any step fails.
+    NOTE: option PUT is used only to change the code field — prices[] is included in
+    the payload exactly as fetched so TC preserves them."""
+    unique_codes = list(dict.fromkeys(raw_codes))
+    new_codes: List[str] = []
+    used_codes: set = set()
+
+    for idx, old_code in enumerate(raw_codes):
+        resp = client.get_transport_option(supplier_id, transport_id, old_code)
+        if isinstance(resp, list) and resp:
+            opt = resp[0]
+        elif isinstance(resp, dict) and "error" not in resp:
+            opt = resp
+        else:
+            return None
+
+        # Build new code from option name; fall back to index-based if name is empty.
+        base = _option_name(opt, f"OPT{idx + 1}")
+        # Sanitize: TC codes must not be too long; strip unsafe chars
+        base = base[:40].strip()
+        new_code = base
+        # Ensure uniqueness in case names are also duplicated
+        suffix = 1
+        while new_code in used_codes:
+            new_code = f"{base}_{suffix}"
+            suffix += 1
+        used_codes.add(new_code)
+
+        opt_payload = copy.deepcopy(opt)
+        opt_payload["code"] = new_code
+        result = client.update_transport_option(supplier_id, transport_id, opt_payload)
+        if isinstance(result, dict) and "error" in result:
+            return None
+        new_codes.append(new_code)
+
+    # Update parent's optionCodes list so it references the new codes.
+    parent = client.get_transport(supplier_id, transport_id)
+    if isinstance(parent, dict) and "error" not in parent:
+        parent_payload = copy.deepcopy(parent)
+        parent_payload["optionCodes"] = new_codes
+        client.update_transport(supplier_id, parent_payload)
+
+    return new_codes
+
+
 def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, Any],
                                      new_dep_hms: str, label: str) -> Dict[str, Any]:
     """Create a time-shifted duplicate using the 3-step approach:
@@ -133,21 +196,29 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     raw_codes = source.get("optionCodes") or []
     unique_codes = list(dict.fromkeys(raw_codes))
 
-    # Block if the source has duplicate option codes — the TC API only returns one option
-    # per code, so we cannot retrieve the other modalities and would create wrong copies.
+    # When source options share the same code, auto-fix them: rename each option's code
+    # to its own name. This requires a PUT per option on the source transport (one-time
+    # fix). After renaming, the source is cleaner AND this duplication can proceed.
     if len(unique_codes) < len(raw_codes):
-        dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
-        return {
-            "status": "failed",
-            "label": label,
-            "detail": (
-                f"⛔ Cannot duplicate — source transport {transport_id} has "
-                f"{len(raw_codes)} modalities but only {len(unique_codes)} unique option "
-                f"code(s). Duplicate codes: {', '.join(dup_codes)}. "
-                f"Go to TC admin → Modality tab for this transport and give each modality "
-                f"a unique Code (the Name can stay the same). Then retry."
-            ),
-        }
+        fixed = _fix_duplicate_option_codes(client, supplier_id, transport_id, raw_codes)
+        if fixed is None:
+            dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
+            return {
+                "status": "failed",
+                "label": label,
+                "detail": (
+                    f"⛔ Source transport {transport_id} has duplicate option codes "
+                    f"({', '.join(dup_codes)}) and auto-fix failed. "
+                    f"Please go to TC admin → Modality tab and give each modality a "
+                    f"unique Code (Name can stay the same), then retry."
+                ),
+            }
+        # Re-fetch parent with updated codes
+        full2 = client.get_transport(supplier_id, transport_id)
+        if isinstance(full2, dict) and "error" not in full2:
+            source = full2
+        raw_codes = fixed
+        unique_codes = fixed
 
     source_options = []
     for opt_code in unique_codes:

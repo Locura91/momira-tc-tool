@@ -37,6 +37,7 @@ transport_matcher.suggest_existing_transport_matches/resolve_transport_match are
 from this flow at all - finding the source is a single id-paste box, same as Transfer.
 """
 import copy
+from typing import Any, Dict, List, Optional
 import pandas as pd
 import streamlit as st
 
@@ -96,6 +97,57 @@ def _render_duplicate_transport_body(client, supplier_id):
     _render_review_and_publish(client, supplier_id)
 
 
+def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
+    for lang_data in (opt.get("translations") or {}).values():
+        name = (lang_data.get("name") or "").strip()
+        if name:
+            return name
+    return fallback
+
+
+def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
+                                raw_codes: List[str]) -> Optional[List[str]]:
+    """When a source transport has multiple options sharing the same code, rename each
+    one's code to its own name. Strategy: GET by duplicate code (TC returns one remaining
+    option), PUT with code = name, repeat — after renaming one, the next GET returns the
+    next option. Returns the new ordered code list or None on failure."""
+    new_codes: List[str] = []
+    used_codes: set = set()
+
+    for idx, old_code in enumerate(raw_codes):
+        resp = client.get_transport_option(supplier_id, transport_id, old_code)
+        if isinstance(resp, list) and resp:
+            opt = resp[0]
+        elif isinstance(resp, dict) and "error" not in resp:
+            opt = resp
+        else:
+            return None
+
+        base = _option_name(opt, f"OPT{idx + 1}")[:40].strip()
+        new_code = base
+        suffix = 1
+        while new_code in used_codes:
+            new_code = f"{base}_{suffix}"
+            suffix += 1
+        used_codes.add(new_code)
+
+        opt_payload = copy.deepcopy(opt)
+        opt_payload["code"] = new_code
+        result = client.update_transport_option(supplier_id, transport_id, opt_payload)
+        if isinstance(result, dict) and "error" in result:
+            return None
+        new_codes.append(new_code)
+
+    # Update parent's optionCodes list to reference the renamed codes.
+    parent = client.get_transport(supplier_id, transport_id)
+    if isinstance(parent, dict) and "error" not in parent:
+        parent_payload = copy.deepcopy(parent)
+        parent_payload["optionCodes"] = new_codes
+        client.update_transport(supplier_id, parent_payload)
+
+    return new_codes
+
+
 def _fetch_source_and_options(client, supplier_id, transport_id):
     """Fetches the parent record plus every one of its existing Options (iterating its own
     optionCodes list, exactly like flows/multi_transport.py's merge-on-update snapshot fetch) -
@@ -110,21 +162,31 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
         raw_codes = parent.get("optionCodes") or []
         unique_codes = list(dict.fromkeys(raw_codes))
 
-        # Block if the source has duplicate option codes — the TC API only returns one option
-        # per code, so we cannot retrieve the other modalities and would create wrong copies.
+        # When source options share a code, auto-rename each one to its own Name via PUT.
+        # This is a one-time fix on the source transport — afterwards codes are unique and
+        # all fetches work correctly. Runs transparently before the duplicate is created.
         if len(unique_codes) < len(raw_codes):
             dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
-            st.error(
-                f"⛔ **Cannot duplicate — source transport {transport_id} has "
-                f"{len(raw_codes)} modalities but only {len(unique_codes)} unique option "
-                f"code(s).**\n\n"
-                f"Duplicate codes: **{', '.join(dup_codes)}**\n\n"
-                f"The TC API can only retrieve one modality per code, so the other modalities "
-                f"cannot be fetched and would be created as wrong copies.\n\n"
-                f"**Fix:** Go to TC admin → open this transport → Modality tab → give each "
-                f"modality a unique **Code** (the Name can stay the same). Then retry."
+            st.info(
+                f"ℹ️ Source transport has {len(raw_codes)} modalities sharing "
+                f"{len(unique_codes)} code(s) ({', '.join(dup_codes)}). "
+                f"Auto-renaming codes to modality names before duplicating..."
             )
-            return None, None
+            fixed = _fix_duplicate_option_codes(client, supplier_id, transport_id, raw_codes)
+            if fixed is None:
+                st.error(
+                    f"⛔ **Auto-rename failed for {transport_id}.**\n\n"
+                    f"Please go to TC admin → Modality tab and manually give each modality "
+                    f"a unique Code (the Name can stay the same). Then retry."
+                )
+                return None, None
+            # Re-fetch parent with updated codes
+            parent = client.get_transport(supplier_id, transport_id)
+            if isinstance(parent, dict) and "error" in parent:
+                st.error(f"❌ Re-fetch after rename failed: {parent.get('message', parent)}")
+                return None, None
+            raw_codes = fixed
+            unique_codes = fixed
 
         options = []
         for opt_code in unique_codes:
