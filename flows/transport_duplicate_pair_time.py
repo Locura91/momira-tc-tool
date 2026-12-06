@@ -30,7 +30,8 @@ TOOL_VERSION = "2026-12-02-deploy"
 
 _PAGE_SIZE = 25
 _RESET_KEYS = ("dptime_pairs", "dptime_supplier_id", "dptime_added_times",
-               "dptime_pair_times", "dptime_result", "dptime_page", "dptime_tt_filter")
+               "dptime_pair_times", "dptime_result", "dptime_page", "dptime_tt_filter",
+               "dptime_modality_defs")
 
 
 def _parse_time(text: str) -> Optional[str]:
@@ -122,214 +123,78 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
     return fallback
 
 
-def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id: str,
-                                          raw_codes: List[str]) -> Tuple[Optional[List[Dict[str, Any]]], str]:
-    """Fix duplicate option codes by cycling through: GET → save data → DELETE → repeat.
-    Returns (list_of_recreated_options, log_text) or (None, log_text) on failure."""
-    import json as _json
-    log_lines: List[str] = []
-
-    unique_codes = list(dict.fromkeys(raw_codes))
-
-    # Clean up any RENAME_TEST options left over from previous diagnostic runs
-    for code in list(unique_codes):
-        if code.startswith("RENAME_TEST_"):
-            del_resp = client.delete_transport_option(supplier_id, transport_id, code)
-            log_lines.append(f"Cleanup RENAME_TEST '{code}': {str(del_resp)[:200]}")
-    # Re-fetch parent after cleanup
-    parent_check = client.get_transport(supplier_id, transport_id)
-    if isinstance(parent_check, dict) and "error" not in parent_check:
-        raw_codes = parent_check.get("optionCodes") or []
-        unique_codes = list(dict.fromkeys(raw_codes))
-    log_lines.append(f"After cleanup: {len(raw_codes)} codes, {len(unique_codes)} unique")
-
-    # Find the duplicate code (there might be only non-duplicates left after cleanup)
-    dup_code = None
-    for c in unique_codes:
-        if raw_codes.count(c) > 1:
-            dup_code = c
-            break
-    if dup_code is None:
-        log_lines.append("No duplicates found after cleanup — codes are already unique")
-        return ([], "\n".join(log_lines))
-
-    dup_count = raw_codes.count(dup_code)
-    log_lines.append(f"Duplicate code: '{dup_code}' x{dup_count}")
-
-    # Phase 1: Cycle through — GET, save, DELETE for each duplicate
-    captured_options: List[Dict[str, Any]] = []
-    for i in range(dup_count):
-        resp = client.get_transport_option(supplier_id, transport_id, dup_code)
-        if isinstance(resp, dict) and "error" not in resp:
-            name = _option_name(resp, "?")
-            log_lines.append(f"  GET #{i+1}: '{name}' minPax={resp.get('minPassengers')} "
-                           f"maxPax={resp.get('maxPassengers')} prices={len(resp.get('prices') or [])}")
-            captured_options.append(copy.deepcopy(resp))
-            # DELETE this option so the next GET returns a different one
-            del_result = client.delete_transport_option(supplier_id, transport_id, dup_code)
-            del_ok = not (isinstance(del_result, dict) and "error" in del_result)
-            log_lines.append(f"  DELETE #{i+1}: {'ok' if del_ok else 'FAILED'} — {str(del_result)[:200]}")
-            if not del_ok:
-                log_lines.append("  Restoring previously deleted options...")
-                for saved in captured_options[:-1]:
-                    client.create_transport_option(supplier_id, transport_id, saved)
-                return (None, "\n".join(log_lines))
-        else:
-            log_lines.append(f"  GET #{i+1}: FAILED — {str(resp)[:200]}")
-            break
-
-    log_lines.append(f"Captured {len(captured_options)} options total")
-    if not captured_options:
-        return (None, "\n".join(log_lines))
-
-    # Phase 2: Recreate all options with unique codes (name as code)
-    used_codes: set = set()
-    recreated: List[Dict[str, Any]] = []
-    for idx, opt in enumerate(captured_options):
-        name = _option_name(opt, f"OPT{idx + 1}")
-        base = name[:50].strip()
-        new_code = base
-        suffix = 1
-        while new_code in used_codes:
-            new_code = f"{base}_{suffix}"
-            suffix += 1
-        used_codes.add(new_code)
-
-        opt_payload = copy.deepcopy(opt)
-        opt_payload["code"] = new_code
-        result = client.create_transport_option(supplier_id, transport_id, opt_payload)
-        post_ok = isinstance(result, dict) and "error" not in result
-        log_lines.append(f"  POST '{new_code}': {'ok' if post_ok else 'FAILED'} — {str(result)[:200]}")
-        if post_ok:
-            recreated.append(result)
-        else:
-            log_lines.append("  Restoring all original options...")
-            for saved in captured_options:
-                client.create_transport_option(supplier_id, transport_id, saved)
-            return (None, "\n".join(log_lines))
-
-    # Phase 3: Collect final optionCodes
-    new_option_codes = [r.get("code") for r in recreated]
-    for code in raw_codes:
-        if code != dup_code and code not in new_option_codes:
-            new_option_codes.append(code)
-    log_lines.append(f"New optionCodes: {new_option_codes}")
-
-    # Phase 4: Update parent's optionCodes
-    parent = client.get_transport(supplier_id, transport_id)
-    if isinstance(parent, dict) and "error" not in parent:
-        parent_payload = copy.deepcopy(parent)
-        parent_payload["optionCodes"] = new_option_codes
-        _sanitize_transport_payload(parent_payload)
-        put_result = client.update_transport(supplier_id, parent_payload)
-        put_ok = isinstance(put_result, dict) and "error" not in put_result
-        log_lines.append(f"PUT parent: {'ok' if put_ok else 'FAILED'} — {str(put_result)[:200]}")
-
-    return (recreated, "\n".join(log_lines))
+def _detect_duplicate_codes(raw_codes: List[str]) -> Dict[str, int]:
+    """Return {code: count} for codes that appear more than once."""
+    from collections import Counter
+    counts = Counter(raw_codes)
+    return {c: n for c, n in counts.items() if n > 1}
 
 
-def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
-                                raw_codes: List[str]) -> Optional[List[str]]:
-    """When a source transport has multiple options sharing the same code, rename each
-    one's code to its own name (the user confirmed this is acceptable). Strategy:
-      1. GET by the duplicate code — TC returns one option (the first remaining one).
-      2. PUT that option with code = its name (unique-ified with an index suffix).
-      3. After renaming, the next GET of the same code returns a different option.
-      4. Repeat until all duplicates are renamed.
-      5. PUT the parent to update its optionCodes list.
-    Returns the new ordered list of codes, or None if any step fails.
-    NOTE: option PUT is used only to change the code field — prices[] is included in
-    the payload exactly as fetched so TC preserves them."""
-    unique_codes = list(dict.fromkeys(raw_codes))
-    new_codes: List[str] = []
-    used_codes: set = set()
-
-    for idx, old_code in enumerate(raw_codes):
-        resp = client.get_transport_option(supplier_id, transport_id, old_code)
-        if isinstance(resp, list) and resp:
-            opt = resp[0]
-        elif isinstance(resp, dict) and "error" not in resp:
-            opt = resp
-        else:
-            return None
-
-        # Build new code from option name; fall back to index-based if name is empty.
-        base = _option_name(opt, f"OPT{idx + 1}")
-        # Sanitize: TC codes must not be too long; strip unsafe chars
-        base = base[:40].strip()
-        new_code = base
-        # Ensure uniqueness in case names are also duplicated
-        suffix = 1
-        while new_code in used_codes:
-            new_code = f"{base}_{suffix}"
-            suffix += 1
-        used_codes.add(new_code)
-
-        opt_payload = copy.deepcopy(opt)
-        opt_payload["code"] = new_code
-        result = client.update_transport_option(supplier_id, transport_id, opt_payload)
-        if isinstance(result, dict) and "error" in result:
-            return None
-        new_codes.append(new_code)
-
-    # Update parent's optionCodes list so it references the new codes.
-    parent = client.get_transport(supplier_id, transport_id)
-    if isinstance(parent, dict) and "error" not in parent:
-        parent_payload = copy.deepcopy(parent)
-        parent_payload["optionCodes"] = new_codes
-        client.update_transport(supplier_id, parent_payload)
-
-    return new_codes
+def _build_options_from_modality_defs(
+    template_option: Dict[str, Any],
+    modality_defs: List[Dict[str, Any]],
+    id_tail: str,
+) -> List[Dict[str, Any]]:
+    """Build target option payloads from user-defined modality definitions.
+    Each def has: name, min_pax, max_pax. The template_option provides
+    the base prices/translations/structure."""
+    options = []
+    for idx, mdef in enumerate(modality_defs):
+        opt = copy.deepcopy(template_option)
+        new_code = f"OPT{idx + 1}X{id_tail}"
+        opt["code"] = new_code
+        opt["minPassengers"] = mdef.get("min_pax", 1)
+        opt["maxPassengers"] = mdef.get("max_pax", 1)
+        name = mdef.get("name", f"Modality {idx + 1}")
+        translations = opt.get("translations") or {}
+        for lang in translations:
+            translations[lang]["name"] = name
+        if not translations:
+            translations["EN"] = {"name": name}
+        opt["translations"] = translations
+        options.append(opt)
+    return options
 
 
 def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, Any],
-                                     new_dep_hms: str, label: str) -> Dict[str, Any]:
+                                     new_dep_hms: str, label: str,
+                                     modality_defs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Create a time-shifted duplicate using the 3-step approach:
     1. POST parent (inactive, no options)
     2. POST each option (exact copy from source — prices included)
     3. PUT parent (link options, set new times, activate)
 
-    TC persists prices[] (including adultPriceSupplement) from the POST body for both
-    per-pax and per-vehicle transports. POST-only is sufficient — a follow-up PUT to
-    the same option URL resets prices to 0 and must NOT be used."""
+    When modality_defs is provided (user-defined modality structure for transports
+    with duplicate option codes), we read ONE source option as template and create
+    target options with the user's name/pax definitions instead of copying source
+    options 1:1."""
     transport_id = source.get("id")
     if transport_id:
         full = client.get_transport(supplier_id, transport_id)
         if isinstance(full, dict) and "error" not in full:
             source = full
 
-    # Fetch all source options with their prices.
     raw_codes = source.get("optionCodes") or []
     unique_codes = list(dict.fromkeys(raw_codes))
+    has_dup_codes = len(unique_codes) < len(raw_codes)
 
-    # When source options share the same code, fix them: cycle through each one
-    # (GET → save data → DELETE), then recreate all with unique codes (name as code).
-    if len(unique_codes) < len(raw_codes):
-        fixed, fix_log = _fix_duplicate_codes_via_delete_cycle(
-            client, supplier_id, transport_id, raw_codes)
-        if fixed is None:
-            dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
-            return {
-                "status": "failed",
-                "label": label,
-                "detail": (
-                    f"⛔ Auto-fix failed for {transport_id} — could not rename "
-                    f"duplicate codes ({', '.join(dup_codes)}).\n\n"
-                    f"Log:\n```\n{fix_log}\n```"
-                ),
-            }
-        # Re-fetch parent with updated codes
-        full2 = client.get_transport(supplier_id, transport_id)
-        if isinstance(full2, dict) and "error" not in full2:
-            source = full2
-        raw_codes = source.get("optionCodes") or []
-        unique_codes = list(dict.fromkeys(raw_codes))
+    if has_dup_codes and not modality_defs:
+        dup_codes = _detect_duplicate_codes(raw_codes)
+        return {
+            "status": "failed",
+            "label": label,
+            "detail": (
+                f"⛔ {transport_id} has duplicate option codes "
+                f"({', '.join(f'{c} x{n}' for c, n in dup_codes.items())}). "
+                f"Please define the modality structure first."
+            ),
+        }
 
+    # Fetch source options
     source_options = []
     for opt_code in unique_codes:
         resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(resp, list):
-            # TC returned all options sharing this code as an array — use them all
             for item in resp:
                 if isinstance(item, dict) and "error" not in item:
                     source_options.append(copy.deepcopy(item))
@@ -355,37 +220,36 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
         return {"status": "failed", "label": label, "new_id": None,
                 "detail": "created but no id returned"}
 
-    # --- Step 2: POST each option (creates shell) ---
-    # CRITICAL (confirmed 2026-12-03): the option 'code' MUST be regenerated to be unique.
-    # The source transport is still live with its own option codes, and a pair+time batch
-    # creates several new transports that all deepcopy the SAME source codes. POSTing an
-    # option whose code already exists (on the source, or on a sibling just created in this
-    # batch) makes TC link/upsert against that existing option instead of creating a fresh
-    # priced one — so the supplement/prices come through as 0. The missing-reverse flow never
-    # hit this because build_transport_option_swap_payload regenerates the code every time.
-    # The code is purely cosmetic (matching never relies on it — see
-    # transport_matcher.match_bracket_to_existing_option), so a unique suffix is always safe.
+    # --- Step 2: POST each option ---
     id_tail = "".join(ch for ch in str(new_id) if ch.isdigit())[-6:] or "0"
+
+    # When modality_defs are provided (source has duplicate codes), build target
+    # options from the ONE readable source option + user-defined pax structure.
+    if modality_defs and source_options:
+        template = source_options[0]
+        options_to_post = _build_options_from_modality_defs(template, modality_defs, id_tail)
+    else:
+        options_to_post = []
+        for idx, opt in enumerate(source_options):
+            opt_payload = copy.deepcopy(opt)
+            new_code = f"OPT{idx + 1}X{id_tail}"
+            opt_payload["code"] = new_code
+            options_to_post.append(opt_payload)
+
     created_codes = []
     failed_options = []
-    for idx, opt in enumerate(source_options):
-        opt_payload = copy.deepcopy(opt)
+    for opt_payload in options_to_post:
         opt_payload["active"] = True
-        orig_code = opt.get("code") or "OPT"
-        # Always index-based: source options can share the same code string (e.g. all named
-        # "Vehicle only. No Guide included."), which would produce identical new_codes and
-        # cause TC to reject every POST after the first with "already exists".
-        new_code = f"OPT{idx + 1}X{id_tail}"
-        opt_payload["code"] = new_code
+        code = opt_payload.get("code", "?")
         try:
             opt_result = client.create_transport_option(supplier_id, new_id, opt_payload)
         except Exception as e:
-            failed_options.append(f"{orig_code}: POST {e}")
+            failed_options.append(f"{code}: POST {e}")
             continue
         if isinstance(opt_result, dict) and "error" in opt_result:
-            failed_options.append(f"{orig_code}: POST {opt_result.get('message', opt_result)}")
+            failed_options.append(f"{code}: POST {opt_result.get('message', opt_result)}")
             continue
-        created_codes.append(new_code)
+        created_codes.append(code)
 
     # --- Step 3: PUT parent with new times + link options + activate ---
     update_payload = copy.deepcopy(source)
@@ -454,6 +318,7 @@ def _render_scan(client, supplier_id):
         existing = result.get("transport", []) if isinstance(result, dict) else (result or [])
         with st.spinner("Finding matched pairs..."):
             pairs = transfer_gap_finder.find_paired_transports(existing, client, tt_filter)
+        dup_code_transports = {}  # tid -> {code: count}
         with st.spinner("Loading descriptions..."):
             for p in pairs:
                 for key in ("a", "b"):
@@ -466,6 +331,11 @@ def _render_scan(client, supplier_id):
                             name = full.get("name")
                             if name:
                                 p[key]["name"] = name
+                            raw = full.get("optionCodes") or []
+                            dups = _detect_duplicate_codes(raw)
+                            if dups:
+                                dup_code_transports[tid] = {"dups": dups, "total": len(raw)}
+        st.session_state.dptime_dup_transports = dup_code_transports
         st.session_state.dptime_pairs = [
             dict(p, accepted=False, index=i, widget_token=f"p{i}")
             for i, p in enumerate(pairs)
@@ -642,6 +512,72 @@ def _render_pair_selection_and_times(client, supplier_id):
 
             st.markdown("")  # spacing between pairs
 
+    # --- Modality definitions for transports with duplicate option codes ---
+    dup_transports = st.session_state.get("dptime_dup_transports") or {}
+    affected_tids = set()
+    for p in accepted:
+        for key in ("a", "b"):
+            tid = p[key].get("id")
+            if tid and tid in dup_transports:
+                affected_tids.add(tid)
+
+    modality_defs_all = st.session_state.get("dptime_modality_defs") or {}
+    if affected_tids:
+        st.markdown("---")
+        st.markdown("#### Define modalities (duplicate codes detected)")
+        st.warning(
+            "The following source transports have multiple modalities sharing the same "
+            "option code. The TC API can only read one — so we need you to define the "
+            "modality structure. The base prices will be copied from the readable modality; "
+            "you can adjust supplements in TC afterward."
+        )
+        for tid in sorted(affected_tids):
+            info = dup_transports[tid]
+            dup_summary = ", ".join(f"'{c}' x{n}" for c, n in info["dups"].items())
+            st.markdown(f"**{tid}** — {info['total']} modalities, duplicates: {dup_summary}")
+
+            existing_defs = modality_defs_all.get(tid) or []
+            num_key = f"dptime_num_mod_{tid}"
+            default_num = len(existing_defs) if existing_defs else info["total"]
+            num_mods = st.number_input(
+                f"Number of modalities for {tid}",
+                min_value=1, max_value=20, value=default_num,
+                key=num_key)
+
+            defs_for_tid = []
+            for i in range(int(num_mods)):
+                cols = st.columns([3, 1, 1])
+                prev = existing_defs[i] if i < len(existing_defs) else {}
+                with cols[0]:
+                    name = st.text_input(
+                        f"Name", value=prev.get("name", ""),
+                        placeholder="e.g. No Guide. 1 Pax",
+                        key=f"dptime_mod_name_{tid}_{i}")
+                with cols[1]:
+                    min_p = st.number_input(
+                        "Min pax", min_value=1, max_value=99,
+                        value=prev.get("min_pax", 1),
+                        key=f"dptime_mod_min_{tid}_{i}")
+                with cols[2]:
+                    max_p = st.number_input(
+                        "Max pax", min_value=1, max_value=99,
+                        value=prev.get("max_pax", 1),
+                        key=f"dptime_mod_max_{tid}_{i}")
+                defs_for_tid.append({"name": name, "min_pax": int(min_p), "max_pax": int(max_p)})
+            modality_defs_all[tid] = defs_for_tid
+
+        if st.button("Save modality definitions", key="dptime_save_moddefs"):
+            st.session_state.dptime_modality_defs = modality_defs_all
+            st.rerun()
+
+    # Check if all affected transports have definitions
+    moddefs_complete = True
+    for tid in affected_tids:
+        defs = modality_defs_all.get(tid) or []
+        if not defs or any(not d.get("name") for d in defs):
+            moddefs_complete = False
+            break
+
     # --- Summary and publish ---
     pair_times = st.session_state.get("dptime_pair_times") or {}
     total_new = 0
@@ -653,13 +589,15 @@ def _render_pair_selection_and_times(client, supplier_id):
             total_new += len(t_list) * 2
             publishable.append((p, t_list))
 
-    can_publish = total_new > 0
+    can_publish = total_new > 0 and moddefs_complete
 
     if publishable:
         st.markdown("---")
         st.markdown("#### Summary")
         st.info(f"Will create **{total_new}** new transport(s) across "
                 f"{len(publishable)} pair(s)")
+        if affected_tids and not moddefs_complete:
+            st.error("Please fill in all modality names above before publishing.")
 
     st.markdown("---")
     if st.button(f"Publish — create {total_new} transport(s)", type="primary",
@@ -680,8 +618,11 @@ def _render_pair_selection_and_times(client, supplier_id):
                     bar.progress(min(step / max(total_new, 1), 1.0),
                                  text=f"Creating {label}...")
 
+                    tid = source.get("id")
+                    md = modality_defs_all.get(tid) if tid else None
                     outcome = _publish_time_shifted_transport(
-                        client, supplier_id, source, new_dep, label)
+                        client, supplier_id, source, new_dep, label,
+                        modality_defs=md)
                     results.append(outcome)
                     step += 1
 

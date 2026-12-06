@@ -105,23 +105,11 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
     return fallback
 
 
-def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id: str,
-                                          raw_codes: List[str]):
-    """Fix duplicate option codes by cycling: GET → save → DELETE → repeat, then
-    recreate all with unique codes (name as code). Returns (new_code_list, log) or (None, log)."""
-    from flows.transport_duplicate_pair_time import _fix_duplicate_codes_via_delete_cycle as _impl
-    result, log = _impl(client, supplier_id, transport_id, raw_codes)
-    if result is None:
-        return None, log
-    return [r.get("code") for r in result], log
-
-
 def _fetch_source_and_options(client, supplier_id, transport_id):
-    """Fetches the parent record plus every one of its existing Options (iterating its own
-    optionCodes list, exactly like flows/multi_transport.py's merge-on-update snapshot fetch) -
-    both are needed before build_transport_swap_payload/build_transport_option_swap_payload can
-    run. Returns (parent_dict, options_list) or (None, None) on a fetch error (already reported
-    to the user via st.error)."""
+    """Fetches the parent record plus every one of its existing Options.
+    Returns (parent_dict, options_list) or (None, None) on error.
+    When duplicate option codes are detected, warns the user but still returns
+    the options it CAN read (which may be fewer than the real modality count)."""
     with st.spinner(f"Fetching {transport_id} and its occupancy brackets..."):
         parent = client.get_transport(supplier_id, transport_id)
         if isinstance(parent, dict) and "error" in parent:
@@ -130,30 +118,17 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
         raw_codes = parent.get("optionCodes") or []
         unique_codes = list(dict.fromkeys(raw_codes))
 
-        # When source options share a code, auto-rename each one to its own Name via PUT.
-        # This is a one-time fix on the source transport — afterwards codes are unique and
-        # all fetches work correctly. Runs transparently before the duplicate is created.
         if len(unique_codes) < len(raw_codes):
-            dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
-            st.info(
-                f"ℹ️ Source transport has {len(raw_codes)} modalities sharing "
-                f"{len(unique_codes)} code(s) ({', '.join(dup_codes)}). "
-                f"Auto-fixing: cycling through each option (GET→save→DELETE→recreate with unique code)..."
+            from flows.transport_duplicate_pair_time import _detect_duplicate_codes
+            dups = _detect_duplicate_codes(raw_codes)
+            dup_summary = ", ".join(f"'{c}' x{n}" for c, n in dups.items())
+            st.warning(
+                f"⚠️ Source transport has {len(raw_codes)} modalities but only "
+                f"{len(unique_codes)} unique code(s) (duplicates: {dup_summary}). "
+                f"The TC API can only read one per code — the duplicate-and-swap flow "
+                f"will copy that one. Use **Duplicate pair with time shift** for full "
+                f"modality control."
             )
-            fixed, fix_log = _fix_duplicate_codes_via_delete_cycle(client, supplier_id, transport_id, raw_codes)
-            if fixed is None:
-                st.error(
-                    f"⛔ **Auto-rename failed for {transport_id}.**\n\n"
-                    f"Log:\n```\n{fix_log}\n```"
-                )
-                return None, None
-            # Re-fetch parent with updated codes
-            parent = client.get_transport(supplier_id, transport_id)
-            if isinstance(parent, dict) and "error" in parent:
-                st.error(f"❌ Re-fetch after rename failed: {parent.get('message', parent)}")
-                return None, None
-            raw_codes = fixed
-            unique_codes = fixed
 
         options = []
         for opt_code in unique_codes:
