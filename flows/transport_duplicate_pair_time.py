@@ -178,6 +178,7 @@ def _try_rename_option_codes(client, supplier_id: str, transport_id: str,
                     break
             parent_payload = copy.deepcopy(parent)
             parent_payload["optionCodes"] = new_parent_codes
+            _sanitize_transport_payload(parent_payload)
             put_parent = client.update_transport(supplier_id, parent_payload)
             parent_ok = isinstance(put_parent, dict) and "error" not in put_parent
             report["steps"].append({
