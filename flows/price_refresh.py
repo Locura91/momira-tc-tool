@@ -988,6 +988,25 @@ def render_price_refresh_flow(client, preselected_kind=None):
     accepted = [p for p in proposals if p.get("accepted") and p.get("changes")]
     date_fixes = st.session_state.get("pr_date_fixes") or []
     date_fix_end = st.session_state.get("pr_date_fix_end", _EXPECTED_END)
+
+    # Per-vehicle transports cannot be updated via the bulk price tool — the TC API supplement
+    # GET bug always returns 0 for all supplements, so the tool cannot read the real live prices
+    # and any "change" it proposes may be incorrect. Block apply and direct to the converter.
+    _per_vehicle_blocked = [p for p in accepted if not p["route"].get("price_per_pax", True)]
+    _accepted_ok = [p for p in accepted if p["route"].get("price_per_pax", True)]
+    if _per_vehicle_blocked:
+        st.error(
+            f"⛔ **{len(_per_vehicle_blocked)} transport(s) cannot be updated — per-vehicle pricing.**  \n"
+            "The TC API does not return correct supplement prices for per-vehicle transports "
+            "(supplements always read as 0), so the displayed 'old' prices are wrong and "
+            "applying changes would overwrite the real values with incorrect numbers.  \n"
+            "**Fix:** Use the **Rewrite Transport: per-vehicle → per-pax modalities** bulk tool "
+            "to convert these transports first. After conversion the price audit will work correctly."
+        )
+        for p in _per_vehicle_blocked:
+            st.caption(f"- {p['route'].get('name') or p['route'].get('id')}")
+        accepted = _accepted_ok
+
     if date_fixes:
         st.warning(f"This changes prices on **{len(accepted)} live {kind.lower()}(s)** and fixes "
                    f"**{len(date_fixes)} price supplement date(s)** for supplier {supplier_id}.")
