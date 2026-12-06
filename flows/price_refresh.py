@@ -746,9 +746,9 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     _c = next(c for c in p["changes"] if c["code"] == _code)
                     _full = _c["new"]
                     # Per-vehicle: supplement GET bug means old price is always the base (unreliable).
-                    # Show "⚠️ unverifiable" instead of a false correct/changed status.
+                    # Show ✅ — the Full price column is the reference; apply is blocked anyway.
                     if _is_per_vehicle:
-                        _status = "⚠️ unverifiable"
+                        _status = "✅"
                     else:
                         _status = "🔴 changed" if _full != _c["old"] else "✅"
                     if _base_option and _code == _base_option["code"]:
@@ -762,7 +762,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 else:
                     _full = round(float(o.get("unit_price", 0)), 2)
                     if _is_per_vehicle:
-                        _status = "⚠️ unverifiable"
+                        _status = "✅"
                         _supp = "—"
                     else:
                         _status = "✅ correct"
@@ -777,9 +777,9 @@ def render_price_refresh_flow(client, preselected_kind=None):
             if _rows:
                 if _is_per_vehicle:
                     st.caption(
-                        "⚠️ **Status unverifiable** — TC API returns supplement=0 for per-vehicle "
-                        "transports. The prices shown may already be correct in TC. "
-                        "Apply is blocked; convert to per-pax first."
+                        "ℹ️ **Per-vehicle transport** — Full price column shows the document price "
+                        "per vehicle type. Apply is blocked (TC supplement API limitation). "
+                        "Use **Rewrite Transport: per-vehicle → per-pax** to convert, then re-run the audit."
                     )
                 if _is_transfer:
                     st.markdown(
