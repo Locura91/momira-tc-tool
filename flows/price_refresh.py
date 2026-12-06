@@ -720,7 +720,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
             _all_options = [o for o in (route.get("options") or []) if not o.get("fetch_failed")]
             _changed_codes = {c["code"] for c in p["changes"]}
             _is_transfer = kind == price_refresh.KIND_TRANSFER
-            _is_per_vehicle = not route.get("price_per_pax", True)
+            _is_per_vehicle = (not route.get("price_per_pax", True)
+                               and len(route.get("options") or []) >= 2)
             _examples = price_refresh.supplement_calculation_examples(route, p["changes"]) if not _is_transfer else []
             _base_option = None
             _base_price = None
@@ -996,17 +997,19 @@ def render_price_refresh_flow(client, preselected_kind=None):
     date_fixes = st.session_state.get("pr_date_fixes") or []
     date_fix_end = st.session_state.get("pr_date_fix_end", _EXPECTED_END)
 
-    # Per-vehicle transports cannot be updated via the bulk price tool — the TC API supplement
-    # GET bug always returns 0 for all supplements, so the tool cannot read the real live prices
-    # and any "change" it proposes may be incorrect. Block apply and direct to the converter.
-    _per_vehicle_blocked = [p for p in accepted if not p["route"].get("price_per_pax", True)]
-    _accepted_ok = [p for p in accepted if p["route"].get("price_per_pax", True)]
+    # Per-vehicle transports with 2+ modalities cannot be updated — the TC supplement GET bug
+    # returns 0 for all supplements, so old prices are unreadable. Single-modality per-vehicle
+    # transports are fine: no supplements involved, only the base vehiclePrice changes.
+    def _pv_multi(p):
+        return (not p["route"].get("price_per_pax", True)
+                and len(p["route"].get("options") or []) >= 2)
+    _per_vehicle_blocked = [p for p in accepted if _pv_multi(p)]
+    _accepted_ok = [p for p in accepted if not _pv_multi(p)]
     if _per_vehicle_blocked:
         st.error(
-            f"⛔ **{len(_per_vehicle_blocked)} transport(s) cannot be updated — per-vehicle pricing.**  \n"
+            f"⛔ **{len(_per_vehicle_blocked)} transport(s) cannot be updated — per-vehicle pricing with multiple modalities.**  \n"
             "The TC API does not return correct supplement prices for per-vehicle transports "
-            "(supplements always read as 0), so the displayed 'old' prices are wrong and "
-            "applying changes would overwrite the real values with incorrect numbers.  \n"
+            "with multiple modalities (supplements always read as 0).  \n"
             "**Fix:** Use the **Rewrite Transport: per-vehicle → per-pax modalities** bulk tool "
             "to convert these transports first. After conversion the price audit will work correctly."
         )
