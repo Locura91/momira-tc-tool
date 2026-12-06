@@ -5499,6 +5499,7 @@ _ROUTE_NAME_DASH_RE = re.compile(
     r"^(?:one[- ]way\s+(?:transfer\s+|transport\s+)?|transfer\s+|transport\s+)?(?:from\s+)?(.+?)(?:\s+-\s*|\s*-\s+|\s*[–—]\s*)(.+?)\s*$",
     re.IGNORECASE)
 _TRAILING_HOTELS_RE = re.compile(r"\s+hotels?$", re.IGNORECASE)
+_TRAILING_PAREN_RE = re.compile(r"\s*\([^)]*\)\s*$")  # strip trailing "(Hotel to Hotel)", "(Hotel)" etc.
 
 
 def _parse_route_cities_from_name(name: str):
@@ -5523,11 +5524,15 @@ def _parse_route_cities_from_name(name: str):
     # out clean ("Malacca", "Mersing"); the caller still swaps them in the ORIGINAL text, so the
     # surrounding "**" stay exactly where they were.
     s = str(name).strip().strip("*").strip()
-    m = _ROUTE_NAME_RE.search(s)
+    # Strip trailing parenthetical suffixes like "(Hotel to Hotel)" or "(Hotel)" BEFORE running
+    # regexes — otherwise the " to " inside the parens is mistaken for the route separator and
+    # the city name ends up as "As Sifah (Hotel" with "Hotel)" as the destination.
+    s_clean = _TRAILING_PAREN_RE.sub("", s).strip()
+    m = _ROUTE_NAME_RE.search(s_clean)
     if not m:
-        m = _ROUTE_NAME_NO_FROM_RE.match(s)
+        m = _ROUTE_NAME_NO_FROM_RE.match(s_clean)
     if not m:
-        m = _ROUTE_NAME_DASH_RE.match(s)
+        m = _ROUTE_NAME_DASH_RE.match(s_clean)
     if not m:
         return None, None
     frm = _TRAILING_HOTELS_RE.sub("", m.group(1).strip()).strip().strip("*").strip()
