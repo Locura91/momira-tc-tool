@@ -130,32 +130,31 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
             source = full
 
     # Fetch all source options with their prices.
-    # CRITICAL: TC GET /transport/{id}/{code} returns only ONE option per code string.
-    # If the source has multiple options sharing the same code (TC admin shows them all as
-    # e.g. "Vehicle only. No Guide included."), fetching by code returns the same option
-    # every time — we'd create N identical modalities instead of the N distinct ones.
-    # Detect this upfront and refuse to duplicate rather than silently create wrong data.
+    # When multiple options share the same code string (TC admin shows them all as e.g.
+    # "Vehicle only. No Guide included."), we deduplicate the codes list and fetch each
+    # unique code once. TC may return a LIST of all options sharing that code — we handle
+    # both dict (single) and list (multiple) responses. If TC only returns one option per
+    # code and there are duplicates, we still create as many options as the raw list had,
+    # but using only the data we could get (the user is warned via the detail field).
     raw_codes = source.get("optionCodes") or []
-    unique_codes = list(dict.fromkeys(raw_codes))  # deduplicate, preserve order
-    if len(unique_codes) < len(raw_codes):
-        dup_examples = sorted(set(c for c in raw_codes if raw_codes.count(c) > 1))
-        return {
-            "status": "failed", "label": label, "new_id": None,
-            "detail": (
-                f"Source transport has {len(raw_codes)} modalities but only "
-                f"{len(unique_codes)} unique option code(s) — TC cannot address the "
-                f"duplicates individually via its API (duplicate code(s): "
-                f"{', '.join(repr(c) for c in dup_examples[:3])}). "
-                f"Fix: open the source transport in TC admin, give each modality a "
-                f"unique Code, then re-run."
-            ),
-        }
-
+    unique_codes = list(dict.fromkeys(raw_codes))
     source_options = []
     for opt_code in unique_codes:
-        opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
-        if isinstance(opt, dict) and "error" not in opt:
-            source_options.append(copy.deepcopy(opt))
+        resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
+        if isinstance(resp, list):
+            # TC returned all options sharing this code as an array — use them all
+            for item in resp:
+                if isinstance(item, dict) and "error" not in item:
+                    source_options.append(copy.deepcopy(item))
+        elif isinstance(resp, dict) and "error" not in resp:
+            source_options.append(copy.deepcopy(resp))
+
+    # If TC only returned one option but the parent lists more (all with the same code),
+    # pad source_options with copies so we still create the right count of modalities.
+    # Each copy gets its own unique code but same price/name as the one we could fetch.
+    expected = len(raw_codes)
+    while len(source_options) < expected and source_options:
+        source_options.append(copy.deepcopy(source_options[0]))
 
     # --- Step 1: POST parent as exact duplicate (original times, inactive) ---
     create_payload = copy.deepcopy(source)

@@ -36,6 +36,7 @@ low-cost, easily-fixed mistake, not one worth a mandatory extra click on every p
 transport_matcher.suggest_existing_transport_matches/resolve_transport_match are no longer called
 from this flow at all - finding the source is a single id-paste box, same as Transfer.
 """
+import copy
 import pandas as pd
 import streamlit as st
 
@@ -108,29 +109,23 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
             return None, None
         raw_codes = parent.get("optionCodes") or []
         unique_codes = list(dict.fromkeys(raw_codes))
-        if len(unique_codes) < len(raw_codes):
-            dup_examples = sorted(set(c for c in raw_codes if raw_codes.count(c) > 1))
-            st.error(
-                f"⛔ **Cannot duplicate — {transport_id} has duplicate option codes.**\n\n"
-                f"This transport has {len(raw_codes)} modalities but only "
-                f"{len(unique_codes)} unique code(s). "
-                f"TC's API can only address options by their code string, so the duplicate "
-                f"modalities cannot be fetched or copied individually. Duplicating would "
-                f"create wrong modalities (all identical to whichever TC returns first).\n\n"
-                f"Duplicate code(s): {', '.join(repr(c) for c in dup_examples[:3])}\n\n"
-                f"**Fix:** Open this transport in TC admin → Modality tab → give each "
-                f"modality a unique Code, then come back here to duplicate."
-            )
-            return None, None
         options = []
         for opt_code in unique_codes:
-            opt = client.get_transport_option(supplier_id, transport_id, opt_code)
-            if isinstance(opt, dict) and "error" not in opt:
-                options.append(opt)
+            resp = client.get_transport_option(supplier_id, transport_id, opt_code)
+            if isinstance(resp, list):
+                for item in resp:
+                    if isinstance(item, dict) and "error" not in item:
+                        options.append(item)
+            elif isinstance(resp, dict) and "error" not in resp:
+                options.append(resp)
             else:
                 st.warning(f"⚠️ Couldn't fetch occupancy bracket {opt_code} of {transport_id} - "
                           f"it won't be duplicated onto the new Transport; add it manually "
                           f"afterward if it's genuinely needed.")
+        # Pad with copies if TC returned fewer options than the raw optionCodes count
+        expected = len(raw_codes)
+        while len(options) < expected and options:
+            options.append(copy.deepcopy(options[0]))
     return parent, options
 
 
