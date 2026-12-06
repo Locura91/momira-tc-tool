@@ -1130,6 +1130,13 @@ class TravelCompositorAPI(TravelCompositorHTTPBase):
 
         return self._handle_response(res, ok_codes=(200, 201))
 
+    def delete_transport_option(self, supplier_id: str, transport_id: str, option_code: str) -> Dict[str, Any]:
+        """Executes DELETE /transport/{supplierId}/{transportId}/{optionCode} — removes one
+        occupancy-bracket option from a transport."""
+        url = f"{self.api_base_url}/transport/{supplier_id}/{transport_id}/{option_code}"
+        res = self._request("DELETE", url)
+        return self._handle_response(res, ok_codes=(200, 204))
+
     # ------------------------------------------------------------------
     # HOTEL UPLOADS
     # Confirmed against the real Swagger (Contract - Hotel) + 2 real GET

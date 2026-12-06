@@ -105,47 +105,15 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
     return fallback
 
 
-def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
-                                raw_codes: List[str]) -> Optional[List[str]]:
-    """When a source transport has multiple options sharing the same code, rename each
-    one's code to its own name. Strategy: GET by duplicate code (TC returns one remaining
-    option), PUT with code = name, repeat — after renaming one, the next GET returns the
-    next option. Returns the new ordered code list or None on failure."""
-    new_codes: List[str] = []
-    used_codes: set = set()
-
-    for idx, old_code in enumerate(raw_codes):
-        resp = client.get_transport_option(supplier_id, transport_id, old_code)
-        if isinstance(resp, list) and resp:
-            opt = resp[0]
-        elif isinstance(resp, dict) and "error" not in resp:
-            opt = resp
-        else:
-            return None
-
-        base = _option_name(opt, f"OPT{idx + 1}")[:40].strip()
-        new_code = base
-        suffix = 1
-        while new_code in used_codes:
-            new_code = f"{base}_{suffix}"
-            suffix += 1
-        used_codes.add(new_code)
-
-        opt_payload = copy.deepcopy(opt)
-        opt_payload["code"] = new_code
-        result = client.update_transport_option(supplier_id, transport_id, opt_payload)
-        if isinstance(result, dict) and "error" in result:
-            return None
-        new_codes.append(new_code)
-
-    # Update parent's optionCodes list to reference the renamed codes.
-    parent = client.get_transport(supplier_id, transport_id)
-    if isinstance(parent, dict) and "error" not in parent:
-        parent_payload = copy.deepcopy(parent)
-        parent_payload["optionCodes"] = new_codes
-        client.update_transport(supplier_id, parent_payload)
-
-    return new_codes
+def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id: str,
+                                          raw_codes: List[str]) -> Optional[List[str]]:
+    """Fix duplicate option codes by cycling: GET → save → DELETE → repeat, then
+    recreate all with unique codes (name as code). Returns new code list or None."""
+    from flows.transport_duplicate_pair_time import _fix_duplicate_codes_via_delete_cycle as _impl
+    result = _impl(client, supplier_id, transport_id, raw_codes)
+    if result is None:
+        return None
+    return [r.get("code") for r in result]
 
 
 def _fetch_source_and_options(client, supplier_id, transport_id):
@@ -170,9 +138,9 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
             st.info(
                 f"ℹ️ Source transport has {len(raw_codes)} modalities sharing "
                 f"{len(unique_codes)} code(s) ({', '.join(dup_codes)}). "
-                f"Auto-renaming codes to modality names before duplicating..."
+                f"Auto-fixing: cycling through each option (GET→save→DELETE→recreate with unique code)..."
             )
-            fixed = _fix_duplicate_option_codes(client, supplier_id, transport_id, raw_codes)
+            fixed = _fix_duplicate_codes_via_delete_cycle(client, supplier_id, transport_id, raw_codes)
             if fixed is None:
                 st.error(
                     f"⛔ **Auto-rename failed for {transport_id}.**\n\n"
