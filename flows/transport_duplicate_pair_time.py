@@ -122,6 +122,79 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
     return fallback
 
 
+def _diagnose_duplicate_options(client, supplier_id: str, transport_id: str,
+                                raw_codes: List[str]) -> Dict[str, Any]:
+    """Diagnostic: explore TC API responses for a transport with duplicate option codes.
+    Returns a dict describing what was found, to inform the right fix strategy."""
+    import json as _json
+    report: Dict[str, Any] = {"transport_id": transport_id, "raw_codes": raw_codes}
+
+    # 1. Full parent GET — check ALL keys, especially anything option-related
+    parent = client.get_transport(supplier_id, transport_id)
+    if isinstance(parent, dict):
+        report["parent_keys"] = sorted(parent.keys())
+        # Look for any field that might contain embedded option data
+        for key in parent:
+            val = parent[key]
+            if isinstance(val, list) and val and isinstance(val[0], dict):
+                # Found a list-of-dicts field — might be embedded options
+                report[f"parent_{key}_sample"] = val[0] if len(str(val[0])) < 500 else list(val[0].keys())
+                report[f"parent_{key}_count"] = len(val)
+
+    # 2. GET by duplicate code — call it N times (once per raw_code entry)
+    #    to see if TC returns different options each time (round-robin?)
+    dup_code = raw_codes[0]
+    fetches = []
+    for i in range(len(raw_codes)):
+        resp = client.get_transport_option(supplier_id, transport_id, dup_code)
+        if isinstance(resp, list):
+            fetches.append({"type": "list", "count": len(resp),
+                            "names": [_option_name(r) for r in resp if isinstance(r, dict)]})
+        elif isinstance(resp, dict) and "error" not in resp:
+            fetches.append({"type": "dict",
+                            "name": _option_name(resp),
+                            "code": resp.get("code"),
+                            "minPax": resp.get("minPassengers"),
+                            "maxPax": resp.get("maxPassengers"),
+                            "prices_count": len(resp.get("prices") or [])})
+        else:
+            fetches.append({"type": "error", "resp": str(resp)[:200]})
+    report["duplicate_code_fetches"] = fetches
+
+    # 3. Check if GET all transports embeds option details
+    # (GET /transport/{supplierId} returns all transports — check one for option fields)
+    # Only check for this specific transport in the list
+    all_transports = client.get_transports(supplier_id)
+    if isinstance(all_transports, list):
+        for t in all_transports:
+            if isinstance(t, dict) and str(t.get("id")) == str(transport_id):
+                report["list_entry_keys"] = sorted(t.keys())
+                for key in t:
+                    val = t[key]
+                    if isinstance(val, list) and val and isinstance(val[0], dict):
+                        report[f"list_{key}_count"] = len(val)
+                        report[f"list_{key}_sample"] = val[0] if len(str(val[0])) < 500 else list(val[0].keys())
+                break
+
+    # 4. Try alternative URL patterns that might list all options
+    alt_urls = [
+        f"/transport/{supplier_id}/{transport_id}/options",
+        f"/transport/{supplier_id}/{transport_id}/option",
+    ]
+    for url_path in alt_urls:
+        try:
+            full_url = f"{client.api_base_url}{url_path}"
+            res = client._request("GET", full_url)
+            report[f"alt_{url_path}"] = {
+                "status": res.status_code,
+                "body_preview": res.text[:300] if res.text else "(empty)"
+            }
+        except Exception as e:
+            report[f"alt_{url_path}"] = {"error": str(e)}
+
+    return report
+
+
 def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
                                 raw_codes: List[str]) -> Optional[List[str]]:
     """When a source transport has multiple options sharing the same code, rename each
@@ -196,29 +269,19 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     raw_codes = source.get("optionCodes") or []
     unique_codes = list(dict.fromkeys(raw_codes))
 
-    # When source options share the same code, auto-fix them: rename each option's code
-    # to its own name. This requires a PUT per option on the source transport (one-time
-    # fix). After renaming, the source is cleaner AND this duplication can proceed.
+    # When source options share the same code, run diagnostics to find a path forward.
     if len(unique_codes) < len(raw_codes):
-        fixed = _fix_duplicate_option_codes(client, supplier_id, transport_id, raw_codes)
-        if fixed is None:
-            dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
-            return {
-                "status": "failed",
-                "label": label,
-                "detail": (
-                    f"⛔ Source transport {transport_id} has duplicate option codes "
-                    f"({', '.join(dup_codes)}) and auto-fix failed. "
-                    f"Please go to TC admin → Modality tab and give each modality a "
-                    f"unique Code (Name can stay the same), then retry."
-                ),
-            }
-        # Re-fetch parent with updated codes
-        full2 = client.get_transport(supplier_id, transport_id)
-        if isinstance(full2, dict) and "error" not in full2:
-            source = full2
-        raw_codes = fixed
-        unique_codes = fixed
+        import json as _json
+        diag = _diagnose_duplicate_options(client, supplier_id, transport_id, raw_codes)
+        return {
+            "status": "failed",
+            "label": label,
+            "detail": (
+                f"⛔ Source transport {transport_id} has {len(raw_codes)} modalities "
+                f"sharing {len(unique_codes)} code(s). Running diagnostic...\n\n"
+                f"```\n{_json.dumps(diag, indent=2, default=str)[:3000]}\n```"
+            ),
+        }
 
     source_options = []
     for opt_code in unique_codes:
