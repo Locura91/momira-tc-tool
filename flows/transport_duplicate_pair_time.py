@@ -122,75 +122,104 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
     return fallback
 
 
-def _diagnose_duplicate_options(client, supplier_id: str, transport_id: str,
-                                raw_codes: List[str]) -> Dict[str, Any]:
-    """Diagnostic: explore TC API responses for a transport with duplicate option codes.
-    Returns a dict describing what was found, to inform the right fix strategy."""
+def _try_rename_option_codes(client, supplier_id: str, transport_id: str,
+                             raw_codes: List[str]) -> Dict[str, Any]:
+    """Step-by-step attempt to rename duplicate option codes on the source transport.
+    Tries multiple strategies and reports exactly what TC accepts/rejects."""
     import json as _json
-    report: Dict[str, Any] = {"transport_id": transport_id, "raw_codes": raw_codes}
-
-    # 1. Full parent GET — check ALL keys, especially anything option-related
-    parent = client.get_transport(supplier_id, transport_id)
-    if isinstance(parent, dict):
-        report["parent_keys"] = sorted(parent.keys())
-        # Look for any field that might contain embedded option data
-        for key in parent:
-            val = parent[key]
-            if isinstance(val, list) and val and isinstance(val[0], dict):
-                # Found a list-of-dicts field — might be embedded options
-                report[f"parent_{key}_sample"] = val[0] if len(str(val[0])) < 500 else list(val[0].keys())
-                report[f"parent_{key}_count"] = len(val)
-
-    # 2. GET by duplicate code — call it N times (once per raw_code entry)
-    #    to see if TC returns different options each time (round-robin?)
+    report: Dict[str, Any] = {"transport_id": transport_id, "steps": []}
     dup_code = raw_codes[0]
-    fetches = []
-    for i in range(len(raw_codes)):
-        resp = client.get_transport_option(supplier_id, transport_id, dup_code)
-        if isinstance(resp, list):
-            fetches.append({"type": "list", "count": len(resp),
-                            "names": [_option_name(r) for r in resp if isinstance(r, dict)]})
-        elif isinstance(resp, dict) and "error" not in resp:
-            fetches.append({"type": "dict",
-                            "name": _option_name(resp),
-                            "code": resp.get("code"),
-                            "minPax": resp.get("minPassengers"),
-                            "maxPax": resp.get("maxPassengers"),
-                            "prices_count": len(resp.get("prices") or [])})
-        else:
-            fetches.append({"type": "error", "resp": str(resp)[:200]})
-    report["duplicate_code_fetches"] = fetches
 
-    # 3. Check if GET all transports embeds option details
-    # (GET /transport/{supplierId} returns all transports — check one for option fields)
-    # Only check for this specific transport in the list
-    all_transports = client.get_transports(supplier_id)
-    if isinstance(all_transports, list):
-        for t in all_transports:
-            if isinstance(t, dict) and str(t.get("id")) == str(transport_id):
-                report["list_entry_keys"] = sorted(t.keys())
-                for key in t:
-                    val = t[key]
-                    if isinstance(val, list) and val and isinstance(val[0], dict):
-                        report[f"list_{key}_count"] = len(val)
-                        report[f"list_{key}_sample"] = val[0] if len(str(val[0])) < 500 else list(val[0].keys())
-                break
+    # Step 1: GET the option we can reach
+    resp = client.get_transport_option(supplier_id, transport_id, dup_code)
+    if not isinstance(resp, dict) or "error" in resp:
+        report["steps"].append({"step": "GET option", "result": "failed", "resp": str(resp)[:300]})
+        return report
+    opt_data = copy.deepcopy(resp)
+    report["steps"].append({
+        "step": "GET option by duplicate code",
+        "result": "ok",
+        "name": _option_name(opt_data),
+        "code": opt_data.get("code"),
+        "minPax": opt_data.get("minPassengers"),
+        "maxPax": opt_data.get("maxPassengers"),
+    })
 
-    # 4. Try alternative URL patterns that might list all options
-    alt_urls = [
-        f"/transport/{supplier_id}/{transport_id}/options",
-        f"/transport/{supplier_id}/{transport_id}/option",
-    ]
-    for url_path in alt_urls:
-        try:
-            full_url = f"{client.api_base_url}{url_path}"
-            res = client._request("GET", full_url)
-            report[f"alt_{url_path}"] = {
-                "status": res.status_code,
-                "body_preview": res.text[:300] if res.text else "(empty)"
-            }
-        except Exception as e:
-            report[f"alt_{url_path}"] = {"error": str(e)}
+    # Step 2: Try PUT with UNCHANGED data — does TC accept PUT at all for this option?
+    put_unchanged = client.update_transport_option(supplier_id, transport_id, opt_data)
+    report["steps"].append({
+        "step": "PUT option UNCHANGED (same code, same data)",
+        "result": "ok" if isinstance(put_unchanged, dict) and "error" not in put_unchanged else "failed",
+        "tc_response": str(put_unchanged)[:500],
+    })
+
+    # Step 3: Try POST a new option with a unique code — does POST work?
+    new_code = f"RENAME_TEST_{_option_name(opt_data, 'OPT')}"[:40]
+    post_payload = copy.deepcopy(opt_data)
+    post_payload["code"] = new_code
+    post_result = client.create_transport_option(supplier_id, transport_id, post_payload)
+    post_ok = isinstance(post_result, dict) and "error" not in post_result
+    report["steps"].append({
+        "step": f"POST new option with code='{new_code}'",
+        "result": "ok" if post_ok else "failed",
+        "tc_response": str(post_result)[:500],
+    })
+
+    if post_ok:
+        # Step 4: Update parent's optionCodes to swap one "V" for the new code
+        parent = client.get_transport(supplier_id, transport_id)
+        if isinstance(parent, dict) and "error" not in parent:
+            old_codes = parent.get("optionCodes") or []
+            new_parent_codes = list(old_codes)
+            # Replace FIRST occurrence of the duplicate code with the new code
+            for i, c in enumerate(new_parent_codes):
+                if c == dup_code:
+                    new_parent_codes[i] = new_code
+                    break
+            parent_payload = copy.deepcopy(parent)
+            parent_payload["optionCodes"] = new_parent_codes
+            put_parent = client.update_transport(supplier_id, parent_payload)
+            parent_ok = isinstance(put_parent, dict) and "error" not in put_parent
+            report["steps"].append({
+                "step": f"PUT parent optionCodes: {old_codes} → {new_parent_codes}",
+                "result": "ok" if parent_ok else "failed",
+                "tc_response": str(put_parent)[:500],
+            })
+
+            if parent_ok:
+                # Step 5: GET by old code again — does TC now return a DIFFERENT option?
+                resp2 = client.get_transport_option(supplier_id, transport_id, dup_code)
+                if isinstance(resp2, dict) and "error" not in resp2:
+                    report["steps"].append({
+                        "step": "GET by old duplicate code AFTER removing one reference",
+                        "result": "different_option" if _option_name(resp2) != _option_name(opt_data) or resp2.get("minPassengers") != opt_data.get("minPassengers") else "same_option",
+                        "name": _option_name(resp2),
+                        "minPax": resp2.get("minPassengers"),
+                        "maxPax": resp2.get("maxPassengers"),
+                        "prices_count": len(resp2.get("prices") or []),
+                    })
+                else:
+                    report["steps"].append({
+                        "step": "GET by old duplicate code AFTER removing one reference",
+                        "result": "error_or_404",
+                        "tc_response": str(resp2)[:300],
+                    })
+
+                # Step 6: Verify the new code works
+                resp3 = client.get_transport_option(supplier_id, transport_id, new_code)
+                if isinstance(resp3, dict) and "error" not in resp3:
+                    report["steps"].append({
+                        "step": f"GET by new code '{new_code}'",
+                        "result": "ok",
+                        "name": _option_name(resp3),
+                        "minPax": resp3.get("minPassengers"),
+                    })
+
+    report["conclusion"] = (
+        "POST+parent_update strategy " +
+        ("WORKS" if post_ok and parent_ok else "FAILED") +
+        ". Check step 5 to see if TC returns a different option after removing one reference."
+    ) if post_ok else "POST new option failed — cannot proceed."
 
     return report
 
@@ -269,16 +298,16 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     raw_codes = source.get("optionCodes") or []
     unique_codes = list(dict.fromkeys(raw_codes))
 
-    # When source options share the same code, run diagnostics to find a path forward.
+    # When source options share the same code, try to fix them automatically.
     if len(unique_codes) < len(raw_codes):
         import json as _json
-        diag = _diagnose_duplicate_options(client, supplier_id, transport_id, raw_codes)
+        diag = _try_rename_option_codes(client, supplier_id, transport_id, raw_codes)
         return {
             "status": "failed",
             "label": label,
             "detail": (
                 f"⛔ Source transport {transport_id} has {len(raw_codes)} modalities "
-                f"sharing {len(unique_codes)} code(s). Running diagnostic...\n\n"
+                f"sharing {len(unique_codes)} code(s). Rename diagnostic:\n\n"
                 f"```\n{_json.dumps(diag, indent=2, default=str)[:3000]}\n```"
             ),
         }
