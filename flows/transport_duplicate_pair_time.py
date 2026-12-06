@@ -123,56 +123,64 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
 
 
 def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id: str,
-                                          raw_codes: List[str]) -> Optional[List[Dict[str, Any]]]:
+                                          raw_codes: List[str]) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """Fix duplicate option codes by cycling through: GET → save data → DELETE → repeat.
-    After capturing all options' data, recreate them with unique codes (name as code).
-    Returns the list of recreated option dicts with their new codes, or None on failure.
+    Returns (list_of_recreated_options, log_text) or (None, log_text) on failure."""
+    import json as _json
+    log_lines: List[str] = []
 
-    Strategy:
-      1. For each duplicate code occurrence: GET (returns the first remaining one),
-         save its full data (name, pax, prices), DELETE it.
-      2. After all originals are deleted, POST each one back with a unique code.
-      3. Update parent's optionCodes to reference the new codes.
-
-    This is a one-time fix on the source transport. The data is preserved — we read
-    each option's full state before deleting, then recreate it identically except
-    for the code field."""
     unique_codes = list(dict.fromkeys(raw_codes))
 
     # Clean up any RENAME_TEST options left over from previous diagnostic runs
-    for code in unique_codes:
+    for code in list(unique_codes):
         if code.startswith("RENAME_TEST_"):
-            client.delete_transport_option(supplier_id, transport_id, code)
+            del_resp = client.delete_transport_option(supplier_id, transport_id, code)
+            log_lines.append(f"Cleanup RENAME_TEST '{code}': {str(del_resp)[:200]}")
     # Re-fetch parent after cleanup
     parent_check = client.get_transport(supplier_id, transport_id)
     if isinstance(parent_check, dict) and "error" not in parent_check:
         raw_codes = parent_check.get("optionCodes") or []
         unique_codes = list(dict.fromkeys(raw_codes))
+    log_lines.append(f"After cleanup: {len(raw_codes)} codes, {len(unique_codes)} unique")
 
-    dup_code = unique_codes[0] if unique_codes else raw_codes[0]
+    # Find the duplicate code (there might be only non-duplicates left after cleanup)
+    dup_code = None
+    for c in unique_codes:
+        if raw_codes.count(c) > 1:
+            dup_code = c
+            break
+    if dup_code is None:
+        log_lines.append("No duplicates found after cleanup — codes are already unique")
+        return ([], "\n".join(log_lines))
 
-    # Count how many options share this code
     dup_count = raw_codes.count(dup_code)
+    log_lines.append(f"Duplicate code: '{dup_code}' x{dup_count}")
 
     # Phase 1: Cycle through — GET, save, DELETE for each duplicate
     captured_options: List[Dict[str, Any]] = []
     for i in range(dup_count):
         resp = client.get_transport_option(supplier_id, transport_id, dup_code)
         if isinstance(resp, dict) and "error" not in resp:
+            name = _option_name(resp, "?")
+            log_lines.append(f"  GET #{i+1}: '{name}' minPax={resp.get('minPassengers')} "
+                           f"maxPax={resp.get('maxPassengers')} prices={len(resp.get('prices') or [])}")
             captured_options.append(copy.deepcopy(resp))
             # DELETE this option so the next GET returns a different one
             del_result = client.delete_transport_option(supplier_id, transport_id, dup_code)
-            if isinstance(del_result, dict) and "error" in del_result:
-                # DELETE failed — try to restore what we've deleted so far
+            del_ok = not (isinstance(del_result, dict) and "error" in del_result)
+            log_lines.append(f"  DELETE #{i+1}: {'ok' if del_ok else 'FAILED'} — {str(del_result)[:200]}")
+            if not del_ok:
+                log_lines.append("  Restoring previously deleted options...")
                 for saved in captured_options[:-1]:
                     client.create_transport_option(supplier_id, transport_id, saved)
-                return None
+                return (None, "\n".join(log_lines))
         else:
-            # GET failed (maybe all deleted already) — stop cycling
+            log_lines.append(f"  GET #{i+1}: FAILED — {str(resp)[:200]}")
             break
 
+    log_lines.append(f"Captured {len(captured_options)} options total")
     if not captured_options:
-        return None
+        return (None, "\n".join(log_lines))
 
     # Phase 2: Recreate all options with unique codes (name as code)
     used_codes: set = set()
@@ -190,20 +198,22 @@ def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id
         opt_payload = copy.deepcopy(opt)
         opt_payload["code"] = new_code
         result = client.create_transport_option(supplier_id, transport_id, opt_payload)
-        if isinstance(result, dict) and "error" not in result:
+        post_ok = isinstance(result, dict) and "error" not in result
+        log_lines.append(f"  POST '{new_code}': {'ok' if post_ok else 'FAILED'} — {str(result)[:200]}")
+        if post_ok:
             recreated.append(result)
         else:
-            # POST failed — restore original options
+            log_lines.append("  Restoring all original options...")
             for saved in captured_options:
                 client.create_transport_option(supplier_id, transport_id, saved)
-            return None
+            return (None, "\n".join(log_lines))
 
-    # Phase 3: Also handle any non-duplicate codes that already exist
-    # (Collect the full final optionCodes list)
+    # Phase 3: Collect final optionCodes
     new_option_codes = [r.get("code") for r in recreated]
     for code in raw_codes:
         if code != dup_code and code not in new_option_codes:
             new_option_codes.append(code)
+    log_lines.append(f"New optionCodes: {new_option_codes}")
 
     # Phase 4: Update parent's optionCodes
     parent = client.get_transport(supplier_id, transport_id)
@@ -211,9 +221,11 @@ def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id
         parent_payload = copy.deepcopy(parent)
         parent_payload["optionCodes"] = new_option_codes
         _sanitize_transport_payload(parent_payload)
-        client.update_transport(supplier_id, parent_payload)
+        put_result = client.update_transport(supplier_id, parent_payload)
+        put_ok = isinstance(put_result, dict) and "error" not in put_result
+        log_lines.append(f"PUT parent: {'ok' if put_ok else 'FAILED'} — {str(put_result)[:200]}")
 
-    return recreated
+    return (recreated, "\n".join(log_lines))
 
 
 def _fix_duplicate_option_codes(client, supplier_id: str, transport_id: str,
@@ -293,7 +305,7 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
     # When source options share the same code, fix them: cycle through each one
     # (GET → save data → DELETE), then recreate all with unique codes (name as code).
     if len(unique_codes) < len(raw_codes):
-        fixed = _fix_duplicate_codes_via_delete_cycle(
+        fixed, fix_log = _fix_duplicate_codes_via_delete_cycle(
             client, supplier_id, transport_id, raw_codes)
         if fixed is None:
             dup_codes = [c for c in unique_codes if raw_codes.count(c) > 1]
@@ -302,7 +314,8 @@ def _publish_time_shifted_transport(client, supplier_id: str, source: Dict[str, 
                 "label": label,
                 "detail": (
                     f"⛔ Auto-fix failed for {transport_id} — could not rename "
-                    f"duplicate codes ({', '.join(dup_codes)}). Check TC admin."
+                    f"duplicate codes ({', '.join(dup_codes)}).\n\n"
+                    f"Log:\n```\n{fix_log}\n```"
                 ),
             }
         # Re-fetch parent with updated codes

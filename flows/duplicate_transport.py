@@ -106,14 +106,14 @@ def _option_name(opt: Dict[str, Any], fallback: str = "") -> str:
 
 
 def _fix_duplicate_codes_via_delete_cycle(client, supplier_id: str, transport_id: str,
-                                          raw_codes: List[str]) -> Optional[List[str]]:
+                                          raw_codes: List[str]):
     """Fix duplicate option codes by cycling: GET → save → DELETE → repeat, then
-    recreate all with unique codes (name as code). Returns new code list or None."""
+    recreate all with unique codes (name as code). Returns (new_code_list, log) or (None, log)."""
     from flows.transport_duplicate_pair_time import _fix_duplicate_codes_via_delete_cycle as _impl
-    result = _impl(client, supplier_id, transport_id, raw_codes)
+    result, log = _impl(client, supplier_id, transport_id, raw_codes)
     if result is None:
-        return None
-    return [r.get("code") for r in result]
+        return None, log
+    return [r.get("code") for r in result], log
 
 
 def _fetch_source_and_options(client, supplier_id, transport_id):
@@ -140,12 +140,11 @@ def _fetch_source_and_options(client, supplier_id, transport_id):
                 f"{len(unique_codes)} code(s) ({', '.join(dup_codes)}). "
                 f"Auto-fixing: cycling through each option (GET→save→DELETE→recreate with unique code)..."
             )
-            fixed = _fix_duplicate_codes_via_delete_cycle(client, supplier_id, transport_id, raw_codes)
+            fixed, fix_log = _fix_duplicate_codes_via_delete_cycle(client, supplier_id, transport_id, raw_codes)
             if fixed is None:
                 st.error(
                     f"⛔ **Auto-rename failed for {transport_id}.**\n\n"
-                    f"Please go to TC admin → Modality tab and manually give each modality "
-                    f"a unique Code (the Name can stay the same). Then retry."
+                    f"Log:\n```\n{fix_log}\n```"
                 )
                 return None, None
             # Re-fetch parent with updated codes
