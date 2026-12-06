@@ -720,6 +720,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
             _all_options = [o for o in (route.get("options") or []) if not o.get("fetch_failed")]
             _changed_codes = {c["code"] for c in p["changes"]}
             _is_transfer = kind == price_refresh.KIND_TRANSFER
+            _is_per_vehicle = not route.get("price_per_pax", True)
             _examples = price_refresh.supplement_calculation_examples(route, p["changes"]) if not _is_transfer else []
             _base_option = None
             _base_price = None
@@ -744,32 +745,42 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 if _code in _changed_codes:
                     _c = next(c for c in p["changes"] if c["code"] == _code)
                     _full = _c["new"]
-                    _status = "🔴 changed" if _full != _c["old"] else "✅"
-                    if False:
-                        pass
+                    # Per-vehicle: supplement GET bug means old price is always the base (unreliable).
+                    # Show "⚠️ unverifiable" instead of a false correct/changed status.
+                    if _is_per_vehicle:
+                        _status = "⚠️ unverifiable"
                     else:
-                        if _base_option and _code == _base_option["code"]:
-                            _supp = "— *(base)*"
-                        elif _base_price is not None:
-                            _supp = f"+{round(_full - _base_price, 2)}"
-                        else:
-                            _supp = "—"
-                        _rows.append(f"| {_pax_label} | **{_full}** {_ccy} | "
-                                     f"{_base_price or _full} | {_supp} | {_name} | {_status} |")
+                        _status = "🔴 changed" if _full != _c["old"] else "✅"
+                    if _base_option and _code == _base_option["code"]:
+                        _supp = "— *(base)*"
+                    elif _base_price is not None:
+                        _supp = f"+{round(_full - _base_price, 2)}"
+                    else:
+                        _supp = "—"
+                    _rows.append(f"| {_pax_label} | **{_full}** {_ccy} | "
+                                 f"{_base_price or _full} | {_supp} | {_name} | {_status} |")
                 else:
                     _full = round(float(o.get("unit_price", 0)), 2)
-                    if False:
-                        pass
+                    if _is_per_vehicle:
+                        _status = "⚠️ unverifiable"
+                        _supp = "—"
                     else:
+                        _status = "✅ correct"
                         if _base_option and _code == _base_option["code"]:
                             _supp = "— *(base)*"
                         elif _base_price is not None:
                             _supp = f"+{round(_full - _base_price, 2)}"
                         else:
                             _supp = "—"
-                        _rows.append(f"| {_pax_label} | {_full} {_ccy} | "
-                                     f"{_base_price or _full} | {_supp} | {_name} | ✅ correct |")
+                    _rows.append(f"| {_pax_label} | {_full} {_ccy} | "
+                                 f"{_base_price or _full} | {_supp} | {_name} | {_status} |")
             if _rows:
+                if _is_per_vehicle:
+                    st.caption(
+                        "⚠️ **Status unverifiable** — TC API returns supplement=0 for per-vehicle "
+                        "transports. The prices shown may already be correct in TC. "
+                        "Apply is blocked; convert to per-pax first."
+                    )
                 if _is_transfer:
                     st.markdown(
                         f"\n| Occupancy | Adult | Child | Infant | Modality | Status |\n"
