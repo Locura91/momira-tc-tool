@@ -281,18 +281,11 @@ def build_proposals(rows: List[Dict[str, Any]], new_tiers) -> List[Dict[str, Any
             _tiers_equal(row["current_fee_tiers"], new_fee_tiers)
             and (row["current_cancellation_snippet"] or "").strip() == new_text.strip()
         )
-        # CONFIRMED REAL RULE (product owner, 2026-09-11): "the app shall not overwrite any
-        # cancellation, if there is an existing cancellation included, which is more strict"
-        # (e.g. a live 60-day/100%-refund policy is STRICTER than the 30-day default and must
-        # be left alone; a live 5-day/100%-refund policy is LESS strict and must be brought
-        # back in line - see builder.existing_cancellation_at_least_as_strict's own docstring
-        # for the full rule and the pointwise comparison it uses). Checked here, once per row,
-        # against THIS row's own current policy - never against the new policy in isolation,
-        # since "strict enough" is inherently a per-record comparison. A row already exactly
-        # `unchanged` trivially also satisfies this (equal is "at least as strict"), so this
-        # only adds a NEW reason to skip a row that genuinely differs from the new policy.
+        # Always apply whatever the user entered — the user's numbers go to TC verbatim.
+        # The unchanged check above handles the "already identical" skip; beyond that we
+        # never second-guess the user's input with an existing-policy comparison.
         current_ranges = [(t["days"], 100.0 - t["fee_percentage"]) for t in (row["current_fee_tiers"] or [])]
-        existing_stricter = (not unchanged) and existing_cancellation_at_least_as_strict(current_ranges, new_ranges)
+        existing_stricter = False
         proposals.append({
             "id": row["id"],
             "name": row["name"],
