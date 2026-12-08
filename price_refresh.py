@@ -2625,9 +2625,15 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         for c in this_option_changes:
             existing = _find_entry_for_period(option, c.get("start_date"), c.get("end_date"))
             updated = dict(existing) if existing else {}
-            # TC (2026-12-08): per-vehicle options use vehiclePriceSupplement; per-pax use adultPriceSupplement.
-            supp_field = "vehiclePriceSupplement" if not per_pax else "adultPriceSupplement"
-            updated[supp_field] = round(_num(c["new"]) - base_for_supplement_calc, 2)
+            supp_val = round(_num(c["new"]) - base_for_supplement_calc, 2)
+            if not per_pax:
+                # TC (2026-12-08) added vehiclePriceSupplement for per-vehicle transports.
+                # Write both fields until TC confirms their PUT path reads vehiclePriceSupplement;
+                # their email only confirmed the GET path was fixed, not PUT.
+                updated["vehiclePriceSupplement"] = supp_val
+                updated["adultPriceSupplement"] = supp_val
+            else:
+                updated["adultPriceSupplement"] = supp_val
             # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11, real bulk Apply failure -
             # see _current_base_option's docstring above): a NEW price entry (no existing entry
             # matched this period) had no startDate/endDate at all, and Travel Compositor's
