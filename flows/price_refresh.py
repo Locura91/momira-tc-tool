@@ -1002,25 +1002,6 @@ def render_price_refresh_flow(client, preselected_kind=None):
     date_fixes = st.session_state.get("pr_date_fixes") or []
     date_fix_end = st.session_state.get("pr_date_fix_end", _EXPECTED_END)
 
-    # Per-vehicle transports with 2+ modalities cannot be updated — the TC supplement GET bug
-    # returns 0 for all supplements, so old prices are unreadable. Single-modality per-vehicle
-    # transports are fine: no supplements involved, only the base vehiclePrice changes.
-    def _pv_multi(p):
-        return (not p["route"].get("price_per_pax", True)
-                and len(p["route"].get("options") or []) >= 2)
-    _per_vehicle_blocked = [p for p in accepted if _pv_multi(p)]
-    _accepted_ok = [p for p in accepted if not _pv_multi(p)]
-    if _per_vehicle_blocked:
-        st.error(
-            f"⛔ **{len(_per_vehicle_blocked)} transport(s) cannot be updated — per-vehicle pricing with multiple modalities.**  \n"
-            "The TC API does not return correct supplement prices for per-vehicle transports "
-            "with multiple modalities (supplements always read as 0).  \n"
-            "**Fix:** Use the **Rewrite Transport: per-vehicle → per-pax modalities** bulk tool "
-            "to convert these transports first. After conversion the price audit will work correctly."
-        )
-        for p in _per_vehicle_blocked:
-            st.caption(f"- {p['route'].get('name') or p['route'].get('id')}")
-        accepted = _accepted_ok
 
     if date_fixes:
         st.warning(f"This changes prices on **{len(accepted)} live {kind.lower()}(s)** and fixes "
