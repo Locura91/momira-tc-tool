@@ -165,7 +165,8 @@ def test_per_vehicle_rebuild_of_the_supplement_modality_nets_out_to_the_correct_
     assert payloads["write_kind"] == "supplement"
     assert payloads["transport"]["vehiclePrice"] == 100.0  # unchanged - this round never moves it
     hiace_payload = next(o for o in payloads["options"] if o["code"] == "Hiace")
-    hiace_supplement = hiace_payload["payload"]["prices"][0]["vehiclePriceSupplement"]
+    # vehiclePriceSupplement is now a flat field on the option, not inside prices[]
+    hiace_supplement = hiace_payload["payload"]["vehiclePriceSupplement"]
     assert round(100.0 + hiace_supplement, 2) == 150.0
 
 

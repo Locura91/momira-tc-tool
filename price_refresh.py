@@ -2631,49 +2631,52 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         # entry, each its own non-overlapping date range. Every period this round is NOT writing
         # (a season the document didn't mention, or a season belonging to a different round)
         # survives here byte for byte.
-        new_entries = [json.loads(json.dumps(e)) for e in raw_entries if id(e) not in touched_ids]
+        # Currency always comes from the transport's basic information — read it from the
+        # parent record and set it explicitly on every price entry we write or echo back.
+        # Never rely on whatever TC defaulted (e.g. "EUR" on a USD transport).
+        transport_currency = parent.get("currency") or ""
+        new_entries = []
+        for e in raw_entries:
+            if id(e) not in touched_ids:
+                clean = json.loads(json.dumps(e))
+                if transport_currency:
+                    clean["currency"] = transport_currency
+                new_entries.append(clean)
         for c in this_option_changes:
-            existing = _find_entry_for_period(option, c.get("start_date"), c.get("end_date"))
-            updated = dict(existing) if existing else {}
-            supp_val = round(_num(c["new"]) - base_for_supplement_calc, 2)
-            if not per_pax:
-                # TC (2026-12-08) added vehiclePriceSupplement for per-vehicle transports.
-                # Write both fields until TC confirms their PUT path reads vehiclePriceSupplement;
-                # their email only confirmed the GET path was fixed, not PUT.
-                updated["vehiclePriceSupplement"] = supp_val
-                updated["adultPriceSupplement"] = supp_val
-            else:
-                updated["adultPriceSupplement"] = supp_val
-            # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11, real bulk Apply failure -
-            # see _current_base_option's docstring above): a NEW price entry (no existing entry
-            # matched this period) had no startDate/endDate at all, and Travel Compositor's
-            # TransportContractPrice requires both non-null on write. A period the DOCUMENT itself
-            # stated a date for uses that date; otherwise the parent's own startDate/endDate (never
-            # touched by this flow) are the correct values to carry forward, exactly matching how
-            # builder.build_transport_payloads seeds a brand-new price entry at create time.
-            if c.get("start_date"):
-                updated["startDate"] = c["start_date"]
-            elif not updated.get("startDate"):
-                updated["startDate"] = parent.get("startDate") or ""
-            if c.get("end_date"):
-                updated["endDate"] = c["end_date"]
-            elif not updated.get("endDate"):
-                updated["endDate"] = parent.get("endDate") or "2049-12-31"
-            new_entries.append(updated)
+            if per_pax:
+                existing = _find_entry_for_period(option, c.get("start_date"), c.get("end_date"))
+                updated = dict(existing) if existing else {}
+                updated["adultPriceSupplement"] = round(_num(c["new"]) - base_for_supplement_calc, 2)
+                if transport_currency:
+                    updated["currency"] = transport_currency
+                # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11, real bulk Apply failure -
+                # see _current_base_option's docstring above): a NEW price entry (no existing entry
+                # matched this period) had no startDate/endDate at all, and Travel Compositor's
+                # TransportContractPrice requires both non-null on write. A period the DOCUMENT itself
+                # stated a date for uses that date; otherwise the parent's own startDate/endDate (never
+                # touched by this flow) are the correct values to carry forward, exactly matching how
+                # builder.build_transport_payloads seeds a brand-new price entry at create time.
+                if c.get("start_date"):
+                    updated["startDate"] = c["start_date"]
+                elif not updated.get("startDate"):
+                    updated["startDate"] = parent.get("startDate") or ""
+                if c.get("end_date"):
+                    updated["endDate"] = c["end_date"]
+                elif not updated.get("endDate"):
+                    updated["endDate"] = parent.get("endDate") or "2049-12-31"
+                new_entries.append(updated)
+            # Per-vehicle: supplement is a flat field on the option (see payload below) — no
+            # prices[] entry needed. The existing entries are kept as-is (minus currency above).
         payload = json.loads(json.dumps(option["raw"]))
-        # DEFENSIVE FIX (2026-09-11, investigating a real report of one option's price update
-        # apparently landing on a DIFFERENT modality): api_client.update_transport_option's own
-        # docstring confirms there is NO option code in the PUT url - Travel Compositor decides
-        # which option gets overwritten purely from the 'code' field INSIDE the payload body.
-        # Pinning it explicitly to the SAME code this function already trusts removes any
-        # dependency on the GET response's own body being correct.
+        # DEFENSIVE FIX (2026-09-11): TC identifies which option to update from the 'code' field
+        # in the payload body — pin it explicitly.
         payload["code"] = option["code"]
         payload["prices"] = new_entries
         if not per_pax and this_option_changes:
             # TC (2026-12-08): vehiclePriceSupplement is a flat field on the option object,
-            # mirroring how vehiclePrice is flat on the parent transport. Write it there
-            # (each option gets its own value = its full price minus the base vehiclePrice).
-            # Also keep adultPriceSupplement in prices[] as a fallback until TC confirms.
+            # mirroring how vehiclePrice is flat on the parent transport. Each option gets its
+            # own value = its full price minus the base vehiclePrice. No currency field — the
+            # transport's currency (from basic info) applies to all price fields.
             supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
             payload["vehiclePriceSupplement"] = supp_val_for_option
         option_payloads.append({"code": option["code"], "payload": payload})
