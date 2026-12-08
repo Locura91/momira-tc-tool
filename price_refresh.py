@@ -328,15 +328,8 @@ def option_unit_price(option: Dict[str, Any], base_adult: float) -> float:
     """What one passenger/vehicle in this bracket actually costs RIGHT NOW: base plus whichever
     of this option's price entries is active today (see _select_price_entry).
 
-    TC (2026-12-08) added vehiclePriceSupplement for per-vehicle options (pricePerPax=False).
-    TC's design mirrors vehiclePrice (flat on parent): vehiclePriceSupplement is a flat field
-    on the option object itself, not inside prices[]. We check both locations for compatibility
-    with any legacy records that stored it in prices[]."""
-    # Flat field on the option (TC's intended location for per-vehicle supplements).
-    flat_supp = _num(option.get("vehiclePriceSupplement"))
-    if flat_supp:
-        return round(base_adult + flat_supp, 2)
-    # Fallback: check inside prices[] (adultPriceSupplement for per-pax, or legacy records).
+    Per-vehicle (pricePerPax=False): supplement is vehiclePriceSupplement inside prices[].
+    Per-pax: supplement is adultPriceSupplement inside prices[]."""
     current = _select_price_entry(option.get("prices") or [])
     supplement = _num((current or {}).get("adultPriceSupplement")) + _num((current or {}).get("vehiclePriceSupplement"))
     return round(base_adult + supplement, 2)
@@ -1720,23 +1713,9 @@ def flat_price_modalities(route: Dict[str, Any]) -> List[str]:
 def _auto_detect_base_bracket(options: list) -> Optional[Tuple[int, int]]:
     """Auto-detect which modality is the base price bracket.
 
-    For per-vehicle transports (vehiclePriceSupplement as flat field on option): the base
-    has vehiclePriceSupplement == 0. If exactly one modality has 0, return it. If all are 0
-    (all supplements deleted/missing), fall back to the lowest minPassengers — that modality
-    is always the cheapest bracket and therefore the base vehicle price.
-
-    For per-pax transports: the base has an empty prices[] array (no supplement entries).
-    """
-    # Per-vehicle: check flat vehiclePriceSupplement field.
-    has_flat = any(_num((o.get("raw") or {}).get("vehiclePriceSupplement")) != 0.0
-                   for o in options)
-    if has_flat:
-        no_flat_supp = [(o["min_pax"], o["max_pax"]) for o in options
-                        if _num((o.get("raw") or {}).get("vehiclePriceSupplement")) == 0.0]
-        if len(no_flat_supp) == 1:
-            return no_flat_supp[0]
-
-    # All flat supplements are 0 (all deleted/missing) or per-pax: check prices[] array.
+    The base modality has an empty prices[] array (no supplement entries). All other
+    modalities have vehiclePriceSupplement (per-vehicle) or adultPriceSupplement (per-pax)
+    inside their prices[] entries."""
     no_prices = [(o["min_pax"], o["max_pax"]) for o in options
                  if not ((o.get("raw") or {}).get("prices") or [])]
     if len(no_prices) == 1:
@@ -2419,13 +2398,9 @@ def _rebuild_transfer_prices(route: Dict[str, Any],
 def _option_supplement(option: Dict[str, Any]) -> float:
     """This option's CURRENT live supplement (0.0 if it has no price entry at all).
 
-    TC (2026-12-08) added vehiclePriceSupplement as a flat field on the option object
-    (mirroring vehiclePrice on the parent transport). Check there first; fall back to
-    prices[] for per-pax adultPriceSupplement or legacy records."""
+    Per-vehicle: vehiclePriceSupplement inside prices[].
+    Per-pax: adultPriceSupplement inside prices[]."""
     raw = option.get("raw") or {}
-    flat_supp = _num(raw.get("vehiclePriceSupplement"))
-    if flat_supp:
-        return flat_supp
     for price in (raw.get("prices") or []):
         if isinstance(price, dict):
             return _num(price.get("adultPriceSupplement")) + _num(price.get("vehiclePriceSupplement"))
@@ -2647,18 +2622,21 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         # in the payload body — pin it explicitly.
         payload["code"] = option["code"]
         if not per_pax:
-            # Per-vehicle: write vehiclePriceSupplement BOTH as a flat field on the option AND
-            # inside each prices[] entry. TC may read the supplement from either location
-            # depending on GET vs PUT path. Also set currency on every prices[] entry from the
-            # transport's basic info — missing currency causes TC to default to EUR which
-            # conflicts with the transport's actual currency and zeroes the supplement.
+            # Per-vehicle: supplement lives ONLY inside prices[] entries as
+            # vehiclePriceSupplement (confirmed via raw GET on TRANSPORT-457768).
+            # TC does NOT use a flat vehiclePriceSupplement field on the option object.
+            # Update the value inside the matching prices[] entry and preserve everything
+            # else exactly as TC returned it — no extra fields, no currency addition.
             supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
-            payload["vehiclePriceSupplement"] = supp_val_for_option
+            matched = False
             for pe in (payload.get("prices") or []):
                 if isinstance(pe, dict):
                     pe["vehiclePriceSupplement"] = supp_val_for_option
-                    if transport_currency:
-                        pe["currency"] = transport_currency
+                    matched = True
+            if not matched:
+                # No existing prices[] entry — cannot create one (write-only-existing rule).
+                # Skip this option silently; human must add the supplement in TC admin first.
+                continue
         else:
             # Per-pax: update adultPriceSupplement inside prices[].
             # Currency always comes from the transport's basic information.
