@@ -751,12 +751,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 if _code in _changed_codes:
                     _c = next(c for c in p["changes"] if c["code"] == _code)
                     _full = _c["new"]
-                    # Per-vehicle: supplement GET bug means old price is always the base (unreliable).
-                    # Show ✅ — the Full price column is the reference; apply is blocked anyway.
-                    if _is_per_vehicle:
-                        _status = "✅"
-                    else:
-                        _status = "🔴 changed" if _full != _c["old"] else "✅"
+                    _status = "🔴 changed" if _full != _c["old"] else "✅"
                     if _base_option and _code == _base_option["code"]:
                         _supp = "— *(base)*"
                     elif _base_price is not None:

@@ -1649,7 +1649,7 @@ if st.session_state.active_tool == TOOL_UPDATE and \
     st.caption(
         "Convert per-vehicle transports to per-pax: creates one modality per passenger count "
         "(1 pax, 2 pax, … N pax) with correct per-person prices and supplements. "
-        "Required because TC cannot persist per-vehicle supplements via the API."
+        "Convert per-vehicle transports to per-pax pricing if needed."
     )
 
     st.stop()

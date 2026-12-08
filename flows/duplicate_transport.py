@@ -166,30 +166,6 @@ def _render_review_and_publish(client, supplier_id):
     source = st.session_state.dtp_source
     source_options = st.session_state.get("dtp_source_options") or []
 
-    # Block duplication when the source is per-vehicle with multiple modalities.
-    # The TC supplement GET bug means we can never read the real per-modality prices,
-    # so duplicating would copy zeroed-out supplements onto the new record. The correct
-    # workflow is to run the Vehicle→Pax converter first, then duplicate.
-    # Use optionCodes from the parent record as the authoritative count - source_options
-    # may be shorter if individual option fetches silently failed.
-    _is_per_vehicle = not source.get("pricePerPax", True)
-    _option_count = max(len(source_options), len(source.get("optionCodes") or []))
-    if _is_per_vehicle and _option_count >= 2:
-        source_name = source.get("name") or source.get("id") or "this transport"
-        st.error(
-            f"⛔ **Cannot duplicate — per-vehicle pricing with multiple occupancy brackets.**\n\n"
-            f"**{source_name}** uses price-per-vehicle with {_option_count} modality/modalities. "
-            f"The TC API cannot return the real supplement prices for per-vehicle transports, so "
-            f"duplicating it would produce a record with zeroed supplements.\n\n"
-            f"**Fix:** Run the **Vehicle → Pax converter** on this transport first, then duplicate the converted version."
-        )
-        if st.button("← Pick a different transport", key="dtp_per_vehicle_back"):
-            for k in ("dtp_source", "dtp_source_options", "dtp_payload", "dtp_swap_report",
-                      "dtp_route_info", "dtp_options"):
-                st.session_state.pop(k, None)
-            st.rerun()
-        return
-
     if "dtp_payload" not in st.session_state:
         payload, swap_report, route_info = build_and_rewrite_transport_swap_payload(source, client)
         st.session_state.dtp_payload = payload
