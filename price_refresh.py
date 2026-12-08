@@ -329,8 +329,14 @@ def option_unit_price(option: Dict[str, Any], base_adult: float) -> float:
     of this option's price entries is active today (see _select_price_entry).
 
     TC (2026-12-08) added vehiclePriceSupplement for per-vehicle options (pricePerPax=False).
-    We sum both fields: exactly one will be nonzero for any real option — adultPriceSupplement
-    for per-pax options and vehiclePriceSupplement for per-vehicle ones."""
+    TC's design mirrors vehiclePrice (flat on parent): vehiclePriceSupplement is a flat field
+    on the option object itself, not inside prices[]. We check both locations for compatibility
+    with any legacy records that stored it in prices[]."""
+    # Flat field on the option (TC's intended location for per-vehicle supplements).
+    flat_supp = _num(option.get("vehiclePriceSupplement"))
+    if flat_supp:
+        return round(base_adult + flat_supp, 2)
+    # Fallback: check inside prices[] (adultPriceSupplement for per-pax, or legacy records).
     current = _select_price_entry(option.get("prices") or [])
     supplement = _num((current or {}).get("adultPriceSupplement")) + _num((current or {}).get("vehiclePriceSupplement"))
     return round(base_adult + supplement, 2)
@@ -2401,12 +2407,16 @@ def _rebuild_transfer_prices(route: Dict[str, Any],
 
 
 def _option_supplement(option: Dict[str, Any]) -> float:
-    """This option's CURRENT live supplement (0.0 if it has no price entry at all -
-    the confirmed real shape for a bracket that costs exactly the base rate, see
-    schemas.ContractTransportOptionPriceVO's own docstring).
+    """This option's CURRENT live supplement (0.0 if it has no price entry at all).
 
-    TC (2026-12-08) added vehiclePriceSupplement; sum both since exactly one is nonzero."""
-    for price in ((option.get("raw") or {}).get("prices") or []):
+    TC (2026-12-08) added vehiclePriceSupplement as a flat field on the option object
+    (mirroring vehiclePrice on the parent transport). Check there first; fall back to
+    prices[] for per-pax adultPriceSupplement or legacy records."""
+    raw = option.get("raw") or {}
+    flat_supp = _num(raw.get("vehiclePriceSupplement"))
+    if flat_supp:
+        return flat_supp
+    for price in (raw.get("prices") or []):
         if isinstance(price, dict):
             return _num(price.get("adultPriceSupplement")) + _num(price.get("vehiclePriceSupplement"))
     return 0.0
@@ -2659,6 +2669,13 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         # dependency on the GET response's own body being correct.
         payload["code"] = option["code"]
         payload["prices"] = new_entries
+        if not per_pax and this_option_changes:
+            # TC (2026-12-08): vehiclePriceSupplement is a flat field on the option object,
+            # mirroring how vehiclePrice is flat on the parent transport. Write it there
+            # (each option gets its own value = its full price minus the base vehiclePrice).
+            # Also keep adultPriceSupplement in prices[] as a fallback until TC confirms.
+            supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
+            payload["vehiclePriceSupplement"] = supp_val_for_option
         option_payloads.append({"code": option["code"], "payload": payload})
     return {"transport": parent, "options": option_payloads, "write_kind": write_kind}
 

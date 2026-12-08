@@ -854,6 +854,11 @@ class ContractTransportOptionVO(BaseModel):
     maxPassengers: int = 1
     onRequest: bool = False
     agencyId: Optional[str] = None
+    # TC (2026-12-08): flat supplement for per-vehicle transports (pricePerPax=False).
+    # Mirrors vehiclePrice on the parent: vehiclePriceSupplement = this bracket's full price
+    # minus the base vehiclePrice. Each option carries its own value; write one PUT per option.
+    vehiclePriceSupplement: float = 0.0
+    vehicleRTPriceSupplement: float = 0.0
     prices: List[ContractTransportOptionPriceVO] = []
     inventories: List[ContractTransportOptionInventoryVO] = []
     stopSales: List[StopSale] = []
