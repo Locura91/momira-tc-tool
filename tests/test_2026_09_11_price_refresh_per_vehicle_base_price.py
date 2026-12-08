@@ -53,7 +53,7 @@ def _per_vehicle_record(vehicle_price=100.0, base_adult=0.0):
 def _option(code, min_pax, max_pax, supplement=0.0):
     return {
         "code": code, "minPassengers": min_pax, "maxPassengers": max_pax,
-        "prices": [{"adultPriceSupplement": supplement}] if supplement else [],
+        "prices": [{"vehiclePriceSupplement": supplement}] if supplement else [],
         "translations": {"EN": {"name": code}},
     }
 
@@ -124,7 +124,7 @@ def _per_vehicle_route(min_max=((1, 3), (1, 8))):
              "unit_price": 100.0, "name": "Sedan", "raw": {"code": "Sedan", "prices": []}},
             {"code": "Hiace", "min_pax": min_max[1][0], "max_pax": min_max[1][1],
              "unit_price": 140.0, "name": "Hiace",
-             "raw": {"code": "Hiace", "prices": [{"adultPriceSupplement": 40.0}]}},
+             "raw": {"code": "Hiace", "prices": [{"vehiclePriceSupplement": 40.0}]}},
         ],
         "raw": {"id": "TRANSPORT-1", "pricePerPax": False, "vehiclePrice": 100.0,
                "baseAdultPrice": 0.0, "baseChildrenPrice": 0.0, "baseInfantPrice": 0.0},
@@ -165,7 +165,7 @@ def test_per_vehicle_rebuild_of_the_supplement_modality_nets_out_to_the_correct_
     assert payloads["write_kind"] == "supplement"
     assert payloads["transport"]["vehiclePrice"] == 100.0  # unchanged - this round never moves it
     hiace_payload = next(o for o in payloads["options"] if o["code"] == "Hiace")
-    hiace_supplement = hiace_payload["payload"]["prices"][0]["adultPriceSupplement"]
+    hiace_supplement = hiace_payload["payload"]["prices"][0]["vehiclePriceSupplement"]
     assert round(100.0 + hiace_supplement, 2) == 150.0
 
 

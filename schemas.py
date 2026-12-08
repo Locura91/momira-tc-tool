@@ -826,6 +826,10 @@ class ContractTransportOptionPriceVO(BaseModel):
     adultRTPriceSupplement: float = 0.0
     childrenRTPriceSupplement: float = 0.0
     infantRTPriceSupplement: float = 0.0
+    # Confirmed added by TC (2026-12-08): per-vehicle supplement for transports where
+    # pricePerPax=False (the whole vehicle is one lump price, no headcount split).
+    vehiclePriceSupplement: float = 0.0
+    vehicleRTPriceSupplement: float = 0.0
 
 
 class ContractTransportOptionVO(BaseModel):

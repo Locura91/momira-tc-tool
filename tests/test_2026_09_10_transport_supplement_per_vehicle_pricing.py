@@ -59,21 +59,25 @@ def test_percent_supplement_on_a_per_vehicle_transport_compounds_onto_vehicle_pr
         client, "S1", "Transport", "transport_supplement", item_data)
     assert planned["will_change"] == 1
     entry = planned["items"][0]["record"]["prices"][0]
-    assert entry["adultPriceSupplement"] == 15.0  # 15% of vehiclePrice=100, NOT 0
-    assert entry["childrenPriceSupplement"] == 0.0
-    assert entry["infantPriceSupplement"] == 0.0
+    # TC added vehiclePriceSupplement (2026-12-08) - per-vehicle supplements now land there,
+    # NOT in adultPriceSupplement. adultPriceSupplement must remain 0 (untouched).
+    assert entry["vehiclePriceSupplement"] == 15.0  # 15% of vehiclePrice=100
+    assert entry.get("adultPriceSupplement", 0.0) == 0.0
+    assert entry.get("childrenPriceSupplement", 0.0) == 0.0
+    assert entry.get("infantPriceSupplement", 0.0) == 0.0
 
 
-def test_absolute_supplement_on_a_per_vehicle_transport_also_only_writes_adult_field():
+def test_absolute_supplement_on_a_per_vehicle_transport_also_only_writes_vehicle_field():
     client = _per_vehicle_client(vehicle_price=100.0)
     item_data = {"name": "High Season", "amount": 25, "is_percent": False,
                 "start_date": "2026-10-01", "end_date": "2027-04-30"}
     planned = bulk_notes.plan_structured(
         client, "S1", "Transport", "transport_supplement", item_data)
     entry = planned["items"][0]["record"]["prices"][0]
-    assert entry["adultPriceSupplement"] == 25.0
-    assert entry["childrenPriceSupplement"] == 0.0
-    assert entry["infantPriceSupplement"] == 0.0
+    assert entry["vehiclePriceSupplement"] == 25.0
+    assert entry.get("adultPriceSupplement", 0.0) == 0.0
+    assert entry.get("childrenPriceSupplement", 0.0) == 0.0
+    assert entry.get("infantPriceSupplement", 0.0) == 0.0
 
 
 def test_per_pax_transport_is_unaffected_and_still_uses_the_three_base_price_fields():

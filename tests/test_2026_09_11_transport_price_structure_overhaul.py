@@ -115,7 +115,7 @@ def _route_two_modalities(sedan_price=100.0, hiace_price=140.0, override=(1, 3))
              "name": "Sedan", "raw": {"code": "Sedan", "prices": []}},
             {"code": "Hiace", "min_pax": 1, "max_pax": 8, "unit_price": hiace_price,
              "name": "Hiace", "raw": {"code": "Hiace",
-                                      "prices": [{"adultPriceSupplement": hiace_price - sedan_price}]}},
+                                      "prices": [{"vehiclePriceSupplement": hiace_price - sedan_price}]}},
         ],
         "raw": {"id": "TRANSPORT-1", "pricePerPax": False, "vehiclePrice": sedan_price,
                 "baseAdultPrice": 0.0, "baseChildrenPrice": 0.0, "baseInfantPrice": 0.0,
@@ -194,7 +194,7 @@ def test_rebuild_prices_writes_every_seasonal_period_for_the_touched_modality():
     hiace_payload = next(o for o in payloads["options"] if o["code"] == "Hiace")
     prices = hiace_payload["payload"]["prices"]
     assert len(prices) == 2  # both seasons written, the old flat entry replaced
-    by_dates = {(p["startDate"], p["endDate"]): p["adultPriceSupplement"] for p in prices}
+    by_dates = {(p["startDate"], p["endDate"]): p.get("vehiclePriceSupplement", p.get("adultPriceSupplement", 0)) for p in prices}
     assert by_dates[("2026-08-25", "2026-09-30")] == round(200.0 - 100.0, 2)
     assert by_dates[("2026-10-01", "2027-04-30")] == round(220.0 - 100.0, 2)
 
@@ -216,6 +216,6 @@ def test_rebuild_prices_preserves_a_period_this_round_never_touched():
     assert len(prices) == 2
     untouched = next(p for p in prices if p["adultPriceSupplement"] == 999.0)
     assert untouched["startDate"] == "2020-01-01" and untouched["endDate"] == "2026-08-24"
-    new_one = next(p for p in prices if p["adultPriceSupplement"] != 999.0)
+    new_one = next(p for p in prices if p.get("vehiclePriceSupplement", p.get("adultPriceSupplement", 0)) != 999.0)
     assert new_one["startDate"] == "2026-10-01" and new_one["endDate"] == "2027-04-30"
-    assert new_one["adultPriceSupplement"] == round(220.0 - 100.0, 2)
+    assert new_one["vehiclePriceSupplement"] == round(220.0 - 100.0, 2)

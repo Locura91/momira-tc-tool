@@ -325,10 +325,14 @@ def _find_entry_for_period(option: Dict[str, Any], start_date: Optional[str],
 
 
 def option_unit_price(option: Dict[str, Any], base_adult: float) -> float:
-    """What one passenger in this bracket actually costs RIGHT NOW: base plus whichever of this
-    option's price entries is active today (see _select_price_entry)."""
+    """What one passenger/vehicle in this bracket actually costs RIGHT NOW: base plus whichever
+    of this option's price entries is active today (see _select_price_entry).
+
+    TC (2026-12-08) added vehiclePriceSupplement for per-vehicle options (pricePerPax=False).
+    We sum both fields: exactly one will be nonzero for any real option — adultPriceSupplement
+    for per-pax options and vehiclePriceSupplement for per-vehicle ones."""
     current = _select_price_entry(option.get("prices") or [])
-    supplement = _num((current or {}).get("adultPriceSupplement"))
+    supplement = _num((current or {}).get("adultPriceSupplement")) + _num((current or {}).get("vehiclePriceSupplement"))
     return round(base_adult + supplement, 2)
 
 
@@ -1959,7 +1963,9 @@ def build_proposals(routes: List[Dict[str, Any]],
                         existing_entry = _find_entry_for_period(option, period["start_date"],
                                                                 period["end_date"])
                         if existing_entry is not None:
-                            old_total = round(base_reference + _num(existing_entry.get("adultPriceSupplement")), 2)
+                            # Sum both supplement fields (exactly one nonzero per option type).
+                            old_supp = _num(existing_entry.get("adultPriceSupplement")) + _num(existing_entry.get("vehiclePriceSupplement"))
+                            old_total = round(base_reference + old_supp, 2)
                         else:
                             old_total = None
                         if old_total is not None and abs(period["price"] - old_total) < 0.005:
@@ -2395,12 +2401,14 @@ def _rebuild_transfer_prices(route: Dict[str, Any],
 
 
 def _option_supplement(option: Dict[str, Any]) -> float:
-    """This option's CURRENT live adultPriceSupplement (0.0 if it has no price entry at all -
+    """This option's CURRENT live supplement (0.0 if it has no price entry at all -
     the confirmed real shape for a bracket that costs exactly the base rate, see
-    schemas.ContractTransportOptionPriceVO's own docstring)."""
+    schemas.ContractTransportOptionPriceVO's own docstring).
+
+    TC (2026-12-08) added vehiclePriceSupplement; sum both since exactly one is nonzero."""
     for price in ((option.get("raw") or {}).get("prices") or []):
         if isinstance(price, dict):
-            return _num(price.get("adultPriceSupplement"))
+            return _num(price.get("adultPriceSupplement")) + _num(price.get("vehiclePriceSupplement"))
     return 0.0
 
 
@@ -2617,7 +2625,9 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         for c in this_option_changes:
             existing = _find_entry_for_period(option, c.get("start_date"), c.get("end_date"))
             updated = dict(existing) if existing else {}
-            updated["adultPriceSupplement"] = round(_num(c["new"]) - base_for_supplement_calc, 2)
+            # TC (2026-12-08): per-vehicle options use vehiclePriceSupplement; per-pax use adultPriceSupplement.
+            supp_field = "vehiclePriceSupplement" if not per_pax else "adultPriceSupplement"
+            updated[supp_field] = round(_num(c["new"]) - base_for_supplement_calc, 2)
             # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11, real bulk Apply failure -
             # see _current_base_option's docstring above): a NEW price entry (no existing entry
             # matched this period) had no startDate/endDate at all, and Travel Compositor's

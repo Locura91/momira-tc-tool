@@ -384,6 +384,8 @@ _TRANSPORT_BASE_PRICE_FIELDS = (
 _TRANSPORT_SUPPLEMENT_PRICE_FIELDS = (
     "adultPriceSupplement", "childrenPriceSupplement", "infantPriceSupplement",
     "adultRTPriceSupplement", "childrenRTPriceSupplement", "infantRTPriceSupplement",
+    # Confirmed added by TC (2026-12-08): per-vehicle supplement field.
+    "vehiclePriceSupplement", "vehicleRTPriceSupplement",
 )
 
 
@@ -605,6 +607,8 @@ def _day_offset(date_str: str, days: int) -> str:
 _TRANSPORT_OPTION_PRICE_SUPP_FIELDS = (
     "adultPriceSupplement", "childrenPriceSupplement", "infantPriceSupplement",
     "adultRTPriceSupplement", "childrenRTPriceSupplement", "infantRTPriceSupplement",
+    # Confirmed added by TC (2026-12-08): per-vehicle supplement field.
+    "vehiclePriceSupplement", "vehicleRTPriceSupplement",
 )
 
 
@@ -741,8 +745,12 @@ def _plan_transport_supplement(client, supplier_id: str, name: str, start_date: 
             }
             supplement_fields = ("adult", "children", "infant")
         else:
-            base = {"adult": _safe_float(t.get("vehiclePrice")), "children": 0.0, "infant": 0.0}
-            supplement_fields = ("adult",)
+            # Per-vehicle transport: single lump price on the vehicle, no headcount split.
+            # TC (2026-12-08) added vehiclePriceSupplement to ContractTransportOptionPriceVO;
+            # use that field instead of adultPriceSupplement so the supplement lands where TC
+            # now expects it for per-vehicle options.
+            base = {"vehicle": _safe_float(t.get("vehiclePrice"))}
+            supplement_fields = ("vehicle",)
         for code in (t.get("optionCodes") or []):
             item_id = f"{t_id}:{code}"
             try:
