@@ -1720,18 +1720,35 @@ def flat_price_modalities(route: Dict[str, Any]) -> List[str]:
 def _auto_detect_base_bracket(options: list) -> Optional[Tuple[int, int]]:
     """Auto-detect which modality is the base price bracket.
 
-    The base modality is the one with NO price supplement entries (empty ``prices`` array
-    in the raw option data). If exactly one modality has no supplements, return its
-    (min_pax, max_pax) tuple. Otherwise return None (ambiguous / not detectable).
+    For per-vehicle transports (vehiclePriceSupplement as flat field on option): the base
+    has vehiclePriceSupplement == 0. If exactly one modality has 0, return it. If all are 0
+    (all supplements deleted/missing), fall back to the lowest minPassengers — that modality
+    is always the cheapest bracket and therefore the base vehicle price.
+
+    For per-pax transports: the base has an empty prices[] array (no supplement entries).
     """
-    no_supplement = []
-    for o in options:
-        raw = o.get("raw") or {}
-        prices = raw.get("prices") or []
-        if not prices:
-            no_supplement.append((o["min_pax"], o["max_pax"]))
-    if len(no_supplement) == 1:
-        return no_supplement[0]
+    # Per-vehicle: check flat vehiclePriceSupplement field.
+    has_flat = any(_num((o.get("raw") or {}).get("vehiclePriceSupplement")) != 0.0
+                   for o in options)
+    if has_flat:
+        no_flat_supp = [(o["min_pax"], o["max_pax"]) for o in options
+                        if _num((o.get("raw") or {}).get("vehiclePriceSupplement")) == 0.0]
+        if len(no_flat_supp) == 1:
+            return no_flat_supp[0]
+
+    # All flat supplements are 0 (all deleted/missing) or per-pax: check prices[] array.
+    no_prices = [(o["min_pax"], o["max_pax"]) for o in options
+                 if not ((o.get("raw") or {}).get("prices") or [])]
+    if len(no_prices) == 1:
+        return no_prices[0]
+
+    # Last resort for per-vehicle when ALL supplements are 0: lowest minPassengers is the base.
+    all_flat_zero = all(_num((o.get("raw") or {}).get("vehiclePriceSupplement")) == 0.0
+                        for o in options)
+    if all_flat_zero and options:
+        sorted_opts = sorted(options, key=lambda o: o.get("min_pax", 0))
+        return (sorted_opts[0]["min_pax"], sorted_opts[0]["max_pax"])
+
     return None
 
 
