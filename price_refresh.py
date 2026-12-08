@@ -2647,13 +2647,18 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         # in the payload body — pin it explicitly.
         payload["code"] = option["code"]
         if not per_pax:
-            # Per-vehicle: ONLY write vehiclePriceSupplement as a flat field on the option.
-            # NEVER modify prices[] — preserve it exactly as TC returned it. Sending prices: []
-            # deletes existing supplement rows in TC admin. The rule is update-only: if the
-            # supplement doesn't exist yet, the human adds it in TC admin first.
+            # Per-vehicle: write vehiclePriceSupplement BOTH as a flat field on the option AND
+            # inside each prices[] entry. TC may read the supplement from either location
+            # depending on GET vs PUT path. Also set currency on every prices[] entry from the
+            # transport's basic info — missing currency causes TC to default to EUR which
+            # conflicts with the transport's actual currency and zeroes the supplement.
             supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
             payload["vehiclePriceSupplement"] = supp_val_for_option
-            # prices[] left as-is from option["raw"] — no change to it.
+            for pe in (payload.get("prices") or []):
+                if isinstance(pe, dict):
+                    pe["vehiclePriceSupplement"] = supp_val_for_option
+                    if transport_currency:
+                        pe["currency"] = transport_currency
         else:
             # Per-pax: update adultPriceSupplement inside prices[].
             # Currency always comes from the transport's basic information.
