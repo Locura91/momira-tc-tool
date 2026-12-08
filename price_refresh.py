@@ -1742,13 +1742,6 @@ def _auto_detect_base_bracket(options: list) -> Optional[Tuple[int, int]]:
     if len(no_prices) == 1:
         return no_prices[0]
 
-    # Last resort for per-vehicle when ALL supplements are 0: lowest minPassengers is the base.
-    all_flat_zero = all(_num((o.get("raw") or {}).get("vehiclePriceSupplement")) == 0.0
-                        for o in options)
-    if all_flat_zero and options:
-        sorted_opts = sorted(options, key=lambda o: o.get("min_pax", 0))
-        return (sorted_opts[0]["min_pax"], sorted_opts[0]["max_pax"])
-
     return None
 
 
@@ -2648,31 +2641,34 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
         # entry, each its own non-overlapping date range. Every period this round is NOT writing
         # (a season the document didn't mention, or a season belonging to a different round)
         # survives here byte for byte.
-        # Currency always comes from the transport's basic information — read it from the
-        # parent record and set it explicitly on every price entry we write or echo back.
-        # Never rely on whatever TC defaulted (e.g. "EUR" on a USD transport).
         transport_currency = parent.get("currency") or ""
-        new_entries = []
-        for e in raw_entries:
-            if id(e) not in touched_ids:
-                clean = json.loads(json.dumps(e))
-                if transport_currency:
-                    clean["currency"] = transport_currency
-                new_entries.append(clean)
-        for c in this_option_changes:
-            if per_pax:
+        payload = json.loads(json.dumps(option["raw"]))
+        # DEFENSIVE FIX (2026-09-11): TC identifies which option to update from the 'code' field
+        # in the payload body — pin it explicitly.
+        payload["code"] = option["code"]
+        if not per_pax:
+            # Per-vehicle: ONLY write vehiclePriceSupplement as a flat field on the option.
+            # NEVER modify prices[] — preserve it exactly as TC returned it. Sending prices: []
+            # deletes existing supplement rows in TC admin. The rule is update-only: if the
+            # supplement doesn't exist yet, the human adds it in TC admin first.
+            supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
+            payload["vehiclePriceSupplement"] = supp_val_for_option
+            # prices[] left as-is from option["raw"] — no change to it.
+        else:
+            # Per-pax: update adultPriceSupplement inside prices[].
+            # Currency always comes from the transport's basic information.
+            new_entries = [json.loads(json.dumps(e)) for e in raw_entries if id(e) not in touched_ids]
+            if transport_currency:
+                for e in new_entries:
+                    e["currency"] = transport_currency
+            for c in this_option_changes:
                 existing = _find_entry_for_period(option, c.get("start_date"), c.get("end_date"))
                 updated = dict(existing) if existing else {}
                 updated["adultPriceSupplement"] = round(_num(c["new"]) - base_for_supplement_calc, 2)
                 if transport_currency:
                     updated["currency"] = transport_currency
-                # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11, real bulk Apply failure -
-                # see _current_base_option's docstring above): a NEW price entry (no existing entry
-                # matched this period) had no startDate/endDate at all, and Travel Compositor's
-                # TransportContractPrice requires both non-null on write. A period the DOCUMENT itself
-                # stated a date for uses that date; otherwise the parent's own startDate/endDate (never
-                # touched by this flow) are the correct values to carry forward, exactly matching how
-                # builder.build_transport_payloads seeds a brand-new price entry at create time.
+                # CONFIRMED REAL PRODUCTION BUG (product owner, 2026-09-11): a NEW price entry
+                # had no startDate/endDate, causing "must not be null" failures on write.
                 if c.get("start_date"):
                     updated["startDate"] = c["start_date"]
                 elif not updated.get("startDate"):
@@ -2682,20 +2678,7 @@ def rebuild_prices(route: Dict[str, Any], changes: List[Dict[str, Any]]) -> Dict
                 elif not updated.get("endDate"):
                     updated["endDate"] = parent.get("endDate") or "2049-12-31"
                 new_entries.append(updated)
-            # Per-vehicle: supplement is a flat field on the option (see payload below) — no
-            # prices[] entry needed. The existing entries are kept as-is (minus currency above).
-        payload = json.loads(json.dumps(option["raw"]))
-        # DEFENSIVE FIX (2026-09-11): TC identifies which option to update from the 'code' field
-        # in the payload body — pin it explicitly.
-        payload["code"] = option["code"]
-        payload["prices"] = new_entries
-        if not per_pax and this_option_changes:
-            # TC (2026-12-08): vehiclePriceSupplement is a flat field on the option object,
-            # mirroring how vehiclePrice is flat on the parent transport. Each option gets its
-            # own value = its full price minus the base vehiclePrice. No currency field — the
-            # transport's currency (from basic info) applies to all price fields.
-            supp_val_for_option = round(_num(this_option_changes[0]["new"]) - base_for_supplement_calc, 2)
-            payload["vehiclePriceSupplement"] = supp_val_for_option
+            payload["prices"] = new_entries
         option_payloads.append({"code": option["code"], "payload": payload})
     return {"transport": parent, "options": option_payloads, "write_kind": write_kind}
 
