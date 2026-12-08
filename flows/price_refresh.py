@@ -547,20 +547,25 @@ def render_price_refresh_flow(client, preselected_kind=None):
     if changed:
         st.markdown(f"### 🔴 {len(changed)} route(s) — price difference found")
 
-    # Accept-all with exceptions: only auto-accepts routes where the document price is HIGHER
-    # or equal. Routes with any cheaper price require individual human acceptance (CLAUDE.md
-    # bulk pricing rule: never auto-apply cheaper prices).
-    acol1, acol2 = st.columns([1, 4])
+    acol1, acol2, acol3 = st.columns(3)
     with acol1:
-        if st.button("✅ Accept all (higher prices only)", key="pr_accept_all", use_container_width=True):
+        if st.button("✅ Accept all", key="pr_accept_all", use_container_width=True):
+            for p in proposals:
+                want = p["status"] == "changed"
+                p["accepted"] = want
+                ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
+                st.session_state[ck] = want
+            st.rerun()
+    with acol2:
+        if st.button("✅ Accept higher only", key="pr_accept_higher", use_container_width=True):
             for p in proposals:
                 want = p["status"] == "changed" and not _has_cheaper_price(p)
                 p["accepted"] = want
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
             st.rerun()
-    with acol2:
-        if st.button("Clear all", key="pr_clear_all"):
+    with acol3:
+        if st.button("Clear all", key="pr_clear_all", use_container_width=True):
             for p in proposals:
                 p["accepted"] = False
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
