@@ -291,14 +291,11 @@ def render_generic_cancellation_bulk_flow(client, product_type):
             # after being set. So "updated" below is 100% true for the voucher text - it is
             # NOT a partial/silent-failure caveat - there is simply no structured field on
             # this product type's API for anything to write.
-            st.info(f"ℹ️ {product_type} has no structured cancellation field in Travel "
-                    f"Compositor's API at all (confirmed via a live GET before/after diff, "
-                    f"2026-09-11) - only the customer-facing voucher text below was changed. "
-                    f"If {product_type}'s own \"Cancellation\" tab in Travel Compositor shows "
-                    f"a policy table, that table isn't wired to this API either - it didn't "
-                    f"change when set directly there either. Worth asking Travel Compositor "
-                    f"support whether {product_type} cancellation policies are settable via "
-                    f"API at all.")
+            st.warning(f"⚠️ **API limitation**: {product_type} has no structured cancellation "
+                       f"field in Travel Compositor's API. The cancellation policy was **only** "
+                       f"added to the Voucher Remarks text — it does **not** appear in the "
+                       f"Cancellation tab. To set a structured cancellation fee, it must be "
+                       f"done manually in Travel Compositor's admin.")
         st.caption(f"{len(ok)} updated · {len(skipped)} left unchanged (existing policy already "
                   f"as strict) · {len(failed)} failed.")
         for r in ok:
@@ -344,8 +341,11 @@ def render_generic_cancellation_bulk_flow(client, product_type):
     has_structured = product_type in ("ClosedTour", "Ticket")
     st.subheader(f"2 — New cancellation policy (will apply to up to {len(rows)} {product_type}(s))")
     if not has_structured:
-        st.caption(f"{product_type} has no separate structured cancellation field in Travel "
-                  f"Compositor - only the customer-facing Voucher remarks text is rewritten.")
+        st.warning(f"⚠️ **API limitation**: {product_type} has no structured cancellation field "
+                   f"in Travel Compositor's API. The cancellation policy will **only** be added "
+                   f"to the Voucher Remarks text — it will **not** appear in the Cancellation "
+                   f"tab. To set a structured cancellation fee, it must be done manually in "
+                   f"Travel Compositor's admin.")
 
     if "cb_new_tiers" not in st.session_state:
         default_tiers, scope_label = cancellation_bulk.default_new_tiers(supplier_id, product_type)
