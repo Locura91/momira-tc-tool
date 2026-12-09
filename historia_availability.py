@@ -341,22 +341,48 @@ def _navigate_to_dates_step(page) -> None:
     """Click through to the dates/calendar step on TravelClick.
 
     The booking page lands on Step 1 (Guests & Rooms). We need to reach the
-    calendar which is on the DATES step. Two strategies:
-      1. Click the "DATES" tab header in the top navigation bar
-      2. Fall back to clicking "UPDATE GUESTS & ROOMS" button
+    calendar which is on the DATES step.
     """
-    # Strategy 1: click the DATES tab in the top nav
+    # Wait for the page to settle after load
     try:
-        dates_tab = page.locator("text=/DATES/i").first
-        if dates_tab.is_visible(timeout=3000):
-            dates_tab.click()
-            page.wait_for_timeout(2000)
-            print("[historia] clicked DATES tab", file=_sys.stderr)
-            return
+        page.wait_for_timeout(2000)
     except Exception:
         pass
 
-    # Strategy 2: click "UPDATE GUESTS & ROOMS" button
+    # Strategy 1 (most reliable): JS click on the DATES tab in the top nav bar.
+    # The tab shows "DATES" (line 1) and "Select" (line 2). We look for any
+    # clickable element in the top 150px whose text contains "DATES".
+    try:
+        clicked = page.evaluate(r"""
+        () => {
+            // Find all elements whose text includes "DATES" near the top of the page
+            const candidates = [];
+            for (const el of document.querySelectorAll('*')) {
+                try {
+                    const t = (el.innerText || el.textContent || '').trim();
+                    if (!/DATES/i.test(t)) continue;
+                    const r = el.getBoundingClientRect();
+                    // Must be in the top nav bar area and reasonably sized
+                    if (r.top > 150 || r.height < 10 || r.width < 50) continue;
+                    if (r.height > 200) continue;  // skip the whole page container
+                    candidates.push({el, area: r.width * r.height, top: r.top});
+                } catch(e) {}
+            }
+            if (!candidates.length) return 'no_candidates';
+            // Pick the smallest (most specific) element — that's the tab itself
+            candidates.sort((a, b) => a.area - b.area);
+            candidates[0].el.click();
+            return 'clicked_' + (candidates[0].el.innerText || '').trim().substring(0, 30);
+        }
+        """)
+        print(f"[historia] DATES tab JS result: {clicked}", file=_sys.stderr)
+        if clicked and clicked.startswith("clicked_"):
+            page.wait_for_timeout(2000)
+            return
+    except Exception as exc:
+        print(f"[historia] DATES tab JS error: {exc}", file=_sys.stderr)
+
+    # Strategy 2: Playwright text locator for "UPDATE GUESTS & ROOMS" button
     try:
         update_btn = page.locator("text=/UPDATE GUESTS/i").first
         if update_btn.is_visible(timeout=3000):
@@ -367,18 +393,17 @@ def _navigate_to_dates_step(page) -> None:
     except Exception:
         pass
 
-    # Strategy 3: JS click on any element containing "DATES" in the nav bar
+    # Strategy 3: click the second step in the breadcrumb nav (index 1)
     try:
         clicked = page.evaluate(r"""
         () => {
-            for (const el of document.querySelectorAll('*')) {
-                const t = (el.textContent || '').trim();
-                if (/^DATES$/i.test(t) || /^DATES\s*Select$/i.test(t)) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width > 20 && r.height > 10 && r.top < 150) {
-                        el.click();
-                        return true;
-                    }
+            // The nav has steps: STEP 1, DATES, STEP 2, STEP 3
+            // Find all step-like containers in the header
+            const steps = document.querySelectorAll('[class*="step"], [class*="nav"] > *, [role="tab"]');
+            for (const s of steps) {
+                if (/DATES/i.test(s.innerText || s.textContent || '')) {
+                    s.click();
+                    return true;
                 }
             }
             return false;
@@ -386,7 +411,7 @@ def _navigate_to_dates_step(page) -> None:
         """)
         if clicked:
             page.wait_for_timeout(2000)
-            print("[historia] clicked DATES element via JS", file=_sys.stderr)
+            print("[historia] clicked DATES via step selector", file=_sys.stderr)
             return
     except Exception:
         pass
