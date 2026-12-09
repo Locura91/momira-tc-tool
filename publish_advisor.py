@@ -95,14 +95,17 @@ def _payload_for_review(data: Dict[str, Any], build_result: Dict[str, Any]) -> D
     for action in (build_result or {}).get("option_actions") or []:
         opt = action.get("option_payload") or {}
         supplement = 0.0
+        per_pax = bool(payload.get("pricePerPax"))
+        supp_key = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
         for price in (opt.get("prices") or []):
             if isinstance(price, dict):
-                supplement = price.get("adultPriceSupplement", 0.0) or 0.0
+                supplement = price.get(supp_key, 0.0) or 0.0
+        base = (payload.get("baseAdultPrice") or 0) if per_pax else (payload.get("vehiclePrice") or 0)
         options.append({
             "code": action.get("code"),
             "min_pax": action.get("min_occupancy"),
             "max_pax": action.get("max_occupancy"),
-            "price_for_this_bracket": round((payload.get("baseAdultPrice") or 0) + supplement, 2),
+            "price_for_this_bracket": round(base + supplement, 2),
         })
     return {
         "name": payload.get("name"),

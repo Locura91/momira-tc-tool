@@ -322,6 +322,7 @@ def render_transport_inventory_audit_flow(client):
                             st.write(
                                 f"  - Price: `{p.get('startDate', '?')}` -> "
                                 f"`{p.get('endDate', '?')}`{end_marker} | "
+                                f"vehicle={p.get('vehiclePriceSupplement', 0)} "
                                 f"adult={p.get('adultPriceSupplement', 0)} "
                                 f"child={p.get('childrenPriceSupplement', 0)} "
                                 f"infant={p.get('infantPriceSupplement', 0)}"

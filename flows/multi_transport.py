@@ -617,8 +617,10 @@ def render_multi_transport_flow(client, supplier_id, currency, release_days, tp_
                         data["modality_names"][_key] = _typed.strip()
                     else:
                         data["modality_names"].pop(_key, None)
-            _base = _safe_float(build_result["transport_payload"].get("baseAdultPrice"), fallback=0.0)
             _per_pax = bool(build_result["transport_payload"].get("pricePerPax"))
+            _base = (_safe_float(build_result["transport_payload"].get("baseAdultPrice"), fallback=0.0)
+                     if _per_pax else
+                     _safe_float(build_result["transport_payload"].get("vehiclePrice"), fallback=0.0))
             # CONFIRMED REAL RULE (product owner): "when the document says min. 2 Pax, we can
             # offer this for 1 Pax by simply increasing the cost" - flagged here rather than
             # applied silently, so a human catches it if this route genuinely shouldn't get the
@@ -630,7 +632,7 @@ def render_multi_transport_flow(client, supplier_id, currency, release_days, tp_
                     _solo_sup = 0.0
                     for _pr in (_solo_action.get("option_payload", {}).get("prices") or []):
                         if isinstance(_pr, dict):
-                            _solo_sup = _safe_float(_pr.get("adultPriceSupplement"), fallback=0.0)
+                            _solo_sup = _safe_float(_pr.get("adultPriceSupplement" if _per_pax else "vehiclePriceSupplement"), fallback=0.0)
                     _solo_price = round(_base + _solo_sup, 2)
                     st.info(f"ℹ️ The document only prices this from **{data.get('min_billable_pax') or '2+'} pax** "
                             f"up, so a **1-pax bracket at {_solo_price} {currency}** was synthesized "
@@ -641,7 +643,7 @@ def render_multi_transport_flow(client, supplier_id, currency, release_days, tp_
                 _sup = 0.0
                 for _pr in (a.get("option_payload", {}).get("prices") or []):
                     if isinstance(_pr, dict):
-                        _sup = _safe_float(_pr.get("adultPriceSupplement"), fallback=0.0)
+                        _sup = _safe_float(_pr.get("adultPriceSupplement" if _per_pax else "vehiclePriceSupplement"), fallback=0.0)
                 _unit = round(_base + _sup, 2)
                 _lo = _safe_int(a.get("min_occupancy", 1), fallback=1)
                 _rows.append({
