@@ -227,7 +227,7 @@ def _render_missing_transports_body(client, supplier_id):
                     sent = sr.get("sent") or []
                     stored = sr.get("stored") or []
                     if sent or stored:
-                        ok = "✅" if sent == stored and any(sent) else "⚠️"
+                        ok = "✅" if sent == stored else "ℹ️"
                         st.caption(f"   {ok} option {sr.get('code')}: sent supplement={sent} → TC stored={stored}")
                 if c.get("source_raw_dump") or c.get("source_parent"):
                     with st.expander("🔬 Raw source data (diagnostic — what the API GET actually returns)"):

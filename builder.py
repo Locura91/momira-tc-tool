@@ -5231,12 +5231,18 @@ def build_transport_payloads(
         # ASWHRG 2-9 pax example, prices=[]) rather than a redundant zero-supplement entry.
         prices = []
         if adult_delta != 0 or children_delta != 0 or infant_delta != 0:
-            prices = [ContractTransportOptionPriceVO(
-                startDate=effective_start_date or extracted_transport_data.get("start_date") or "",
-                adultPriceSupplement=adult_delta,
-                childrenPriceSupplement=children_delta,
-                infantPriceSupplement=infant_delta,
-            )]
+            if price_per_pax:
+                prices = [ContractTransportOptionPriceVO(
+                    startDate=effective_start_date or extracted_transport_data.get("start_date") or "",
+                    adultPriceSupplement=adult_delta,
+                    childrenPriceSupplement=children_delta,
+                    infantPriceSupplement=infant_delta,
+                )]
+            else:
+                prices = [ContractTransportOptionPriceVO(
+                    startDate=effective_start_date or extracted_transport_data.get("start_date") or "",
+                    vehiclePriceSupplement=adult_delta,
+                )]
 
         matched_existing = None
         if existing_options_snapshot:

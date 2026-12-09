@@ -340,15 +340,9 @@ def _render_review_and_publish(client, supplier_id):
                 "infant_supplement": first_price.get("infantPriceSupplement", 0.0),
             })
         else:
-            # CONFIRMED CONVENTION (builder.build_transport_payloads' own docstring):
-            # ContractTransportOptionPriceVO has no generic "vehicle" supplement field, so a
-            # per-vehicle bracket's delta is written into adultPriceSupplement the same way a
-            # per-pax bracket's is - it's the only numeric delta field the schema offers. Shown
-            # here as a single "price_supplement" column instead of three identical-looking ones,
-            # so it doesn't look like a per-passenger price that was never meant to exist.
             opt_rows.append({
                 "min_passengers": opt.get("minPassengers"), "max_passengers": opt.get("maxPassengers"),
-                "price_supplement": first_price.get("adultPriceSupplement", 0.0),
+                "price_supplement": first_price.get("vehiclePriceSupplement", 0.0),
             })
     opt_df = pd.DataFrame(opt_rows or ([{"min_passengers": 1, "max_passengers": 1,
                                         "adult_supplement": 0.0, "children_supplement": 0.0,
@@ -367,27 +361,36 @@ def _render_review_and_publish(client, supplier_id):
                 children = _safe_float(row.get("children_supplement"), fallback=0.0)
                 infant = _safe_float(row.get("infant_supplement"), fallback=0.0)
             else:
-                # Per-vehicle: one number, written into adultPriceSupplement (see the matching
-                # comment above building opt_rows for why).
-                adult = _safe_float(row.get("price_supplement"), fallback=0.0)
-                children = 0.0
-                infant = 0.0
-            # CONFIRMED CONVENTION (see builder.build_transport_payloads): a bracket that costs
-            # exactly the base rate has NO price entries at all, never a redundant zero entry.
-            if adult == 0 and children == 0 and infant == 0:
-                opt["prices"] = []
+                vehicle_supp = _safe_float(row.get("price_supplement"), fallback=0.0)
+            if per_pax:
+                if adult == 0 and children == 0 and infant == 0:
+                    opt["prices"] = []
+                else:
+                    existing_first = next(iter(opt.get("prices") or []), {})
+                    opt["prices"] = [{
+                        "name": existing_first.get("name"),
+                        "startDate": existing_first.get("startDate") or payload.get("startDate") or "",
+                        "endDate": existing_first.get("endDate") or "2049-12-31",
+                        "adultPriceSupplement": adult, "childrenPriceSupplement": children,
+                        "infantPriceSupplement": infant,
+                        "adultRTPriceSupplement": existing_first.get("adultRTPriceSupplement", 0.0),
+                        "childrenRTPriceSupplement": existing_first.get("childrenRTPriceSupplement", 0.0),
+                        "infantRTPriceSupplement": existing_first.get("infantRTPriceSupplement", 0.0),
+                    }]
             else:
-                existing_first = next(iter(opt.get("prices") or []), {})
-                opt["prices"] = [{
-                    "name": existing_first.get("name"),
-                    "startDate": existing_first.get("startDate") or payload.get("startDate") or "",
-                    "endDate": existing_first.get("endDate") or "2049-12-31",
-                    "adultPriceSupplement": adult, "childrenPriceSupplement": children,
-                    "infantPriceSupplement": infant,
-                    "adultRTPriceSupplement": existing_first.get("adultRTPriceSupplement", 0.0),
-                    "childrenRTPriceSupplement": existing_first.get("childrenRTPriceSupplement", 0.0),
-                    "infantRTPriceSupplement": existing_first.get("infantRTPriceSupplement", 0.0),
-                }]
+                if vehicle_supp == 0:
+                    opt["prices"] = []
+                else:
+                    existing_first = next(iter(opt.get("prices") or []), {})
+                    opt["prices"] = [{
+                        "name": existing_first.get("name"),
+                        "startDate": existing_first.get("startDate") or payload.get("startDate") or "",
+                        "endDate": existing_first.get("endDate") or "2049-12-31",
+                        "vehiclePriceSupplement": vehicle_supp,
+                        "adultRTPriceSupplement": existing_first.get("adultRTPriceSupplement", 0.0),
+                        "childrenRTPriceSupplement": existing_first.get("childrenRTPriceSupplement", 0.0),
+                        "infantRTPriceSupplement": existing_first.get("infantRTPriceSupplement", 0.0),
+                    }]
         st.session_state.dtp_options = options
 
     editable_table("Occupancy brackets (supplement on top of the base price above)",
