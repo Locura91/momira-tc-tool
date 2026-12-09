@@ -526,7 +526,19 @@ def _render_eh_run_now(client) -> None:
         new_ranges = plan.get("new_ranges") or []
         mod_results = plan.get("modality_results") or []
         if not new_ranges:
-            st.success(f"**{tour_code}** — nothing new to block (all dates already covered or open)")
+            st.warning(f"**{tour_code}** — reader found 0 blocked dates on the calendar")
+            try:
+                import historia_availability as _ha
+                import os as _os
+                diag_dir = _ha.DIAGNOSTIC_DIR
+                if _os.path.isdir(diag_dir):
+                    with st.expander("Show diagnostic screenshots"):
+                        for fname in sorted(_os.listdir(diag_dir)):
+                            if fname.endswith(".png"):
+                                fpath = _os.path.join(diag_dir, fname)
+                                st.image(fpath, caption=fname, use_container_width=True)
+            except Exception:
+                pass
             continue
         ranges_str = ", ".join(
             r["start"] if r["start"] == r["end"] else f"{r['start']}…{r['end']}"
@@ -673,7 +685,19 @@ def _render_historia_run_now(client) -> None:
         new_ranges = plan.get("new_ranges") or []
         mod_results = plan.get("modality_results") or []
         if not new_ranges:
-            st.success(f"**{tour_code}** — nothing new to block (all dates already covered or open)")
+            st.warning(f"**{tour_code}** — reader found 0 blocked dates on the calendar")
+            try:
+                import historia_availability as _ha
+                import os as _os
+                diag_dir = _ha.DIAGNOSTIC_DIR
+                if _os.path.isdir(diag_dir):
+                    with st.expander("Show diagnostic screenshots"):
+                        for fname in sorted(_os.listdir(diag_dir)):
+                            if fname.endswith(".png"):
+                                fpath = _os.path.join(diag_dir, fname)
+                                st.image(fpath, caption=fname, use_container_width=True)
+            except Exception:
+                pass
             continue
         ranges_str = ", ".join(
             r["start"] if r["start"] == r["end"] else f"{r['start']}…{r['end']}"

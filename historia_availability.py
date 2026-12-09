@@ -36,11 +36,27 @@ from __future__ import annotations
 
 import datetime as _dt
 import json as _json
+import os as _os
 import re as _re
 import sys as _sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-TOOL_VERSION = "2026-12-02-historia-stop-sale-reader"
+TOOL_VERSION = "2026-12-09-historia-stop-sale-reader"
+
+DIAGNOSTIC_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "historia_diagnostics")
+
+
+def _save_diagnostic(page, label: str) -> Optional[str]:
+    """Save a diagnostic screenshot. Returns the file path or None."""
+    try:
+        _os.makedirs(DIAGNOSTIC_DIR, exist_ok=True)
+        path = _os.path.join(DIAGNOSTIC_DIR, f"{label}.png")
+        page.screenshot(path=path)
+        print(f"[historia] diagnostic screenshot saved: {path}", file=_sys.stderr)
+        return path
+    except Exception as exc:
+        print(f"[historia] could not save diagnostic {label}: {exc}", file=_sys.stderr)
+        return None
 
 TRAVELCLICK_URL = (
     "https://bookings.travelclick.com/114108"
@@ -196,27 +212,55 @@ def _read_month_headers(page) -> List[Tuple[int, int]]:
 _CHECKOUT_ONLY_JS = r"""
 () => {
     const results = [];
+    const coRe = /check[\s\-]*out\s*only/i;
+
+    // Helper: check if an element or its pseudo-elements contain "check-out only"
+    function hasCheckoutOnly(el) {
+        // 1. innerText (includes CSS ::before/::after in most browsers)
+        const inner = (el.innerText || '').trim();
+        if (coRe.test(inner)) return {found: 'innerText', text: inner};
+        // 2. textContent
+        const tc = (el.textContent || '').trim();
+        if (coRe.test(tc)) return {found: 'textContent', text: tc};
+        // 3. title attribute
+        const title = el.getAttribute('title') || '';
+        if (coRe.test(title)) return {found: 'title', text: title};
+        // 4. aria-label
+        const aria = el.getAttribute('aria-label') || '';
+        if (coRe.test(aria)) return {found: 'aria-label', text: aria};
+        // 5. CSS content on ::before and ::after pseudo-elements
+        try {
+            const before = window.getComputedStyle(el, '::before').content || '';
+            if (coRe.test(before)) return {found: 'css::before', text: before};
+            const after = window.getComputedStyle(el, '::after').content || '';
+            if (coRe.test(after)) return {found: 'css::after', text: after};
+        } catch(e) {}
+        // 6. class name containing checkout/closed/blocked
+        const cls = el.className || '';
+        if (/checkout|check-out|closed|blocked|unavailable/i.test(cls))
+            return {found: 'class', text: cls};
+        return null;
+    }
+
     for (const el of document.querySelectorAll('*')) {
         try {
-            // Skip large containers — the cell is small
             if (el.children.length > 8) continue;
             const r = el.getBoundingClientRect();
             if (r.width < 10 || r.width > 350 || r.height < 10 || r.height > 200) continue;
             if (r.top < 0 || r.left < 0) continue;
 
-            // innerText includes CSS ::before/::after content; textContent does not
-            const inner = (el.innerText || '').trim();
-            if (!/check[\s\-]*out\s*only/i.test(inner)) continue;
+            const hit = hasCheckoutOnly(el);
+            if (!hit) continue;
 
-            // The cell text should start with a 1-2 digit day number
-            // Try this element and its parent to find the day number
+            // Find the day number from this element or its parent
             let dayNum = null;
             let cx = Math.round(r.left);
-            const m = inner.match(/^(\d{1,2})(?:\s|$)/);
+            const allText = (el.innerText || el.textContent || '').trim();
+            const m = allText.match(/^(\d{1,2})(?:\s|$)/);
             if (m) {
                 dayNum = parseInt(m[1], 10);
             } else if (el.parentElement) {
-                const pt = (el.parentElement.innerText || '').trim();
+                const pt = (el.parentElement.innerText || el.parentElement.textContent || '').trim();
                 const pm = pt.match(/^(\d{1,2})(?:\s|$)/);
                 if (pm) {
                     dayNum = parseInt(pm[1], 10);
@@ -231,11 +275,61 @@ _CHECKOUT_ONLY_JS = r"""
                 dayNum: dayNum,
                 x: cx,
                 y: Math.round(r.top),
-                preview: inner.substring(0, 60),
+                preview: allText.substring(0, 60),
+                method: hit.found,
             });
         } catch(e) {}
     }
     return results;
+}
+"""
+
+
+# Diagnostic JS: dump ALL day cells with their text, classes, and state
+_DUMP_ALL_CELLS_JS = r"""
+() => {
+    const cells = [];
+    for (const el of document.querySelectorAll('*')) {
+        try {
+            const r = el.getBoundingClientRect();
+            if (r.width < 20 || r.width > 200 || r.height < 20 || r.height > 200) continue;
+            if (r.top < 100 || r.left < 0) continue;
+            const t = (el.innerText || el.textContent || '').trim();
+            const m = t.match(/^(\d{1,2})(?:\s|$|\n)/);
+            if (!m) continue;
+            const day = parseInt(m[1], 10);
+            if (day < 1 || day > 31) continue;
+            // Check for any hint of "checkout" or "disabled"
+            const cls = el.className || '';
+            const style = el.getAttribute('style') || '';
+            const aria = el.getAttribute('aria-label') || el.getAttribute('aria-disabled') || '';
+            const title = el.getAttribute('title') || '';
+            let cssContent = '';
+            try {
+                const b = window.getComputedStyle(el, '::before').content || '';
+                const a = window.getComputedStyle(el, '::after').content || '';
+                if (b !== 'none' && b !== '""' && b) cssContent += 'before:' + b + ' ';
+                if (a !== 'none' && a !== '""' && a) cssContent += 'after:' + a;
+            } catch(e) {}
+            cells.push({
+                day, x: Math.round(r.left), y: Math.round(r.top),
+                text: t.substring(0, 80), cls: cls.substring(0, 100),
+                aria, title, cssContent: cssContent.trim(),
+                disabled: el.disabled || el.getAttribute('disabled') !== null,
+                childCount: el.children.length,
+            });
+        } catch(e) {}
+    }
+    // Deduplicate: keep the entry with the most info per (day, x approx)
+    const seen = {};
+    for (const c of cells) {
+        const key = c.day + '_' + Math.round(c.x / 50);
+        if (!seen[key] || (c.cssContent || c.cls || c.aria).length >
+            (seen[key].cssContent || seen[key].cls || seen[key].aria).length) {
+            seen[key] = c;
+        }
+    }
+    return Object.values(seen).sort((a, b) => a.y - b.y || a.x - b.x).slice(0, 80);
 }
 """
 
@@ -258,7 +352,26 @@ def _find_checkout_only_dates(page, months: List[Tuple[int, int]],
     print(f"[historia] 'Check-out only' cells found on this view: {len(raw)}", file=_sys.stderr)
     for item in raw:
         print(f"[historia]   day={item.get('dayNum')} x={item.get('x')} "
-              f"preview={item.get('preview', '')!r}", file=_sys.stderr)
+              f"method={item.get('method', '?')} preview={item.get('preview', '')!r}",
+              file=_sys.stderr)
+
+    # If nothing found, run diagnostic dump of ALL day cells to understand the DOM
+    if not raw:
+        try:
+            all_cells = page.evaluate(_DUMP_ALL_CELLS_JS) or []
+            print(f"[historia] DIAGNOSTIC: {len(all_cells)} day cells found on this view:",
+                  file=_sys.stderr)
+            for cell in all_cells[:30]:
+                print(f"[historia]   day={cell.get('day')} x={cell.get('x')} "
+                      f"disabled={cell.get('disabled')} "
+                      f"cls={cell.get('cls', '')!r} "
+                      f"css={cell.get('cssContent', '')!r} "
+                      f"aria={cell.get('aria', '')!r} "
+                      f"title={cell.get('title', '')!r} "
+                      f"text={cell.get('text', '')!r}",
+                      file=_sys.stderr)
+        except Exception as exc:
+            print(f"[historia] DIAGNOSTIC dump failed: {exc}", file=_sys.stderr)
 
     mid_x = 760.0
     closed: List[_dt.date] = []
@@ -437,10 +550,35 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     except Exception:
         page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=90000)
 
+    # Let the page fully render before doing anything
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    try:
+        page.wait_for_timeout(3000)
+    except Exception:
+        pass
+
+    # Diagnostic: screenshot after initial load
+    _save_diagnostic(page, "01_after_load")
+
+    # Diagnostic: dump what we see
+    try:
+        body_text = page.inner_text("body")
+        preview = body_text[:500].replace("\n", " | ")
+        print(f"[historia] page text after load: {preview}", file=_sys.stderr)
+        print(f"[historia] current URL: {page.url}", file=_sys.stderr)
+    except Exception as exc:
+        print(f"[historia] could not read page text: {exc}", file=_sys.stderr)
+
     # TravelClick may land on Step 1 (Guests & Rooms) instead of the calendar.
     # Navigate to the dates step by clicking the "DATES" tab or the
     # "UPDATE GUESTS & ROOMS" button, then wait for the calendar to appear.
     _navigate_to_dates_step(page)
+
+    # Diagnostic: screenshot after navigation attempt
+    _save_diagnostic(page, "02_after_dates_click")
 
     # Wait for the calendar grid to appear — look for any visible month name
     _month_re = _re.compile(
@@ -459,9 +597,27 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
         except Exception:
             print("[historia] WARNING: calendar month header still not visible after retry",
                   file=_sys.stderr)
+
     # Additional settle time for React to finish rendering
     try:
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(3000)
+    except Exception:
+        pass
+
+    # Diagnostic: screenshot of the calendar view
+    _save_diagnostic(page, "03_calendar_view")
+
+    # Diagnostic: dump page text to see if we're on the calendar
+    try:
+        body_text = page.inner_text("body")
+        has_checkout = "check-out only" in body_text.lower() or "checkout only" in body_text.lower()
+        has_month = bool(_month_re.search(body_text))
+        print(f"[historia] calendar check: has_month={has_month}, has_checkout_only={has_checkout}",
+              file=_sys.stderr)
+        if has_checkout:
+            print(f"[historia] GOOD: 'Check-out only' text found on page", file=_sys.stderr)
+        else:
+            print(f"[historia] WARNING: no 'Check-out only' text on visible page", file=_sys.stderr)
     except Exception:
         pass
 
