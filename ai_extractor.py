@@ -794,6 +794,18 @@ Rules:
   ============================================================
   IMPORTANT - occupancy/group-size-tiered pricing tables (columns like "1", "2-3", "4-6", "7-10", "11-14", "15+" showing per-person price by TOTAL group size): map to the 4 occupancy slots as described in the GROUP-SIZE TIERS section above. "1" → singlePrice, the tier containing 2-3 → BOTH doublePrice AND triplePrice (same amount), the tier containing 4 → quadruplePrice. Tiers above 4 pax are informational — describe them in pricing_notes. All 4 prices go into ONE price_list entry per date range. NEVER create separate price_list rows for different group-size tiers.
   CRITICAL: singlePrice/doublePrice/triplePrice/quadruplePrice for the SAME date range MUST all go into the price object of ONE SINGLE price_list entry - NEVER create multiple separate entries that share the same or overlapping startDate/endDate just to hold different occupancy tiers. Travel Compositor ADDS TOGETHER the prices from any entries with overlapping dates within one option, so multiple rows for the same period would silently produce a wrong, inflated total price. Only create a NEW entry when the dates genuinely change (e.g. a different season).
+  ============================================================
+  "PRICE FOR 2 PERSONS" RULE (CONFIRMED 2026-12-09, product owner):
+  When the document header or notes say "Price for 2 persons" (or "Rates for 2 persons", "for 2 pax",
+  "per 2 people"), the stated price is the TOTAL cost for a group of 2. This is a private-tour pricing
+  model where every 2 people share one guide/tour. Map to occupancy prices as follows:
+    - singlePrice = the full stated price (1 person needs an entire tour)
+    - doublePrice = ceil(stated_price / 2) — round UP (2 people share the tour)
+    - triplePrice = the full stated price (the 3rd person needs a new tour)
+    - quadruplePrice = ceil(stated_price / 2) (the 4th shares with the 3rd)
+  Example: "221 EUR for 2 persons" → singlePrice=221, doublePrice=111, triplePrice=221, quadruplePrice=111.
+  General pattern: odd pax (1,3) pay full price, even pax (2,4) pay half price rounded up.
+  ============================================================
 - pricing_notes: leave empty UNLESS you had to approximate or drop something while fitting an occupancy/group-size pricing table into the 4-slot Distribution schema (see above) - in that case, explain exactly what was mapped where and what was dropped, including the real numbers, so the human can catch and adjust it.
 - release_days_mentions: a list of integers - ANY explicit booking/reservation deadline or "release period"
   mentioned anywhere in the source (e.g. "must be booked at least 45 days before departure", "release
@@ -3824,6 +3836,23 @@ Extract:
   goes further (e.g. a "9-14" or "10+" column) - stop expanding a range at 9 and drop any exact-headcount
   column beyond it entirely. If the source priced groups above 9, say so in pricing_notes with the real
   numbers so a human can see what was there, but do not put it in occupancy_prices.
+  "PRICE FOR 2 PERSONS" / "PRICE FOR X PERSONS" RULE (CONFIRMED 2026-12-09, product owner):
+  When a document's header or note says "Price for 2 persons" (or "Rates for 2 persons", "for 2 pax",
+  "per 2 people"), the stated price is the TOTAL cost for a group of 2. This is a private-tour pricing
+  model where every 2 people share one guide/tour. Distribution logic:
+    - Odd pax counts (1, 3, 5, 7, 9): each person pays the FULL stated price (they need an entire
+      tour for themselves or their odd group, since it cannot be split with another person).
+    - Even pax counts (2, 4, 6, 8): each person pays HALF the stated price, rounded UP to the next
+      whole number (they share the tour with one other person).
+  Example: "221 EUR for 2 persons" → occupancy 1 = 221, occupancy 2 = ceil(221/2) = 111,
+  occupancy 3 = 221, occupancy 4 = 111, occupancy 5 = 221, occupancy 6 = 111, occupancy 7 = 221,
+  occupancy 8 = 111, occupancy 9 = 221.
+  This triggers OCCUPANCY pricing mode (set price_type to "OCCUPANCY"), NOT Distribution mode.
+  The same rule generalises to "price for X persons" where X is any number: odd pax pay full,
+  even pax pay ceil(stated_price / X * number_sharing). But in practice X is almost always 2.
+  CHILD PRICE: if the document does NOT mention a separate child rate alongside a "price for 2 persons"
+  table, set child_amount EQUAL to amount on every occupancy row (children pay the same as adults).
+  Only set a different child_amount if the document explicitly states a child discount or child price.
   SEAT-IN-COACH (SIC) COLUMN: some occupancy-band price tables carry an extra "SIC"/"Seat in Coach" column
   alongside the private/per-vehicle occupancy bands. CONFIRMED PRODUCT-OWNER RULE: if that column has a
   real price (not "N/A"/blank), it is a DIFFERENT pricing shape - a per-adult Distribution price, not part
