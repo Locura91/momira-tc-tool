@@ -1326,31 +1326,24 @@ def render_auto_added_image_review(image_urls, state_prefix):
     had no way to actually SEE what got added without decoding raw URLs from the image-URLs text
     box by hand.
 
-    This renders each auto-added image as a thumbnail with a checkbox PRE-CHECKED (value=True) -
-    keeping every image needs NO click at all, preserving the 2026-09-23 fix (the whole point of
-    that fix was removing the "must manually opt every image in" friction) - so the only action
-    a human ever takes here is UNCHECKING a bad one. There is deliberately no "Add selected"
-    button, unlike render_url_image_picker above: these images are already in image_urls by the
-    time this renders, so there's nothing to "add" - the return value is simply this render's
-    live selection, for the caller to diff against the full candidate list and drop whatever got
-    unchecked.
+    This renders each auto-added image as a thumbnail with a checkbox UNCHECKED (value=False) -
+    the human must manually select which images to keep. This prevents logos, icons and junk
+    images from silently riding along to the live listing.
 
-    Returns the list of currently-checked URLs (always a list, never None - every one of them
-    starts checked, so calling this with no image_urls given just returns []).
+    Returns the list of currently-checked URLs.
     """
     if not image_urls:
         return []
-    st.caption(f"🖼️ {len(image_urls)} image(s) found in your document/page were added "
-              f"automatically - **please verify them**: uncheck anything that isn't a real "
-              f"product photo (a logo, an icon, an unrelated banner, low quality) before "
-              f"continuing.")
+    st.caption(f"🖼️ {len(image_urls)} image(s) found in your document/page — **please select** "
+              f"only the real product photos you want to keep. Logos, icons, banners and "
+              f"low-quality images should stay unchecked.")
     cols = st.columns(3)
     selected = []
     for i, url in enumerate(image_urls):
         photo_key = abs(hash(url))  # content-based, never collides across different sets of results
         with cols[i % 3]:
             st.image(url)
-            if st.checkbox("Keep this image", value=True, key=f"{state_prefix}_keep_{photo_key}"):
+            if st.checkbox("Keep this image", value=False, key=f"{state_prefix}_keep_{photo_key}"):
                 selected.append(url)
     return selected
 
