@@ -987,7 +987,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
 
             chosen_date_fixes = [date_issues[i] for i, sel in pr_date_selections.items() if sel]
             st.session_state.pr_date_fixes = chosen_date_fixes
-            st.session_state.pr_date_fix_end = new_end_str
+            st.session_state.pr_date_fix_end_val = new_end_str
         else:
             st.session_state.pop("pr_date_fixes", None)
 
@@ -995,7 +995,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
     st.subheader("3 — Apply")
     accepted = [p for p in proposals if p.get("accepted") and p.get("changes")]
     date_fixes = st.session_state.get("pr_date_fixes") or []
-    date_fix_end = st.session_state.get("pr_date_fix_end", _EXPECTED_END)
+    date_fix_end = st.session_state.get("pr_date_fix_end_val", _EXPECTED_END)
 
 
     if date_fixes:
