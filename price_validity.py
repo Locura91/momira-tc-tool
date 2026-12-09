@@ -43,7 +43,7 @@ second one.
 """
 
 # Stamped on every delivery - see platform_store.py's own header for why.
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 import os
 import re

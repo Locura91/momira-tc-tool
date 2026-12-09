@@ -6,7 +6,7 @@ repeating the same guard and error-formatting code in every API client.
 import os
 import requests
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 
 def require_env_key(var_name: str, signup_url: str, key_url: str | None = None) -> str:

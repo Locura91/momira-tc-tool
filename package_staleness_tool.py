@@ -38,7 +38,7 @@ from package_rollover_tool import (
     _extract_pax,
 )
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 _PS_NAMESPACE = "package_staleness"
 _PS_KEY_SEEN = "all_seen_package_ids"   # accumulates every ID ever seen

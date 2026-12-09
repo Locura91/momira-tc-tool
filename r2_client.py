@@ -71,7 +71,7 @@ import mimetypes
 import requests
 from dotenv import load_dotenv
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 # CONFIRMED FIX (2026-08-22): this module reads its five R2_* values via os.getenv() below, but
 # nothing was actually loading the .env file into the process environment - the old

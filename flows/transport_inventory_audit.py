@@ -17,7 +17,7 @@ import streamlit as st
 
 from flows.flow_ui_helpers import load_momira_suppliers as _load_momira_suppliers
 
-MODULE_BUILD = "2026-11-14-price-date-fix"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 _EXPECTED_END = "2049-12-31"
 

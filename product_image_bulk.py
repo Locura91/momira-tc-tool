@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from list_response_utils import normalize_list_response
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 _WRAPPER_FALLBACKS = ("items", "data", "results", "content")
 

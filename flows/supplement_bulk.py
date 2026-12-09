@@ -20,7 +20,7 @@ from typing import Optional
 import supplement_apply
 from list_response_utils import normalize_list_response
 
-MODULE_BUILD = "2026-11-28-yearly-repeat"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 _TIME_PAT = re.compile(r"^\d{2}:\d{2}$")
 

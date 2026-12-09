@@ -24,7 +24,7 @@ name/label field. The "name" field shown in the UI is a local convenience label 
 human's own reference; it is not sent to TC and not stored.
 """
 
-MODULE_BUILD = "2026-11-27-overwrite-mode"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 import json
 import re as _re_bss

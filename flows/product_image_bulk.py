@@ -16,7 +16,7 @@ import streamlit as st
 import product_image_bulk as pib
 from app_helpers import _ur_pick_momira_supplier
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 
 def render_product_image_bulk_flow(client, product_type: str):

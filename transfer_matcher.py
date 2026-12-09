@@ -4,7 +4,7 @@ transfer_matcher.py — thin wrapper around route_matcher for Transfer products.
 All shared logic lives in route_matcher.py. This module re-exports the same
 public API names so no caller needs to change its imports.
 """
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 from route_matcher import (
     RouteMatcher,

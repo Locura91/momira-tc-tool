@@ -17,7 +17,7 @@ import streamlit as st
 
 from flows.flow_ui_helpers import load_momira_suppliers as _load_momira_suppliers
 
-MODULE_BUILD = "2026-12-02-deploy"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 _ANY_SUPPLIER = "— Any supplier —"
 _ANY_TYPE = "— Any Transport Type —"
