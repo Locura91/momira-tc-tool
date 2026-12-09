@@ -532,6 +532,59 @@ def _navigate_to_dates_step(page) -> None:
     print("[historia] WARNING: could not navigate to dates step", file=_sys.stderr)
 
 
+def _setup_network_logging(page) -> List[Dict[str, Any]]:
+    """Attach request/response logging to a Playwright page. Returns the shared log list."""
+    net_log: List[Dict[str, Any]] = []
+
+    def _on_response(resp):
+        try:
+            entry = {
+                "url": resp.url[:200],
+                "status": resp.status,
+                "method": resp.request.method,
+            }
+            # Capture JSON API responses (availability data)
+            ct = resp.headers.get("content-type", "")
+            if "json" in ct and resp.status == 200:
+                try:
+                    entry["body_preview"] = resp.text()[:500]
+                except Exception:
+                    pass
+            net_log.append(entry)
+        except Exception:
+            pass
+
+    def _on_request_failed(req):
+        try:
+            net_log.append({
+                "url": req.url[:200],
+                "method": req.method,
+                "failure": req.failure or "unknown",
+            })
+        except Exception:
+            pass
+
+    page.on("response", _on_response)
+    page.on("requestfailed", _on_request_failed)
+    return net_log
+
+
+def _save_network_log(net_log: List[Dict[str, Any]]) -> None:
+    """Save captured network log as diagnostic."""
+    try:
+        _os.makedirs(DIAGNOSTIC_DIR, exist_ok=True)
+        path = _os.path.join(DIAGNOSTIC_DIR, "network_log.json")
+        with open(path, "w") as f:
+            _json.dump(net_log, f, indent=2, default=str)
+        print(f"[historia] network log saved: {path} ({len(net_log)} entries)", file=_sys.stderr)
+        for entry in net_log:
+            status = entry.get("status", entry.get("failure", "?"))
+            print(f"[historia]   {entry.get('method','?')} {status} {entry.get('url','')}",
+                  file=_sys.stderr)
+    except Exception as exc:
+        print(f"[historia] could not save network log: {exc}", file=_sys.stderr)
+
+
 def closed_departures_for_tour(page, tour: Dict[str, Any],
                                 today: Optional[_dt.date] = None) -> List[_dt.date]:
     """All closed departure dates for one tour across the full scan window.
@@ -543,6 +596,9 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     from_day = int(tour.get("release_days") or RELEASE_DAYS) + 1
     weekday = int(tour["depart_weekday"])
     _first, last = scan_window(today, from_day, SCAN_TO_DAY)
+
+    # Set up network request/response logging to diagnose SPA loading issues
+    net_log = _setup_network_logging(page)
 
     # Load the page fresh for this tour.
     # Use wait_until="load" so all resources (JS, CSS) are loaded before proceeding.
@@ -566,6 +622,9 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
 
     # Diagnostic: screenshot after initial load
     _save_diagnostic(page, "01_after_load")
+
+    # Save network log to diagnose what the SPA is doing
+    _save_network_log(net_log)
 
     # Diagnostic: dump what we see
     try:

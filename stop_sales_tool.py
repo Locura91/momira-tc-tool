@@ -532,11 +532,25 @@ def _render_eh_run_now(client) -> None:
                 import os as _os
                 diag_dir = _ha.DIAGNOSTIC_DIR
                 if _os.path.isdir(diag_dir):
-                    with st.expander("Show diagnostic screenshots"):
+                    with st.expander("Show diagnostic screenshots & network log"):
                         for fname in sorted(_os.listdir(diag_dir)):
+                            fpath = _os.path.join(diag_dir, fname)
                             if fname.endswith(".png"):
-                                fpath = _os.path.join(diag_dir, fname)
                                 st.image(fpath, caption=fname, use_container_width=True)
+                            elif fname == "network_log.json":
+                                try:
+                                    import json as _json_mod
+                                    with open(fpath) as _f:
+                                        nlog = _json_mod.load(_f)
+                                    st.markdown(f"**Network requests:** {len(nlog)}")
+                                    for entry in nlog:
+                                        status = entry.get("status", entry.get("failure", "?"))
+                                        url = entry.get("url", "")
+                                        st.text(f"{entry.get('method','?')} {status} {url}")
+                                        if entry.get("body_preview"):
+                                            st.code(entry["body_preview"][:300], language="json")
+                                except Exception:
+                                    pass
             except Exception:
                 pass
             continue
@@ -695,11 +709,25 @@ def _render_historia_run_now(client) -> None:
                 import os as _os
                 diag_dir = _ha.DIAGNOSTIC_DIR
                 if _os.path.isdir(diag_dir):
-                    with st.expander("Show diagnostic screenshots"):
+                    with st.expander("Show diagnostic screenshots & network log"):
                         for fname in sorted(_os.listdir(diag_dir)):
+                            fpath = _os.path.join(diag_dir, fname)
                             if fname.endswith(".png"):
-                                fpath = _os.path.join(diag_dir, fname)
                                 st.image(fpath, caption=fname, use_container_width=True)
+                            elif fname == "network_log.json":
+                                try:
+                                    import json as _json_mod
+                                    with open(fpath) as _f:
+                                        nlog = _json_mod.load(_f)
+                                    st.markdown(f"**Network requests:** {len(nlog)}")
+                                    for entry in nlog:
+                                        status = entry.get("status", entry.get("failure", "?"))
+                                        url = entry.get("url", "")
+                                        st.text(f"{entry.get('method','?')} {status} {url}")
+                                        if entry.get("body_preview"):
+                                            st.code(entry["body_preview"][:300], language="json")
+                                except Exception:
+                                    pass
             except Exception:
                 pass
             continue
