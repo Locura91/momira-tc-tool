@@ -630,8 +630,12 @@ def _render_historia_run_now(client) -> None:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(
-                    headless=True, args=["--no-sandbox", "--disable-setuid-sandbox"])
-                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    headless=True,
+                    args=["--no-sandbox", "--disable-setuid-sandbox"])
+                page = browser.new_page(
+                    viewport={"width": 1280, "height": 900},
+                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                )
                 for i, tour_cfg in enumerate(tours):
                     bar.progress(i / len(tours),
                                  text=f"Reading {tour_cfg['tour_code']} ({i + 1}/{len(tours)})…")

@@ -186,7 +186,10 @@ def main(argv=None) -> int:
         browser = pw.chromium.launch(headless=not args.headful,
                                      args=["--no-sandbox", "--disable-setuid-sandbox"])
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page = browser.new_page(
+                viewport={"width": 1280, "height": 900},
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
             for tour_cfg in tours:
                 print(f"  {tour_cfg['tour_code']}  ({tour_cfg.get('name', '')})")
                 try:

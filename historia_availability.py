@@ -544,19 +544,23 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     weekday = int(tour["depart_weekday"])
     _first, last = scan_window(today, from_day, SCAN_TO_DAY)
 
-    # Load the page fresh for this tour
+    # Load the page fresh for this tour.
+    # Use wait_until="load" so all resources (JS, CSS) are loaded before proceeding.
     try:
-        page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=60000)
+        page.goto(TRAVELCLICK_URL, wait_until="load", timeout=60000)
     except Exception:
-        page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=90000)
+        try:
+            page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=90000)
+        except Exception as exc:
+            print(f"[historia] page.goto failed: {exc}", file=_sys.stderr)
 
-    # Let the page fully render before doing anything
+    # Wait for the SPA to fully render — TravelClick is JS-heavy
     try:
-        page.wait_for_load_state("networkidle", timeout=15000)
+        page.wait_for_load_state("networkidle", timeout=30000)
     except Exception:
         pass
     try:
-        page.wait_for_timeout(3000)
+        page.wait_for_timeout(5000)
     except Exception:
         pass
 
