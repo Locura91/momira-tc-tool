@@ -338,6 +338,63 @@ def _wait_for_month_change(page, previous_months: List[Tuple[int, int]],
     return False
 
 
+def _navigate_to_dates_step(page) -> None:
+    """Click through to the dates/calendar step on TravelClick.
+
+    The booking page lands on Step 1 (Guests & Rooms). We need to reach the
+    calendar which is on the DATES step. Two strategies:
+      1. Click the "DATES" tab header in the top navigation bar
+      2. Fall back to clicking "UPDATE GUESTS & ROOMS" button
+    """
+    # Strategy 1: click the DATES tab in the top nav
+    try:
+        dates_tab = page.locator("text=/DATES/i").first
+        if dates_tab.is_visible(timeout=3000):
+            dates_tab.click()
+            page.wait_for_timeout(2000)
+            print("[historia] clicked DATES tab", file=_sys.stderr)
+            return
+    except Exception:
+        pass
+
+    # Strategy 2: click "UPDATE GUESTS & ROOMS" button
+    try:
+        update_btn = page.locator("text=/UPDATE GUESTS/i").first
+        if update_btn.is_visible(timeout=3000):
+            update_btn.click()
+            page.wait_for_timeout(2000)
+            print("[historia] clicked UPDATE GUESTS & ROOMS button", file=_sys.stderr)
+            return
+    except Exception:
+        pass
+
+    # Strategy 3: JS click on any element containing "DATES" in the nav bar
+    try:
+        clicked = page.evaluate(r"""
+        () => {
+            for (const el of document.querySelectorAll('*')) {
+                const t = (el.textContent || '').trim();
+                if (/^DATES$/i.test(t) || /^DATES\s*Select$/i.test(t)) {
+                    const r = el.getBoundingClientRect();
+                    if (r.width > 20 && r.height > 10 && r.top < 150) {
+                        el.click();
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        """)
+        if clicked:
+            page.wait_for_timeout(2000)
+            print("[historia] clicked DATES element via JS", file=_sys.stderr)
+            return
+    except Exception:
+        pass
+
+    print("[historia] WARNING: could not navigate to dates step", file=_sys.stderr)
+
+
 def closed_departures_for_tour(page, tour: Dict[str, Any],
                                 today: Optional[_dt.date] = None) -> List[_dt.date]:
     """All closed departure dates for one tour across the full scan window.
@@ -356,16 +413,28 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     except Exception:
         page.goto(TRAVELCLICK_URL, wait_until="domcontentloaded", timeout=90000)
 
+    # TravelClick may land on Step 1 (Guests & Rooms) instead of the calendar.
+    # Navigate to the dates step by clicking the "DATES" tab or the
+    # "UPDATE GUESTS & ROOMS" button, then wait for the calendar to appear.
+    _navigate_to_dates_step(page)
+
     # Wait for the calendar grid to appear — look for any visible month name
+    _month_re = _re.compile(
+        r"(January|February|March|April|May|June|"
+        r"July|August|September|October|November|December)\s+20\d\d"
+    )
     try:
-        page.locator("*").filter(
-            has_text=_re.compile(
-                r"(January|February|March|April|May|June|"
-                r"July|August|September|October|November|December)\s+20\d\d"
-            )
-        ).first.wait_for(timeout=15000)
+        page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=15000)
     except Exception:
-        pass
+        # Retry navigation once — the page may have been slow to render Step 1
+        print("[historia] month header not found after first navigation attempt, retrying",
+              file=_sys.stderr)
+        _navigate_to_dates_step(page)
+        try:
+            page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=15000)
+        except Exception:
+            print("[historia] WARNING: calendar month header still not visible after retry",
+                  file=_sys.stderr)
     # Additional settle time for React to finish rendering
     try:
         page.wait_for_timeout(2000)
