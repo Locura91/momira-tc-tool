@@ -21,9 +21,8 @@ HOW STOP SALES ARE DETECTED (read-only — no dates are clicked or booked):
   A return date marked "Check-out only" is NOT a stop sale — that label means you can still
   check out there, just not check in. Only a fully disabled/greyed return date blocks the cruise.
 
-RELEASE WINDOW (confirmed with product owner): 30 days. Dates within the first 30 days are
-not yet released to us and are deliberately not written as stop sales. Scan starts at day 31
-and ends at day 365 inclusive. Day 1 is tomorrow.
+SCAN WINDOW: all dates from tomorrow through day 365. No release-day skip — every stop sale
+found is written (product owner, 2026-12-09).
 
 THIS MODULE ONLY READS. It never clicks "Confirm dates of stay" and never advances the booking
 funnel beyond the calendar. The only DOM controls it touches are the month-forward (>) arrow.
@@ -50,9 +49,9 @@ TRAVELCLICK_URL = (
 )
 SUPPLIER_ID = "MOMIRA_EG_AD"
 
-# Release window: 30 days (confirmed). Scan window: day 31 → day 365.
-RELEASE_DAYS = 30
-SCAN_FROM_DAY = RELEASE_DAYS + 1
+# No release window skip — write ALL stop sales found (product owner, 2026-12-09).
+RELEASE_DAYS = 0
+SCAN_FROM_DAY = 1
 SCAN_TO_DAY = 365
 
 # Python weekday constants

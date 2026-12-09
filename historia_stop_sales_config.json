@@ -6,7 +6,7 @@
       "name": "Historia Boutique Hotel Nile Cruise",
       "depart_weekday": 0,
       "nights": 4,
-      "release_days": 30,
+      "release_days": 0,
       "modality_codes": null
     },
     {
@@ -14,7 +14,7 @@
       "name": "Historia Dahabiya Nile Cruise",
       "depart_weekday": 4,
       "nights": 3,
-      "release_days": 30,
+      "release_days": 0,
       "modality_codes": null
     }
   ]
