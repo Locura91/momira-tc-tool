@@ -324,14 +324,16 @@ def _find_entry_for_period(option: Dict[str, Any], start_date: Optional[str],
     return None
 
 
-def option_unit_price(option: Dict[str, Any], base_adult: float) -> float:
+def option_unit_price(option: Dict[str, Any], base_adult: float,
+                      per_pax: bool = True) -> float:
     """What one passenger/vehicle in this bracket actually costs RIGHT NOW: base plus whichever
     of this option's price entries is active today (see _select_price_entry).
 
     Per-vehicle (pricePerPax=False): supplement is vehiclePriceSupplement inside prices[].
     Per-pax: supplement is adultPriceSupplement inside prices[]."""
     current = _select_price_entry(option.get("prices") or [])
-    supplement = _num((current or {}).get("adultPriceSupplement")) + _num((current or {}).get("vehiclePriceSupplement"))
+    supp_key = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
+    supplement = _num((current or {}).get(supp_key))
     return round(base_adult + supplement, 2)
 
 
@@ -428,7 +430,7 @@ def load_supplier_transports(client, supplier_id: str,
                 "code": code,
                 "min_pax": int(opt.get("minPassengers") or 1),
                 "max_pax": int(opt.get("maxPassengers") or 1),
-                "unit_price": option_unit_price(opt, base_for_options),
+                "unit_price": option_unit_price(opt, base_for_options, per_pax=per_pax),
                 "name": ((opt.get("translations") or {}).get("EN") or {}).get("name", ""),
                 "raw": opt,
             })
@@ -1958,8 +1960,8 @@ def build_proposals(routes: List[Dict[str, Any]],
                         existing_entry = _find_entry_for_period(option, period["start_date"],
                                                                 period["end_date"])
                         if existing_entry is not None:
-                            # Sum both supplement fields (exactly one nonzero per option type).
-                            old_supp = _num(existing_entry.get("adultPriceSupplement")) + _num(existing_entry.get("vehiclePriceSupplement"))
+                            _supp_key = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
+                            old_supp = _num(existing_entry.get(_supp_key))
                             old_total = round(base_reference + old_supp, 2)
                         else:
                             old_total = None
@@ -2395,20 +2397,22 @@ def _rebuild_transfer_prices(route: Dict[str, Any],
     return {"transport": payload, "options": []}
 
 
-def _option_supplement(option: Dict[str, Any]) -> float:
+def _option_supplement(option: Dict[str, Any], per_pax: bool = True) -> float:
     """This option's CURRENT live supplement (0.0 if it has no price entry at all).
 
     Per-vehicle: vehiclePriceSupplement inside prices[].
     Per-pax: adultPriceSupplement inside prices[]."""
     raw = option.get("raw") or {}
+    supp_key = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
     for price in (raw.get("prices") or []):
         if isinstance(price, dict):
-            return _num(price.get("adultPriceSupplement")) + _num(price.get("vehiclePriceSupplement"))
+            return _num(price.get(supp_key))
     return 0.0
 
 
 def _current_base_option(options: List[Dict[str, Any]],
-                         forced_bracket: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
+                         forced_bracket: Optional[Tuple[int, int]] = None,
+                         per_pax: bool = True) -> Dict[str, Any]:
     """Which option IS the transport's base modality right now - not a guess from bracket
     width, but whichever option already carries no supplement live.
 
@@ -2460,7 +2464,7 @@ def _current_base_option(options: List[Dict[str, Any]],
         forced = [o for o in options if (o["min_pax"], o["max_pax"]) == forced_bracket]
         if len(forced) == 1:
             return forced[0]
-    zero_supplement = [o for o in options if abs(_option_supplement(o)) < 0.005]
+    zero_supplement = [o for o in options if abs(_option_supplement(o, per_pax=per_pax)) < 0.005]
     if len(zero_supplement) == 1:
         return zero_supplement[0]
     return max(options, key=lambda o: (o["max_pax"] - o["min_pax"], -o["min_pax"]))
@@ -2694,7 +2698,9 @@ def supplement_calculation_examples(route: Dict[str, Any],
     options = [o for o in (route.get("options") or []) if not o.get("fetch_failed")]
     if len(options) < 2:
         return []  # a single modality is never expressed as a supplement against itself
-    base_option = _current_base_option(options, forced_bracket=route.get("base_bracket_override"))
+    per_pax = route.get("price_per_pax", True)
+    base_option = _current_base_option(options, forced_bracket=route.get("base_bracket_override"),
+                                       per_pax=per_pax)
     new_by_code = {c["code"]: c["new"] for c in changes if c["code"] == base_option["code"]}
     base_new_price = round(_num(new_by_code.get(base_option["code"], base_option["unit_price"])), 2)
     out = []

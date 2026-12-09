@@ -732,7 +732,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
             _base_price = None
             if not _is_transfer and len(_all_options) >= 2:
                 _base_option = price_refresh._current_base_option(
-                    _all_options, forced_bracket=route.get("base_bracket_override"))
+                    _all_options, forced_bracket=route.get("base_bracket_override"),
+                    per_pax=route.get("price_per_pax", True))
                 _base_code_in_changes = next((c for c in p["changes"] if c["code"] == _base_option["code"]), None)
                 _base_price = round(float(_base_code_in_changes["new"]) if _base_code_in_changes else _base_option["unit_price"], 2)
             _rows = []
@@ -832,7 +833,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
             _base_price_u = None
             if not _is_transfer_u and len(_opts_u) >= 2:
                 _base_u = price_refresh._current_base_option(
-                    _opts_u, forced_bracket=route.get("base_bracket_override"))
+                    _opts_u, forced_bracket=route.get("base_bracket_override"),
+                    per_pax=route.get("price_per_pax", True))
                 _base_price_u = round(float(_base_u.get("unit_price", 0)), 2)
             _rows_u = []
             if _is_transfer_u:
