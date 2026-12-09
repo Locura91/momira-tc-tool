@@ -174,15 +174,6 @@ def _render_missing_transports_body(client, supplier_id):
             st.markdown(
                 f"**{source.get('name') or '(unnamed)'}**{id_bit} "
                 f"— missing: **{missing_label}**{type_bit}")
-            # Manual supplement override — for the confirmed TC bug where a per-vehicle option's
-            # supplement shows in admin but the API returns 0, so it can't be copied. Enter the
-            # real supplement and it's written onto the non-base bracket(s) via the API.
-            st.number_input(
-                "Supplement to set on non-base bracket (0 = copy as-is from source)",
-                min_value=0.0, step=1.0, value=0.0,
-                key=f"mtp_supp_{g['index']}_{g['widget_token']}",
-                help="Use this only if the source's supplement shows in TC admin but comes back "
-                     "as 0 from the API. Leave at 0 to copy whatever the API returns.")
 
     st.markdown("---")
     accepted = [g for g in gaps if g["accepted"]]
@@ -201,10 +192,8 @@ def _render_missing_transports_body(client, supplier_id):
             source = g["source"]
             label = source.get("name") or f"{g['missing_from_name']} → {g['missing_to_name']}"
             bar.progress(min(i / max(total, 1), 1.0), text=f"Creating {label} ({i}/{total})")
-            supp_override = st.session_state.get(f"mtp_supp_{g['index']}_{g['widget_token']}") or 0.0
             outcome = transfer_gap_finder.create_duplicate_transport(
-                client, scanned_supplier_id, source,
-                supplement_override=supp_override if supp_override > 0 else None)
+                client, scanned_supplier_id, source)
             if outcome["status"] == "created":
                 created.append(outcome)
             elif outcome["status"] in ("partial", "created_unlinked"):

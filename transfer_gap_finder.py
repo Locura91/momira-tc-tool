@@ -636,8 +636,7 @@ def find_paired_transports(transports: List[Dict[str, Any]], api_client,
     return pairs
 
 
-def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any],
-                               supplement_override: Optional[float] = None) -> Dict[str, Any]:
+def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any]) -> Dict[str, Any]:
     """Builds and publishes ONE new Transport as the swapped-direction duplicate of `source`,
     including every one of its existing occupancy-bracket Options - the exact same fetch-source-
     options / build-swap / create-parent-inactive / create-options / link-and-activate sequence
@@ -672,8 +671,10 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any],
         opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
         if isinstance(opt, dict) and "error" not in opt:
             prices = opt.get("prices") or []
-            supplements = [p.get("adultPriceSupplement") for p in prices]
-            print(f"[diag-read] source option code={opt_code} prices_count={len(prices)} supplements={supplements} pricePerPax={source.get('pricePerPax')}")
+            per_pax = bool(source.get("pricePerPax", True))
+            supp_field = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
+            supplements = [p.get(supp_field) for p in prices]
+            print(f"[diag-read] source option code={opt_code} prices_count={len(prices)} supplements={supplements} pricePerPax={per_pax}")
             # Full raw dump of every price entry so we can see WHICH field holds the supplement
             # (adultPriceSupplement vs adultRTPriceSupplement vs a dated entry, etc.).
             source_raw_dump.append({
@@ -699,17 +700,6 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any],
         build_transport_option_swap_payload(opt, new_dep_name, new_arr_name) for opt in source_options
     ]
 
-    # Manual supplement override: when TC's API returns 0 for a per-vehicle option's supplement
-    # (a confirmed TC admin-save-vs-API discrepancy — the admin UI shows a value that never
-    # persists to the contract API), the human can type the real supplement here and we write it
-    # onto every non-base bracket (one that already carries a prices[] entry; the base bracket has
-    # prices=[] and must stay at the base vehiclePrice). The supplement_report in the result then
-    # confirms whether TC accepted the API write (sent==stored).
-    if supplement_override is not None and supplement_override > 0:
-        for opt in duplicated_options:
-            for entry in (opt.get("prices") or []):
-                entry["adultPriceSupplement"] = float(supplement_override)
-
     payload["optionCodes"] = []
     payload["active"] = False
 
@@ -728,18 +718,19 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any],
     failed_options = []
     created_codes = []
     supplement_report = []
+    per_pax = bool(source.get("pricePerPax", True))
+    supp_field = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
     for opt in duplicated_options:
-        src_supps = [p.get("adultPriceSupplement") for p in (opt.get("prices") or [])]
+        src_supps = [p.get(supp_field) for p in (opt.get("prices") or [])]
         opt_result = client.create_transport_option(supplier_id, new_id, opt)
         if isinstance(opt_result, dict) and "error" in opt_result:
             failed_options.append((opt.get("code"), opt_result))
             continue
         created_codes.append(opt.get("code"))
-        # Re-fetch what TC actually stored so we can see if POST carried the supplement.
         stored = client.get_transport_option(supplier_id, new_id, opt.get("code"))
         stored_supps = []
         if isinstance(stored, dict) and "error" not in stored:
-            stored_supps = [p.get("adultPriceSupplement") for p in (stored.get("prices") or [])]
+            stored_supps = [p.get(supp_field) for p in (stored.get("prices") or [])]
         supplement_report.append({
             "code": opt.get("code"),
             "sent": src_supps,
