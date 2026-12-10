@@ -6,6 +6,7 @@ extracts services, and lets the user generate a clean, modern, printable voucher
 (no prices displayed). Per-product-type fields, emergency phone, Momira logo.
 """
 import base64
+import hashlib
 import io
 import json
 import os
@@ -329,7 +330,7 @@ _CSS = """
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  font-family: Arial, 'Liberation Sans', 'DejaVu Sans', 'Helvetica Neue', sans-serif;
   background: #eef1f5;
   color: #1c2b40;
   padding: 28px 20px;
@@ -1178,20 +1179,22 @@ def render_voucher_creation_flow(client):
     st.components.v1.html(html, height=700, scrolling=True)
 
     safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
-    if st.button("⬇ Download Voucher as PDF", key="voucher_pdf_btn", use_container_width=True, type="primary"):
-        with st.spinner("Generating PDF…"):
+    html_hash = hashlib.md5(html.encode()).hexdigest()[:12]
+    pdf_cache_key = f"voucher_pdf_{html_hash}"
+
+    if pdf_cache_key not in st.session_state:
+        with st.spinner("Preparing PDF…"):
             try:
-                pdf_bytes = _html_to_pdf(html)
-                st.session_state["voucher_pdf_bytes"] = pdf_bytes
-                st.session_state["voucher_pdf_ref"] = safe_ref
-                st.rerun()
+                st.session_state[pdf_cache_key] = _html_to_pdf(html)
             except Exception as e:
                 st.error(f"PDF generation failed: {e}")
+                st.session_state[pdf_cache_key] = None
 
-    if st.session_state.get("voucher_pdf_bytes") and st.session_state.get("voucher_pdf_ref") == safe_ref:
+    pdf_bytes = st.session_state.get(pdf_cache_key)
+    if pdf_bytes:
         st.download_button(
-            "⬇ Save PDF",
-            data=st.session_state["voucher_pdf_bytes"],
+            "⬇ Download Voucher as PDF",
+            data=pdf_bytes,
             file_name=f"voucher_{safe_ref}.pdf",
             mime="application/pdf",
             key="voucher_download_pdf",
