@@ -23,6 +23,8 @@ jobs:
           script: |
             cd /opt/momira-tc-tool
             git pull
+            /opt/momira-tc-tool/venv/bin/pip install -q -r /opt/momira-tc-tool/requirements.txt
+            /opt/momira-tc-tool/venv/bin/playwright install chromium --with-deps
             touch .env
             if [ -n "$APP_PASSWORD" ]; then
               grep -v '^APP_PASSWORD=' .env > .env.tmp || true

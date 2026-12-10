@@ -801,8 +801,7 @@ def _html_to_pdf(html: str) -> bytes:
         tmp_path = f.name
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path="/opt/pw-browsers/chromium", headless=True,
-                                        args=["--no-sandbox", "--disable-dev-shm-usage"])
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
             page = browser.new_page()
             page.goto(f"file://{tmp_path}", wait_until="networkidle")
             pdf_bytes = page.pdf(
