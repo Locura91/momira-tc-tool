@@ -187,6 +187,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
             name = p
         if name:
             passengers.append(name)
+    reseller = booking.get("resellerName") or booking.get("reseller") or booking.get("agencyName") or ""
     return {
         "adults": adults,
         "children": children,
@@ -196,6 +197,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "contact_phone": phone,
         "contact_email": email,
         "passenger_names": passengers,
+        "reseller": reseller,
     }
 
 
@@ -402,11 +404,9 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
             val += f"<br><span style='font-size:12px;color:#666'>{_esc(addr)}</span>"
         cells.append(("Accommodation", val))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
-    if d.get("guest_names"):
-        cells.append(("Guest Names", d["guest_names"]))
-    cells.append(("Lead Passenger", d.get("contact_name", "")))
-    if d.get("contact_phone"):
-        cells.append(("Mobile Number", d["contact_phone"]))
+    cells.append(("Main Guest", d.get("contact_name", "")))
+    if d.get("reseller"):
+        cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
     if d.get("supplier_ref"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
@@ -442,9 +442,9 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     if d.get("arrival_time"):
         cells.append(("Arrival Time", d["arrival_time"]))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
-    if d.get("guest_names"):
-        cells.append(("Passenger Names", d["guest_names"]))
-    cells.append(("Lead Passenger", d.get("contact_name", "")))
+    cells.append(("Main Guest", d.get("contact_name", "")))
+    if d.get("reseller"):
+        cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
     if d.get("supplier_ref"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
@@ -483,9 +483,9 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     if d.get("language"):
         cells.append(("Language", d["language"]))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
-    if d.get("guest_names"):
-        cells.append(("Traveler Names", d["guest_names"]))
-    cells.append(("Lead Traveler", d.get("contact_name", "")))
+    cells.append(("Main Guest", d.get("contact_name", "")))
+    if d.get("reseller"):
+        cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
     if d.get("supplier_ref"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
@@ -810,19 +810,17 @@ def render_voucher_creation_flow(client):
         pax_count = st.number_input("Number of passengers", min_value=0,
                                      value=pax.get("total_pax", 0), key="v_pax")
     with col_p2:
-        contact_name = st.text_input("Lead passenger",
+        contact_name = st.text_input("Main guest name",
                                       value=pax.get("contact_name", ""), key="v_lead")
-
-    guest_names = st.text_input("All guest names (comma-separated)",
-                                 value=", ".join(pax.get("passenger_names", [])), key="v_guests")
-    contact_phone = st.text_input("Mobile number",
-                                   value=pax.get("contact_phone", ""), key="v_phone")
 
     col_s1, col_s2 = st.columns(2)
     with col_s1:
         supplier = st.text_input("Supplier name", value=prefill.get("supplier", ""), key="v_supplier")
     with col_s2:
         supplier_ref = st.text_input("Supplier reference", value=prefill.get("supplier_ref", ""), key="v_sup_ref")
+
+    reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="v_reseller",
+                              help="Travel agency / reseller if applicable")
 
     emergency_phone = st.text_input("Supplier emergency phone number", key="v_emergency",
                                      help="Emergency contact number from the supplier contract")
@@ -837,8 +835,7 @@ def render_voucher_creation_flow(client):
         "service_date": service_date,
         "pax_count": pax_count,
         "contact_name": contact_name,
-        "contact_phone": contact_phone,
-        "guest_names": guest_names,
+        "reseller": reseller,
         "supplier": supplier,
         "supplier_ref": supplier_ref,
         "emergency_phone": emergency_phone,
@@ -883,7 +880,7 @@ def render_voucher_creation_flow(client):
     if not service_date:
         missing.append("Date of service")
     if not contact_name:
-        missing.append("Lead passenger")
+        missing.append("Main guest name")
     if not pax_count:
         missing.append("Number of passengers")
     if not emergency_phone:
