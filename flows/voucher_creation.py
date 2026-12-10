@@ -42,8 +42,25 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         start_dt = svc.get("startDate") or svc.get("endDate") or ""
         date_part = start_dt[:10] if start_dt else ""
         time_part = start_dt[11:16] if len(start_dt) > 11 else ""
+        transfer_type = svc.get("transferType") or ""
+        raw_flight = svc.get("flightNumber") or ""
+        airline = ""
+        flight_num = raw_flight
+        if raw_flight and len(raw_flight) >= 3:
+            i = 0
+            while i < len(raw_flight) and raw_flight[i].isalpha():
+                i += 1
+            if i >= 2:
+                airline = raw_flight[:i]
+                flight_num = raw_flight[i:]
+        is_outbound = transfer_type.upper() == "OUT"
+        flight_time = time_part if is_outbound else ""
+        pickup_time = "" if is_outbound else time_part
         raw_remarks = svc.get("remarks") or []
-        remarks_str = "\n".join(str(r) for r in raw_remarks if r) if isinstance(raw_remarks, list) else str(raw_remarks or "")
+        if isinstance(raw_remarks, list):
+            remarks_str = "\n".join(str(r) for r in raw_remarks if r)
+        else:
+            remarks_str = str(raw_remarks or "")
         accomm = ""
         if from_place.get("type") == "HOTEL":
             accomm = from_place.get("name", "")
@@ -55,18 +72,18 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "date": date_part,
             "pickup_location": from_place.get("name", ""),
             "dropoff_location": to_place.get("name", ""),
-            "pickup_time": time_part,
+            "pickup_time": pickup_time,
             "vehicle_type": svc.get("vehicleType") or "",
             "supplier": svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
             "remarks": remarks_str,
-            "flight_number": svc.get("flightNumber") or "",
-            "airline": svc.get("airline") or "",
+            "flight_number": flight_num,
+            "airline": airline,
+            "flight_time": flight_time,
             "flight_arrival_time": "",
             "accommodation": accomm,
-            "accommodation_address": "",
             "description": svc.get("providerDescription") or "",
-            "transfer_type": svc.get("transferType") or "",
+            "transfer_type": transfer_type,
             "service_type": svc.get("serviceType") or "",
             "status": svc.get("status") or "",
             "supplier_id": svc.get("supplierId") or "",
@@ -236,8 +253,13 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
                 name = p
             if name:
                 passengers.append(name)
-    reseller = (booking.get("originalBookingAgency") or booking.get("resellerName")
-                or booking.get("reseller") or booking.get("agencyName") or "")
+    user_data = booking.get("user") or {}
+    reseller = (booking.get("resellerName") or booking.get("reseller")
+                or user_data.get("agency") or "")
+    if not reseller:
+        oba = booking.get("originalBookingAgency") or ""
+        if oba and "momira" not in oba.lower():
+            reseller = oba
     return {
         "adults": adults,
         "children": children,
@@ -442,25 +464,22 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     logo_uri = _logo_data_uri()
     cells = []
     cells.append(("Date", d.get("service_date", "")))
-    cells.append(("Pickup Time", d.get("pickup_time", "")))
+    if d.get("pickup_time"):
+        cells.append(("Pickup Time", d["pickup_time"]))
+    if d.get("flight_time"):
+        cells.append(("Flight Time", d["flight_time"]))
     if d.get("flight_number"):
         cells.append(("Flight Number", d["flight_number"]))
     if d.get("airline"):
         cells.append(("Airline", d["airline"]))
-    if d.get("flight_arrival_time"):
-        cells.append(("Flight Arrival", d["flight_arrival_time"]))
     if d.get("accommodation"):
-        addr = d.get("accommodation_address", "")
-        val = d["accommodation"]
-        if addr:
-            val += f"<br><span style='font-size:12px;color:#666'>{_esc(addr)}</span>"
-        cells.append(("Accommodation", val))
+        cells.append(("Accommodation", d["accommodation"]))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
-    if d.get("supplier_ref"):
+    if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
@@ -502,7 +521,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
-    if d.get("supplier_ref"):
+    if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
@@ -547,7 +566,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
-    if d.get("supplier_ref"):
+    if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
@@ -849,8 +868,11 @@ def render_voucher_creation_flow(client):
         with col2:
             dropoff_loc = st.text_input("To location", value=prefill.get("dropoff_location", ""), key="v_to")
 
-        pickup_time = st.text_input("Pickup time (HH:MM)", value=prefill.get("pickup_time", ""), key="v_pickup_time",
-                                     help="Required if booking is pending confirmation")
+        col_pt1, col_pt2 = st.columns(2)
+        with col_pt1:
+            pickup_time = st.text_input("Pickup time (HH:MM)", value=prefill.get("pickup_time", ""), key="v_pickup_time")
+        with col_pt2:
+            flight_time = st.text_input("Flight time", value=prefill.get("flight_time", ""), key="v_flight_time")
 
         col3, col4 = st.columns(2)
         with col3:
@@ -858,13 +880,7 @@ def render_voucher_creation_flow(client):
         with col4:
             airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
 
-        flight_arrival = st.text_input("Flight arrival time", value=prefill.get("flight_arrival_time", ""), key="v_flt_arr")
-
-        col5, col6 = st.columns(2)
-        with col5:
-            accommodation = st.text_input("Accommodation", value=prefill.get("accommodation", ""), key="v_accomm")
-        with col6:
-            accommodation_addr = st.text_input("Accommodation address", value=prefill.get("accommodation_address", ""), key="v_accomm_addr")
+        accommodation = st.text_input("Accommodation", value=prefill.get("accommodation", ""), key="v_accomm")
 
     elif svc_type == "Transport":
         col1, col2 = st.columns(2)
@@ -926,9 +942,11 @@ def render_voucher_creation_flow(client):
 
     # Pre-fill from supplier data if fetched
     sup_data = st.session_state.get("voucher_supplier_data") or {}
-    default_emergency_phone = (sup_data.get("phone") or sup_data.get("emergencyPhone")
-                               or sup_data.get("telephone") or sup_data.get("contactPhone") or "")
-    default_emergency_email = (sup_data.get("email") or sup_data.get("contactEmail") or "")
+    default_emergency_phone = (sup_data.get("emergencyPhone") or sup_data.get("phone")
+                               or sup_data.get("telephone") or sup_data.get("contactPhone")
+                               or sup_data.get("emergencyTelephone") or "")
+    default_emergency_email = (sup_data.get("email") or sup_data.get("contactEmail")
+                               or sup_data.get("emergencyEmail") or "")
 
     col_e1, col_e2 = st.columns(2)
     with col_e1:
@@ -965,11 +983,10 @@ def render_voucher_creation_flow(client):
             "pickup_location": pickup_loc,
             "dropoff_location": dropoff_loc,
             "pickup_time": pickup_time,
+            "flight_time": flight_time,
             "flight_number": flight_number,
             "airline": airline,
-            "flight_arrival_time": flight_arrival,
             "accommodation": accommodation,
-            "accommodation_address": accommodation_addr,
         })
     elif svc_type == "Transport":
         voucher_data.update({
