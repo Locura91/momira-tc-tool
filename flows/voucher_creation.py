@@ -792,6 +792,33 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 </html>"""
 
 
+def _html_to_pdf(html: str) -> bytes:
+    """Render HTML voucher to PDF using Playwright headless Chromium."""
+    import tempfile
+    from playwright.sync_api import sync_playwright
+    with tempfile.NamedTemporaryFile(suffix=".html", delete=False, mode="w", encoding="utf-8") as f:
+        f.write(html)
+        tmp_path = f.name
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path="/opt/pw-browsers/chromium", headless=True,
+                                        args=["--no-sandbox", "--disable-dev-shm-usage"])
+            page = browser.new_page()
+            page.goto(f"file://{tmp_path}", wait_until="networkidle")
+            pdf_bytes = page.pdf(
+                format="A4",
+                print_background=True,
+                margin={"top": "0", "bottom": "0", "left": "0", "right": "0"},
+            )
+            browser.close()
+        return pdf_bytes
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+
+
 def _generate_voucher_html(data: Dict[str, Any]) -> str:
     svc_type = data.get("service_type", "Transfer")
     if svc_type == "Transfer":
@@ -1151,22 +1178,24 @@ def render_voucher_creation_flow(client):
     html = _generate_voucher_html(voucher_data)
     st.components.v1.html(html, height=700, scrolling=True)
 
-    col_dl1, col_dl2 = st.columns(2)
     safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
-    with col_dl1:
+    if st.button("⬇ Download Voucher as PDF", key="voucher_pdf_btn", use_container_width=True, type="primary"):
+        with st.spinner("Generating PDF…"):
+            try:
+                pdf_bytes = _html_to_pdf(html)
+                st.session_state["voucher_pdf_bytes"] = pdf_bytes
+                st.session_state["voucher_pdf_ref"] = safe_ref
+                st.rerun()
+            except Exception as e:
+                st.error(f"PDF generation failed: {e}")
+
+    if st.session_state.get("voucher_pdf_bytes") and st.session_state.get("voucher_pdf_ref") == safe_ref:
         st.download_button(
-            "Download voucher (HTML)",
-            data=html,
-            file_name=f"voucher_{safe_ref}.html",
-            mime="text/html",
-            key="voucher_download_html",
+            "⬇ Save PDF",
+            data=st.session_state["voucher_pdf_bytes"],
+            file_name=f"voucher_{safe_ref}.pdf",
+            mime="application/pdf",
+            key="voucher_download_pdf",
             use_container_width=True,
+            type="primary",
         )
-    with col_dl2:
-        if st.button("Save to server", key="voucher_save", use_container_width=True):
-            out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_output")
-            os.makedirs(out_dir, exist_ok=True)
-            html_path = os.path.join(out_dir, f"voucher_{safe_ref}.html")
-            with open(html_path, "w", encoding="utf-8") as f:
-                f.write(html)
-            st.success(f"Saved to voucher_output/voucher_{safe_ref}.html")
