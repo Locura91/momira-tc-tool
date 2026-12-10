@@ -164,6 +164,33 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     return results
 
 
+def _find_supplier_code(booking: Dict[str, Any], services: List[Dict[str, Any]]) -> str:
+    """Extract the supplier code from the booking or its services.
+    The provider field in TC typically looks like 'Marketplace Transfer MOMIRA_MY_AT Contract: TRANSFER-437881'.
+    We need to extract 'MOMIRA_MY_AT' as the supplier ID."""
+    # Try from extracted services first
+    for svc in services:
+        sup = svc.get("supplier", "")
+        if sup:
+            return sup
+    # Try from raw booking service lists
+    for key in ["transferservice", "transferService", "transportservice", "transportService",
+                "ticketservice", "ticketService"]:
+        for svc in booking.get(key) or []:
+            # supplierCode is the direct ID
+            code = svc.get("supplierCode") or svc.get("supplierId") or svc.get("supplier") or ""
+            if code:
+                return code
+            # Parse from provider string like "Marketplace Transfer MOMIRA_MY_AT Contract: ..."
+            provider = svc.get("provider") or svc.get("providerName") or ""
+            if provider:
+                parts = provider.split()
+                for p in parts:
+                    if "_" in p and p == p.upper():
+                        return p
+    return ""
+
+
 def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     all_svcs = []
     all_svcs.extend(_extract_transfers(booking))
@@ -180,9 +207,13 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
                or booking.get("leadPassenger") or booking.get("clientName") or "")
     phone = booking.get("contactPhone") or booking.get("phone") or ""
     email = booking.get("contactEmail") or booking.get("email") or ""
+    booking_date = (booking.get("bookingDate") or booking.get("creationDate")
+                    or booking.get("reservationDate") or booking.get("dateCreated")
+                    or booking.get("createDate") or "")
     passengers = []
     pax_list = (booking.get("passengers") or booking.get("travellers")
                 or booking.get("paxList") or booking.get("travelerList") or [])
+    for p in pax_list:
         name = ""
         if isinstance(p, dict):
             name = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
@@ -204,6 +235,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "contact_email": email,
         "passenger_names": passengers,
         "reseller": reseller,
+        "booking_date": booking_date,
     }
 
 
@@ -244,24 +276,24 @@ body {
 
 /* Header */
 .v-header {
-  background: linear-gradient(135deg, #1a2744 0%, #1e3a5f 100%);
-  color: #fff;
+  background: #fff;
+  color: #1a2744;
   padding: 28px 32px;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  border-bottom: 3px solid #1a2744;
 }
 .v-header-logo img {
-  height: 36px;
-  filter: brightness(0) invert(1);
+  height: 44px;
 }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
-  opacity: 0.6; margin-bottom: 2px;
+  color: #8898aa; margin-bottom: 2px;
 }
 .v-header-right .value {
-  font-size: 18px; font-weight: 700;
+  font-size: 18px; font-weight: 700; color: #1a2744;
   font-family: 'SF Mono', 'Consolas', monospace;
 }
 
@@ -419,12 +451,13 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
 
     cells_html = _build_grid_cells(cells)
     route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
-    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
 
     return _wrap_voucher(
         logo_uri=logo_uri,
         booking_ref=d.get("booking_ref", ""),
+        booking_date=d.get("booking_date", ""),
         badge_class="transfer",
         badge_text="Transfer Voucher",
         service_name=d.get("service_name", ""),
@@ -457,7 +490,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
 
     cells_html = _build_grid_cells(cells)
     route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
-    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
     desc_html = ""
     if d.get("description"):
@@ -466,6 +499,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     return _wrap_voucher(
         logo_uri=logo_uri,
         booking_ref=d.get("booking_ref", ""),
+        booking_date=d.get("booking_date", ""),
         badge_class="transport",
         badge_text="Transport Voucher",
         service_name=d.get("service_name", ""),
@@ -497,10 +531,9 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
-    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
 
-    # Description
     desc_html = ""
     if d.get("description"):
         desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Tour Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
@@ -521,6 +554,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     return _wrap_voucher(
         logo_uri=logo_uri,
         booking_ref=d.get("booking_ref", ""),
+        booking_date=d.get("booking_date", ""),
         badge_class="ticket",
         badge_text="Excursion / Ticket Voucher",
         service_name=d.get("service_name", ""),
@@ -563,12 +597,16 @@ def _build_route(from_loc: str, to_loc: str, from_label: str = "FROM", to_label:
 </div>"""
 
 
-def _build_emergency(phone: str) -> str:
-    if not phone:
+def _build_emergency(phone: str, email: str = "") -> str:
+    if not phone and not email:
         return ""
+    parts = []
+    if phone:
+        parts.append(f'<div class="v-emergency-value">&#9742; {_esc(phone)}</div>')
+    if email:
+        parts.append(f'<div class="v-emergency-value">&#9993; {_esc(email)}</div>')
     return f"""<div class="v-emergency">
-  <div class="v-emergency-icon">&#9742;</div>
-  <div><div class="v-emergency-label">Emergency Contact (Supplier)</div><div class="v-emergency-value">{_esc(phone)}</div></div>
+  <div><div class="v-emergency-label">Emergency Contact (Supplier)</div>{"".join(parts)}</div>
 </div>"""
 
 
@@ -581,7 +619,7 @@ def _build_remarks(text: str) -> str:
 </div>"""
 
 
-def _wrap_voucher(*, logo_uri, booking_ref, badge_class, badge_text,
+def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html) -> str:
     logo_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
 
@@ -616,10 +654,10 @@ def _wrap_voucher(*, logo_uri, booking_ref, badge_class, badge_text,
   </div>
 
   <div class="v-footer">
-    <div class="v-footer-text">Generated {datetime.now().strftime('%d %b %Y, %H:%M')}</div>
+    <div class="v-footer-text">Booking date: {_esc(booking_date)}</div>
     <div class="v-footer-brand">momira.travel</div>
   </div>
-  <div class="v-footer-note">Please present this voucher to your service provider. No prices are included.</div>
+  <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
 </body>
 </html>"""
@@ -687,6 +725,16 @@ def render_voucher_creation_flow(client):
                 st.session_state["voucher_services"] = services
                 pax = _pax_info(result)
                 st.session_state["voucher_pax"] = pax
+
+                # Try to auto-fetch supplier contact info
+                supplier_code = _find_supplier_code(result, services)
+                if supplier_code:
+                    try:
+                        supplier_data = booking_client.get_supplier(supplier_code)
+                        if isinstance(supplier_data, dict) and "error" not in supplier_data:
+                            st.session_state["voucher_supplier_data"] = supplier_data
+                    except Exception:
+                        pass
 
                 diag_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_diagnostics")
                 os.makedirs(diag_dir, exist_ok=True)
@@ -838,8 +886,21 @@ def render_voucher_creation_flow(client):
     reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="v_reseller",
                               help="Travel agency / reseller if applicable")
 
-    emergency_phone = st.text_input("Supplier emergency phone number", key="v_emergency",
-                                     help="Emergency contact number from the supplier contract")
+    # Pre-fill from supplier data if fetched
+    sup_data = st.session_state.get("voucher_supplier_data") or {}
+    default_emergency_phone = (sup_data.get("phone") or sup_data.get("emergencyPhone")
+                               or sup_data.get("telephone") or sup_data.get("contactPhone") or "")
+    default_emergency_email = (sup_data.get("email") or sup_data.get("contactEmail") or "")
+
+    col_e1, col_e2 = st.columns(2)
+    with col_e1:
+        emergency_phone = st.text_input("Supplier emergency phone", value=default_emergency_phone,
+                                         key="v_emergency",
+                                         help="Emergency contact number from the supplier contract")
+    with col_e2:
+        emergency_email = st.text_input("Supplier email", value=default_emergency_email,
+                                         key="v_emergency_email",
+                                         help="Supplier contact email")
 
     remarks = st.text_area("Remarks / additional info", value=prefill.get("remarks", ""), key="v_remarks")
 
@@ -847,6 +908,7 @@ def render_voucher_creation_flow(client):
     voucher_data = {
         "service_type": svc_type,
         "booking_ref": bnr,
+        "booking_date": pax.get("booking_date", ""),
         "service_name": service_name,
         "service_date": service_date,
         "pax_count": pax_count,
@@ -855,6 +917,7 @@ def render_voucher_creation_flow(client):
         "supplier": supplier,
         "supplier_ref": supplier_ref,
         "emergency_phone": emergency_phone,
+        "emergency_email": emergency_email,
         "remarks": remarks,
     }
     if svc_type == "Transfer":
@@ -901,6 +964,8 @@ def render_voucher_creation_flow(client):
         missing.append("Number of passengers")
     if not emergency_phone:
         missing.append("Supplier emergency phone")
+    if not emergency_email:
+        missing.append("Supplier email")
     if svc_type == "Transfer":
         if not pickup_loc:
             missing.append("From location")

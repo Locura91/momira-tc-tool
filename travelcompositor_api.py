@@ -302,6 +302,13 @@ class TravelCompositorAPI(TravelCompositorHTTPBase):
         res = self._request("GET", url)
         return self._handle_list_response(res)
 
+    def get_supplier(self, supplier_id: str) -> Dict[str, Any]:
+        """Executes GET /suppliers/{supplierId} — returns the full ContractSupplierVO
+        including contact info (email, phone) for emergency contact on vouchers."""
+        url = f"{self.api_base_url}/suppliers/{supplier_id}"
+        res = self._request("GET", url)
+        return self._handle_response(res)
+
     def get_all_users(self) -> List[Dict[str, Any]]:
         """
         Executes GET /user/{micrositeId} — returns real, formally-registered
