@@ -54,18 +54,36 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 airline = raw_flight[:i]
                 flight_num = raw_flight[i:]
         is_outbound = transfer_type.upper() == "OUT"
-        flight_time = time_part if is_outbound else ""
-        pickup_time = "" if is_outbound else time_part
+        is_inbound = transfer_type.upper() == "IN"
+        if is_outbound:
+            flight_time = time_part
+            pickup_time = ""
+            direction = "outbound"
+        elif is_inbound:
+            flight_time = time_part
+            pickup_time = ""
+            direction = "inbound"
+        else:
+            flight_time = ""
+            pickup_time = time_part
+            direction = ""
         raw_remarks = svc.get("remarks") or []
         if isinstance(raw_remarks, list):
             remarks_str = "\n".join(str(r) for r in raw_remarks if r)
         else:
             remarks_str = str(raw_remarks or "")
         accomm = ""
-        if from_place.get("type") == "HOTEL":
+        hub = ""
+        from_type = from_place.get("type", "")
+        to_type = to_place.get("type", "")
+        if from_type == "HOTEL":
             accomm = from_place.get("name", "")
-        elif to_place.get("type") == "HOTEL":
+            hub = to_place.get("name", "")
+        elif to_type == "HOTEL":
             accomm = to_place.get("name", "")
+            hub = from_place.get("name", "")
+        else:
+            hub = from_place.get("name", "") or to_place.get("name", "")
         results.append({
             "type": "Transfer",
             "name": svc.get("name") or "",
@@ -80,8 +98,9 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "flight_number": flight_num,
             "airline": airline,
             "flight_time": flight_time,
-            "flight_arrival_time": "",
             "accommodation": accomm,
+            "hub": hub,
+            "direction": direction,
             "description": svc.get("providerDescription") or "",
             "transfer_type": transfer_type,
             "service_type": svc.get("serviceType") or "",
@@ -462,18 +481,33 @@ _ARROW_SVG = '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000
 
 def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     logo_uri = _logo_data_uri()
+    direction = d.get("direction", "")
     cells = []
     cells.append(("Date", d.get("service_date", "")))
-    if d.get("pickup_time"):
-        cells.append(("Pickup Time", d["pickup_time"]))
-    if d.get("flight_time"):
-        cells.append(("Flight Time", d["flight_time"]))
+    if direction == "outbound":
+        if d.get("pickup_time"):
+            cells.append(("Pickup Time", d["pickup_time"]))
+        if d.get("flight_time"):
+            cells.append(("Flight Departure", d["flight_time"]))
+    elif direction == "inbound":
+        if d.get("flight_time"):
+            cells.append(("Flight Arrival", d["flight_time"]))
+        if d.get("pickup_time"):
+            cells.append(("Pickup Time", d["pickup_time"]))
+    else:
+        if d.get("pickup_time"):
+            cells.append(("Pickup Time", d["pickup_time"]))
+        if d.get("flight_time"):
+            cells.append(("Flight Time", d["flight_time"]))
     if d.get("flight_number"):
         cells.append(("Flight Number", d["flight_number"]))
     if d.get("airline"):
         cells.append(("Airline", d["airline"]))
     if d.get("accommodation"):
         cells.append(("Accommodation", d["accommodation"]))
+    if d.get("hub"):
+        hub_label = "Airport / Station" if not direction else ("Airport / Station" if direction else "Hub")
+        cells.append((hub_label, d["hub"]))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
@@ -483,7 +517,16 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
-    route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
+    if direction == "outbound":
+        route_html = _build_route(d.get("accommodation", "") or d.get("pickup_location", ""),
+                                  d.get("hub", "") or d.get("dropoff_location", ""),
+                                  from_label="PICKUP", to_label="DROP-OFF")
+    elif direction == "inbound":
+        route_html = _build_route(d.get("hub", "") or d.get("pickup_location", ""),
+                                  d.get("accommodation", "") or d.get("dropoff_location", ""),
+                                  from_label="ARRIVAL", to_label="DROP-OFF")
+    else:
+        route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
     hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
@@ -862,25 +905,30 @@ def render_voucher_creation_flow(client):
 
     # --- Per-type fields ---
     if svc_type == "Transfer":
+        direction = prefill.get("direction", "")
+        if direction == "outbound":
+            st.caption("Outbound transfer: Accommodation → Airport / Station")
+        elif direction == "inbound":
+            st.caption("Inbound transfer: Airport / Station → Accommodation")
+
         col1, col2 = st.columns(2)
         with col1:
-            pickup_loc = st.text_input("From location", value=prefill.get("pickup_location", ""), key="v_from")
+            accommodation = st.text_input("Accommodation", value=prefill.get("accommodation", ""), key="v_accomm")
         with col2:
-            dropoff_loc = st.text_input("To location", value=prefill.get("dropoff_location", ""), key="v_to")
+            hub = st.text_input("Airport / Station", value=prefill.get("hub", ""), key="v_hub")
 
         col_pt1, col_pt2 = st.columns(2)
         with col_pt1:
             pickup_time = st.text_input("Pickup time (HH:MM)", value=prefill.get("pickup_time", ""), key="v_pickup_time")
         with col_pt2:
-            flight_time = st.text_input("Flight time", value=prefill.get("flight_time", ""), key="v_flight_time")
+            flight_lbl = "Flight departure time" if direction == "outbound" else "Flight arrival time" if direction == "inbound" else "Flight time"
+            flight_time = st.text_input(flight_lbl, value=prefill.get("flight_time", ""), key="v_flight_time")
 
         col3, col4 = st.columns(2)
         with col3:
             flight_number = st.text_input("Flight number", value=prefill.get("flight_number", ""), key="v_flight")
         with col4:
             airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
-
-        accommodation = st.text_input("Accommodation", value=prefill.get("accommodation", ""), key="v_accomm")
 
     elif svc_type == "Transport":
         col1, col2 = st.columns(2)
@@ -980,13 +1028,15 @@ def render_voucher_creation_flow(client):
     }
     if svc_type == "Transfer":
         voucher_data.update({
-            "pickup_location": pickup_loc,
-            "dropoff_location": dropoff_loc,
+            "pickup_location": accommodation if direction == "outbound" else hub,
+            "dropoff_location": hub if direction == "outbound" else accommodation,
             "pickup_time": pickup_time,
             "flight_time": flight_time,
             "flight_number": flight_number,
             "airline": airline,
             "accommodation": accommodation,
+            "hub": hub,
+            "direction": direction,
         })
     elif svc_type == "Transport":
         voucher_data.update({
