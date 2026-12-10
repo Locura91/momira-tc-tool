@@ -35,7 +35,9 @@ def _logo_data_uri() -> str:
 
 def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     results = []
-    for svc in booking.get("transferservice") or booking.get("transferService") or []:
+    raw_list = (booking.get("transferservice") or booking.get("transferService")
+                or booking.get("transferServices") or booking.get("transfer") or [])
+    for svc in raw_list:
         results.append({
             "type": "Transfer",
             "name": svc.get("name") or svc.get("transferName") or "",
@@ -122,7 +124,9 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     results = []
-    for svc in booking.get("ticketservice") or booking.get("ticketService") or []:
+    raw_list = (booking.get("ticketservice") or booking.get("ticketService")
+                or booking.get("ticketServices") or booking.get("ticket") or [])
+    for svc in raw_list:
         results.append({
             "type": "Excursion / Ticket",
             "name": svc.get("name") or svc.get("ticketName") or "",
@@ -169,15 +173,16 @@ def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
-    adults = booking.get("adultCount") or 0
-    children = booking.get("childCount") or 0
-    infants = booking.get("infantCount") or 0
-    contact = booking.get("contactName") or booking.get("mainContact") or ""
+    adults = booking.get("adultCount") or booking.get("adults") or 0
+    children = booking.get("childCount") or booking.get("children") or 0
+    infants = booking.get("infantCount") or booking.get("infants") or 0
+    contact = (booking.get("contactName") or booking.get("mainContact")
+               or booking.get("leadPassenger") or booking.get("clientName") or "")
     phone = booking.get("contactPhone") or booking.get("phone") or ""
     email = booking.get("contactEmail") or booking.get("email") or ""
-    # Try to extract passenger names
     passengers = []
-    for p in booking.get("passengers") or booking.get("travellers") or []:
+    pax_list = (booking.get("passengers") or booking.get("travellers")
+                or booking.get("paxList") or booking.get("travelerList") or [])
         name = ""
         if isinstance(p, dict):
             name = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
@@ -187,7 +192,8 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
             name = p
         if name:
             passengers.append(name)
-    reseller = booking.get("resellerName") or booking.get("reseller") or booking.get("agencyName") or ""
+    reseller = (booking.get("resellerName") or booking.get("reseller")
+                or booking.get("agencyName") or booking.get("agency") or booking.get("client") or "")
     return {
         "adults": adults,
         "children": children,
@@ -700,25 +706,35 @@ def render_voucher_creation_flow(client):
     pax = st.session_state.get("voucher_pax") or {}
     bnr = st.session_state.get("voucher_booking_ref", booking_ref)
 
-    # Diagnostic expander
     if booking:
-        with st.expander("Booking data (diagnostic)"):
-            st.markdown(f"**Booking reference:** {booking.get('bookingReference', bnr)}")
+        st.success(f"Booking **{booking.get('bookingReference', bnr)}** loaded — "
+                   f"{pax.get('adults', 0)} adults, {pax.get('children', 0)} children, "
+                   f"{pax.get('infants', 0)} infants")
+        if services:
+            st.info(f"Found **{len(services)}** service(s): " +
+                    ", ".join(f"{s['type']}: {s.get('name', '') or '(unnamed)'}" for s in services))
+        else:
+            st.warning("No services of the selected type found. Check the diagnostic data below or fill in manually.")
+
+        with st.expander("Raw booking data (diagnostic)", expanded=not services):
             st.markdown(f"**Top-level keys:** `{sorted(booking.keys())}`")
-            st.markdown(f"**Passengers:** {pax.get('adults', 0)} adults, "
-                        f"{pax.get('children', 0)} children, {pax.get('infants', 0)} infants")
-            if pax.get("passenger_names"):
-                st.markdown(f"**Passenger names:** {', '.join(pax['passenger_names'])}")
-            if services:
-                st.markdown(f"**Services found:** {len(services)}")
-                for i, svc in enumerate(services):
-                    st.markdown(f"  {i+1}. **{svc['type']}**: {svc.get('name', '') or '(unnamed)'} — {svc.get('date', '')}")
-            else:
-                st.warning("No transfer/transport/ticket services found in this booking.")
             for key in sorted(booking.keys()):
                 val = booking[key]
-                if isinstance(val, (list, dict)) and val:
-                    st.markdown(f"**{key}**: {type(val).__name__} with {len(val)} item(s)")
+                if isinstance(val, list) and val:
+                    st.markdown(f"**{key}**: list with {len(val)} item(s)")
+                    if len(val) > 0 and isinstance(val[0], dict):
+                        st.markdown(f"  First item keys: `{sorted(val[0].keys())}`")
+                        st.json(val[0])
+                elif isinstance(val, dict) and val:
+                    st.markdown(f"**{key}**: dict with keys `{sorted(val.keys())}`")
+                    for sub_key, sub_val in val.items():
+                        if isinstance(sub_val, list) and sub_val:
+                            st.markdown(f"  **{key}.{sub_key}**: list with {len(sub_val)} item(s)")
+                            if isinstance(sub_val[0], dict):
+                                st.markdown(f"    First item keys: `{sorted(sub_val[0].keys())}`")
+                                st.json(sub_val[0])
+                elif val is not None and val != "" and val != 0:
+                    st.markdown(f"**{key}**: `{val}`")
 
     # ── Step 3: Editable fields (pre-filled from API) ──
     st.subheader("Step 3 — Voucher details")
