@@ -19,7 +19,9 @@ MODULE_BUILD = "2026-12-10-voucher-v2"
 # ---------------------------------------------------------------------------
 # Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
 # ---------------------------------------------------------------------------
-_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "momira-logo.png")
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
+_LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo.png")
+_DERTOUR_LOGO_PATH = os.path.join(_STATIC_DIR, "dertour-logo.svg")
 
 def _logo_data_uri() -> str:
     try:
@@ -27,6 +29,17 @@ def _logo_data_uri() -> str:
             return "data:image/png;base64," + base64.b64encode(f.read()).decode()
     except Exception:
         return ""
+
+def _dertour_logo_data_uri() -> str:
+    try:
+        with open(_DERTOUR_LOGO_PATH, "rb") as f:
+            return "data:image/svg+xml;base64," + base64.b64encode(f.read()).decode()
+    except Exception:
+        return ""
+
+def _is_dertour_reseller(reseller: str) -> bool:
+    r = reseller.lower()
+    return "dertour" in r or "der tour" in r or "der touristik" in r
 
 
 # ---------------------------------------------------------------------------
@@ -273,8 +286,12 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
             if name:
                 passengers.append(name)
     user_data = booking.get("user") or {}
-    reseller = (booking.get("resellerName") or booking.get("reseller")
-                or user_data.get("agency") or "")
+    agency = user_data.get("agency") or ""
+    if isinstance(agency, dict):
+        agency = agency.get("name") or agency.get("businessName") or ""
+    reseller = booking.get("resellerName") or booking.get("reseller") or ""
+    if not reseller and agency and "momira" not in str(agency).lower():
+        reseller = str(agency)
     if not reseller:
         oba = booking.get("originalBookingAgency") or ""
         if oba and "momira" not in oba.lower():
@@ -307,167 +324,172 @@ def _esc(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 _CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  background: #f0f2f5;
-  color: #1a1a2e;
-  padding: 24px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  background: #eef1f5;
+  color: #1c2b40;
+  padding: 28px 20px;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
+  line-height: 1.5;
 }
 
 .voucher {
-  max-width: 700px;
+  max-width: 680px;
   margin: 0 auto;
   background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 2px 20px rgba(0,0,0,0.07);
+  border-radius: 12px;
+  box-shadow: 0 1px 12px rgba(0,0,0,0.08);
   overflow: hidden;
 }
 
 /* Header */
 .v-header {
   background: #fff;
-  color: #1a2744;
-  padding: 28px 32px;
+  padding: 24px 28px 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 3px solid #1a2744;
+  border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img {
-  height: 44px;
-}
+.v-header-logo img { height: 40px; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
-  font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
-  color: #8898aa; margin-bottom: 2px;
+  font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
+  color: #9aaabb; margin-bottom: 2px;
 }
 .v-header-right .value {
-  font-size: 18px; font-weight: 700; color: #1a2744;
-  font-family: 'SF Mono', 'Consolas', monospace;
+  font-size: 17px; font-weight: 700; color: #1c2b40;
+  font-variant-numeric: tabular-nums; letter-spacing: -0.3px;
 }
+
+/* Reseller logo in header */
+.v-header-reseller img { height: 26px; }
 
 /* Type badge */
 .v-type-badge {
-  display: inline-block;
-  padding: 6px 16px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  display: inline-flex; align-items: center;
+  padding: 5px 14px; gap: 6px;
+  font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.8px;
   border-radius: 20px;
-  margin: 24px 32px 0;
+  margin: 20px 28px 0;
 }
-.v-type-badge.transfer { background: #e8f4fd; color: #1565c0; }
-.v-type-badge.transport { background: #fff3e0; color: #e65100; }
-.v-type-badge.ticket { background: #e8f5e9; color: #2e7d32; }
+.v-type-badge.transfer { background: #ebf3ff; color: #1a56aa; }
+.v-type-badge.transport { background: #fff2e5; color: #c05000; }
+.v-type-badge.ticket { background: #eaf6ea; color: #256b25; }
 
 /* Body */
-.v-body { padding: 20px 32px 28px; }
+.v-body { padding: 18px 28px 24px; }
 
 .v-service-name {
-  font-size: 20px; font-weight: 700; color: #1a2744;
-  margin-bottom: 20px; line-height: 1.3;
+  font-size: 19px; font-weight: 700; color: #1c2b40;
+  margin: 16px 0 18px; line-height: 1.3;
 }
 
 /* Route bar */
 .v-route {
-  display: flex; align-items: center; gap: 12px;
-  background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%);
-  border-radius: 12px; padding: 18px 20px;
-  margin-bottom: 24px; border: 1px solid #e3e8ef;
+  display: flex; align-items: center; gap: 10px;
+  background: #f6f8fb;
+  border-radius: 10px; padding: 16px 18px;
+  margin-bottom: 20px; border: 1px solid #e5eaf0;
 }
-.v-route-point { flex: 1; }
+.v-route-point { flex: 1; min-width: 0; }
 .v-route-label {
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1.2px; color: #8898aa; margin-bottom: 3px;
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1.2px; color: #9aaabb; margin-bottom: 2px;
 }
-.v-route-value { font-size: 16px; font-weight: 600; color: #1a2744; }
-.v-route-arrow {
-  font-size: 20px; color: #1565c0; flex-shrink: 0;
-  display: flex; align-items: center;
+.v-route-value {
+  font-size: 15px; font-weight: 600; color: #1c2b40;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.v-route-arrow svg { width: 32px; height: 32px; }
+.v-route-arrow { flex-shrink: 0; display: flex; align-items: center; }
+.v-route-arrow svg { width: 28px; height: 28px; }
 
-/* Detail rows */
+/* Detail grid */
 .v-grid {
   display: grid; grid-template-columns: 1fr 1fr;
-  gap: 0; margin-bottom: 20px;
-  border: 1px solid #e3e8ef; border-radius: 10px;
+  margin-bottom: 18px;
+  border: 1px solid #e5eaf0; border-radius: 8px;
   overflow: hidden;
 }
 .v-cell {
-  padding: 14px 18px;
+  padding: 12px 16px;
   border-bottom: 1px solid #f0f2f5;
+  background: #fff;
 }
 .v-cell:nth-child(odd) { border-right: 1px solid #f0f2f5; }
-.v-cell:last-child, .v-cell:nth-last-child(2):nth-child(odd) { border-bottom: none; }
+.v-cell:last-child { border-bottom: none; }
+.v-cell:nth-last-child(2):nth-child(odd) { border-bottom: none; }
 .v-cell.full { grid-column: 1 / -1; border-right: none; }
 .v-cell-label {
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1.2px; color: #8898aa; margin-bottom: 3px;
+  font-size: 9px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 1px; color: #9aaabb; margin-bottom: 2px;
 }
-.v-cell-value { font-size: 14px; font-weight: 500; color: #1a2744; }
+.v-cell-value { font-size: 13.5px; font-weight: 500; color: #1c2b40; }
 
-/* Emergency phone highlight */
+/* Emergency / contact */
 .v-emergency {
-  display: flex; align-items: center; gap: 10px;
-  background: #fff8e1; border: 1px solid #ffe082;
-  border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;
+  display: flex; align-items: flex-start; gap: 12px;
+  background: #fffbf0; border: 1px solid #fde68a;
+  border-radius: 8px; padding: 14px 16px; margin-bottom: 18px;
 }
-.v-emergency-icon { font-size: 20px; }
+.v-emergency-body { flex: 1; }
 .v-emergency-label {
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #f57f17;
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #b45309; margin-bottom: 4px;
 }
-.v-emergency-value { font-size: 15px; font-weight: 600; color: #e65100; }
+.v-emergency-value { font-size: 14px; font-weight: 600; color: #92400e; line-height: 1.6; }
 
-/* Inclusions / exclusions for tickets */
-.v-incl-section { margin-bottom: 20px; }
+/* Inclusions / exclusions */
+.v-incl-section { margin-bottom: 18px; }
 .v-incl-title {
-  font-size: 13px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.5px; margin-bottom: 8px; color: #1a2744;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-bottom: 6px; color: #1c2b40;
 }
 .v-incl-list { list-style: none; padding: 0; }
 .v-incl-list li {
-  padding: 6px 0; font-size: 14px; color: #333;
+  padding: 4px 0; font-size: 13.5px; color: #374151;
   display: flex; align-items: flex-start; gap: 8px;
 }
-.v-incl-list li .icon { flex-shrink: 0; font-size: 14px; }
-.v-incl-list.included li .icon { color: #2e7d32; }
-.v-incl-list.excluded li .icon { color: #c62828; }
+.v-incl-list li .icon { flex-shrink: 0; font-size: 13px; margin-top: 1px; }
+.v-incl-list.included li .icon { color: #15803d; }
+.v-incl-list.excluded li .icon { color: #b91c1c; }
 
-/* Remarks */
+/* Remarks / info block */
 .v-remarks {
-  background: #f8fafc; border-radius: 8px;
-  padding: 14px 18px; margin-bottom: 20px;
-  border-left: 3px solid #1565c0;
+  background: #f6f8fb; border-radius: 8px;
+  padding: 12px 16px; margin-bottom: 18px;
+  border-left: 3px solid #94a3b8;
 }
+.v-remarks.highlight { border-left-color: #1a56aa; }
 .v-remarks-label {
-  font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #8898aa; margin-bottom: 4px;
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #9aaabb; margin-bottom: 4px;
 }
-.v-remarks-text { font-size: 13px; color: #444; line-height: 1.5; }
+.v-remarks-text { font-size: 13px; color: #374151; line-height: 1.6; white-space: pre-line; }
 
 /* Footer */
 .v-footer {
-  background: #f8fafc; border-top: 1px solid #e3e8ef;
-  padding: 16px 32px;
+  background: #f6f8fb; border-top: 1px solid #e5eaf0;
+  padding: 14px 28px;
   display: flex; justify-content: space-between; align-items: center;
 }
-.v-footer-text { font-size: 11px; color: #8898aa; }
-.v-footer-brand {
-  font-size: 13px; font-weight: 700; color: #1a2744;
-  letter-spacing: -0.3px;
-}
+.v-footer-text { font-size: 10.5px; color: #9aaabb; line-height: 1.5; }
+.v-footer-brand { font-size: 12px; font-weight: 700; color: #1c2b40; }
 .v-footer-note {
-  font-size: 11px; color: #aaa; text-align: center;
-  padding: 8px 32px 16px; background: #f8fafc;
+  font-size: 10.5px; color: #9aaabb; text-align: center;
+  padding: 7px 28px 14px; background: #f6f8fb;
+}
+
+/* Hint bar */
+.v-hint {
+  display: flex; align-items: center; gap: 10px;
+  background: #f0fdf4; border: 1px solid #bbf7d0;
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 16px;
+  font-size: 13px; color: #166534;
 }
 
 @media print {
@@ -476,7 +498,7 @@ body {
 }
 """
 
-_ARROW_SVG = '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 16h20m0 0l-6-6m6 6l-6 6" stroke="#1565c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+_ARROW_SVG = '<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 14h18m0 0l-5-5m5 5l-5 5" stroke="#1a56aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 
 def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
@@ -529,7 +551,8 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
-    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
+    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -544,6 +567,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         remarks_html=hint_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
+        reseller_logo_uri=reseller_logo_uri,
     )
 
 
@@ -574,7 +598,8 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     desc_html = ""
     if d.get("description"):
         desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
-    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
+    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -589,6 +614,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         remarks_html=hint_html + desc_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
+        reseller_logo_uri=reseller_logo_uri,
     )
 
 
@@ -633,7 +659,8 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
             li = "".join(f'<li><span class="icon">&#10007;</span> {_esc(i)}</li>' for i in items)
             incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
 
-    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
+    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -648,6 +675,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         remarks_html=hint_html + desc_html + incl_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
+        reseller_logo_uri=reseller_logo_uri,
     )
 
 
@@ -688,11 +716,12 @@ def _build_emergency(phone: str, email: str = "") -> str:
         return ""
     parts = []
     if phone:
-        parts.append(f'<div class="v-emergency-value">&#9742; {_esc(phone)}</div>')
+        parts.append(f'<div class="v-emergency-value">&#9742;&nbsp; {_esc(phone)}</div>')
     if email:
-        parts.append(f'<div class="v-emergency-value">&#9993; {_esc(email)}</div>')
+        parts.append(f'<div class="v-emergency-value">&#9993;&nbsp; {_esc(email)}</div>')
     return f"""<div class="v-emergency">
-  <div><div class="v-emergency-label">Emergency Contact (Supplier)</div>{"".join(parts)}</div>
+  <div style="font-size:22px;line-height:1;padding-top:2px">&#128222;</div>
+  <div class="v-emergency-body"><div class="v-emergency-label">Emergency Contact</div>{"".join(parts)}</div>
 </div>"""
 
 
@@ -707,7 +736,7 @@ def _build_remarks(text: str) -> str:
 
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html,
-                  is_marketplace=False, supplier_ref="") -> str:
+                  is_marketplace=False, supplier_ref="", reseller_logo_uri="") -> str:
     logo_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
 
     if is_marketplace and supplier_ref:
@@ -718,6 +747,10 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
         header_ref_label = "Booking Reference"
         header_ref_value = booking_ref
         footer_internal = ""
+
+    reseller_logo_html = ""
+    if reseller_logo_uri:
+        reseller_logo_html = f'<div class="v-header-reseller"><img src="{reseller_logo_uri}" alt="Reseller"></div>'
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -731,6 +764,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 <div class="voucher">
   <div class="v-header">
     <div class="v-header-logo">{logo_img}</div>
+    {reseller_logo_html}
     <div class="v-header-right">
       <div class="label">{header_ref_label}</div>
       <div class="value">{_esc(header_ref_value)}</div>
@@ -829,6 +863,10 @@ def render_voucher_creation_flow(client):
                         supplier_data = booking_client.get_supplier(supplier_code)
                         if isinstance(supplier_data, dict) and "error" not in supplier_data:
                             st.session_state["voucher_supplier_data"] = supplier_data
+                            diag_sup = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_diagnostics")
+                            os.makedirs(diag_sup, exist_ok=True)
+                            with open(os.path.join(diag_sup, f"{booking_ref}_supplier.json"), "w") as f:
+                                json.dump(supplier_data, f, indent=2, default=str, ensure_ascii=False)
                     except Exception:
                         pass
 
@@ -985,16 +1023,32 @@ def render_voucher_creation_flow(client):
     with col_s2:
         supplier_ref = st.text_input("Supplier reference", value=prefill.get("supplier_ref", ""), key="v_sup_ref")
 
-    reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="v_reseller",
+    is_marketplace = (pax.get("sales_channel") or "").upper() == "MARKETPLACE"
+    default_reseller = pax.get("reseller", "")
+    if not default_reseller and is_marketplace:
+        default_reseller = "DER Touristik Deutschland GmbH"
+    reseller = st.text_input("Reseller", value=default_reseller, key="v_reseller",
                               help="Travel agency / reseller if applicable")
 
     # Pre-fill from supplier data if fetched
     sup_data = st.session_state.get("voucher_supplier_data") or {}
-    default_emergency_phone = (sup_data.get("emergencyPhone") or sup_data.get("phone")
-                               or sup_data.get("telephone") or sup_data.get("contactPhone")
-                               or sup_data.get("emergencyTelephone") or "")
-    default_emergency_email = (sup_data.get("email") or sup_data.get("contactEmail")
-                               or sup_data.get("emergencyEmail") or "")
+    # Try many possible key names for emergency phone
+    default_emergency_phone = (
+        sup_data.get("emergencyPhone") or sup_data.get("emergencyTelephone")
+        or sup_data.get("emergencyMobile") or sup_data.get("emergencyContact")
+        or sup_data.get("mobile") or sup_data.get("phone") or sup_data.get("telephone")
+        or sup_data.get("contactPhone") or sup_data.get("contactMobile") or ""
+    )
+    default_emergency_email = (
+        sup_data.get("email") or sup_data.get("contactEmail")
+        or sup_data.get("emergencyEmail") or "info@momira.de"
+    )
+    # Use supplier's "Remarks To Show" as default remarks (contains hotline numbers etc.)
+    default_remarks_to_show = (
+        sup_data.get("remarksToShow") or sup_data.get("remarkstoshow")
+        or sup_data.get("remarks_to_show") or sup_data.get("remarks")
+        or prefill.get("remarks", "") or ""
+    )
 
     col_e1, col_e2 = st.columns(2)
     with col_e1:
@@ -1006,10 +1060,9 @@ def render_voucher_creation_flow(client):
                                          key="v_emergency_email",
                                          help="Supplier contact email")
 
-    remarks = st.text_area("Remarks / additional info", value=prefill.get("remarks", ""), key="v_remarks")
+    remarks = st.text_area("Remarks / additional info", value=default_remarks_to_show, key="v_remarks")
 
     # ── Build voucher data from current field values ──
-    is_marketplace = (pax.get("sales_channel") or "").upper() == "MARKETPLACE"
     voucher_data = {
         "service_type": svc_type,
         "booking_ref": bnr,
@@ -1074,10 +1127,10 @@ def render_voucher_creation_flow(client):
     if not emergency_email:
         missing.append("Supplier email")
     if svc_type == "Transfer":
-        if not pickup_loc:
-            missing.append("From location")
-        if not dropoff_loc:
-            missing.append("To location")
+        if not accommodation:
+            missing.append("Accommodation")
+        if not hub:
+            missing.append("Airport / Station")
         if not pickup_time:
             missing.append("Pickup time")
     elif svc_type == "Transport":
