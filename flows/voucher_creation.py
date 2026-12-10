@@ -354,7 +354,7 @@ body {
   align-items: center;
   border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img { height: 40px; }
+.v-header-logo img { height: 48px; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
@@ -507,18 +507,15 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     cells = []
     cells.append(("Date", d.get("service_date", "")))
     if direction == "outbound":
-        if d.get("pickup_time"):
-            cells.append(("Pickup Time", d["pickup_time"]))
+        cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
         if d.get("flight_time"):
             cells.append(("Flight Departure", d["flight_time"]))
     elif direction == "inbound":
         if d.get("flight_time"):
             cells.append(("Flight Arrival", d["flight_time"]))
-        if d.get("pickup_time"):
-            cells.append(("Pickup Time", d["pickup_time"]))
+        cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
     else:
-        if d.get("pickup_time"):
-            cells.append(("Pickup Time", d["pickup_time"]))
+        cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
         if d.get("flight_time"):
             cells.append(("Flight Time", d["flight_time"]))
     if d.get("flight_number"):
@@ -742,7 +739,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
     if is_marketplace and supplier_ref:
         header_ref_label = "Booking Reference"
         header_ref_value = supplier_ref
-        footer_internal = f'<div style="font-size:10px;color:#999;margin-top:4px">Internal ref: {_esc(booking_ref)}</div>'
+        footer_internal = f'<div style="font-size:10px;color:#999;margin-top:2px">Booking: {_esc(booking_ref)}</div>'
     else:
         header_ref_label = "Booking Reference"
         header_ref_value = booking_ref
@@ -1122,17 +1119,13 @@ def render_voucher_creation_flow(client):
         missing.append("Main guest name")
     if not pax_count:
         missing.append("Number of passengers")
-    if not emergency_phone:
-        missing.append("Supplier emergency phone")
-    if not emergency_email:
-        missing.append("Supplier email")
     if svc_type == "Transfer":
         if not accommodation:
             missing.append("Accommodation")
         if not hub:
             missing.append("Airport / Station")
         if not pickup_time:
-            missing.append("Pickup time")
+            missing.append("Pickup time — required")
     elif svc_type == "Transport":
         if not dep_loc:
             missing.append("Departure location")
