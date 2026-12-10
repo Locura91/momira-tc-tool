@@ -20,13 +20,15 @@ MODULE_BUILD = "2026-12-10-voucher-v2"
 # Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
 # ---------------------------------------------------------------------------
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
-_LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo.png")
+_LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo-new.jpg")
 _DERTOUR_LOGO_PATH = os.path.join(_STATIC_DIR, "dertour-logo.svg")
 
 def _logo_data_uri() -> str:
     try:
         with open(_LOGO_PATH, "rb") as f:
-            return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+            ext = os.path.splitext(_LOGO_PATH)[1].lower()
+            mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"
+            return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
     except Exception:
         return ""
 
@@ -354,7 +356,7 @@ body {
   align-items: center;
   border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img { height: 48px; }
+.v-header-logo img { height: 56px; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
