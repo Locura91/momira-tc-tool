@@ -2725,6 +2725,53 @@ def rewrite_route_description_for_new_direction(
         return plain_text
 
 
+def rewrite_route_name_for_new_direction(
+    name: str, old_departure_name: str, old_arrival_name: str,
+    new_departure_name: str, new_arrival_name: str, model: str = HAIKU_MODEL,
+) -> str:
+    """AI rewrite of a transfer/transport NAME for the reversed direction.
+
+    The literal text-swap in builder._swap_route_text works for simple cases but
+    fails when the location names in the name string don't exactly match the
+    departure/arrival location names (e.g. different parenthetical codes, abbreviated
+    forms, or names that include extra qualifiers). Using AI ensures the name is
+    always correctly rewritten regardless of text-matching edge cases.
+
+    Returns the rewritten name, or the original unchanged on failure."""
+    name = (name or "").strip()
+    if not name:
+        return name
+    system_prompt = (
+        "You rewrite a ONE-LINE travel product name so it describes the OPPOSITE "
+        "direction of the same route. You are given the original name, the OLD departure "
+        "and arrival points, and the NEW departure and arrival points. Rewrite the name "
+        "so it reads correctly for the NEW direction. Keep the same style, format, and "
+        "prefix (e.g. 'One way transfer', 'Private transfer') — only swap the location "
+        "names to match the new direction. Keep airport codes, qualifiers, and other "
+        "details intact. Output ONLY the rewritten name, nothing else — no quotes, no "
+        "explanation."
+    )
+    user_content = (
+        f"OLD departure: {old_departure_name}\n"
+        f"OLD arrival: {old_arrival_name}\n"
+        f"NEW departure: {new_departure_name}\n"
+        f"NEW arrival: {new_arrival_name}\n\n"
+        f"Original name: {name}"
+    )
+    try:
+        client = _get_anthropic_client()
+        raw_response, _stop_reason = _stream_claude_message(client, model, 256, system_prompt, user_content)
+        rewritten = raw_response.strip()
+        if rewritten and rewritten != name:
+            print(f"[info] AI name rewrite: {name!r} -> {rewritten!r}")
+            return rewritten
+        print(f"[warn] AI name rewrite returned unchanged")
+        return name
+    except Exception as e:
+        print(f"[warn] rewrite_route_name_for_new_direction failed: {e}")
+        return name
+
+
 def answer_clarification_question(raw_text: str, current_data: dict, question: str, model: str = "claude-sonnet-5") -> str:
     """
     Answers a human's free-text question about the source document/current

@@ -41,7 +41,7 @@ from builder import (
     build_transfer_swap_payload, build_transport_swap_payload, build_transport_option_swap_payload,
     _parse_route_cities_from_name, _swap_route_text,
 )
-from ai_extractor import rewrite_route_description_for_new_direction
+from ai_extractor import rewrite_route_description_for_new_direction, rewrite_route_name_for_new_direction
 from ui_components import _html_to_plain_for_editing, _plain_to_html_for_saving
 import transport_matcher
 
@@ -255,6 +255,33 @@ def build_and_rewrite_transfer_swap_payload(source: Dict[str, Any]):
     datasheets["EN"] = en
     payload["datasheets"] = datasheets
 
+    # AI rewrite for the name fields — the literal swap often fails when location
+    # names in the name text don't exactly match departure/arrival location names.
+    old_dep = route_info.get("old_departure_name", "")
+    old_arr = route_info.get("old_arrival_name", "")
+    new_dep = route_info.get("new_departure_name", "")
+    new_arr = route_info.get("new_arrival_name", "")
+    source_name = source.get("name") or ""
+    current_name = payload.get("name") or ""
+    if current_name and source_name and current_name == source_name:
+        # Literal swap didn't change the name — use AI
+        ai_name = rewrite_route_name_for_new_direction(
+            current_name, old_dep, old_arr, new_dep, new_arr)
+        if ai_name and ai_name != current_name:
+            payload["name"] = ai_name
+            swap_report["name"] = "ai"
+    source_ds_name = ((source.get("datasheets") or {}).get("EN") or {}).get("name", "")
+    current_ds_name = en.get("name", "")
+    if current_ds_name and source_ds_name and current_ds_name == source_ds_name:
+        ai_ds_name = rewrite_route_name_for_new_direction(
+            current_ds_name, old_dep, old_arr, new_dep, new_arr)
+        if ai_ds_name and ai_ds_name != current_ds_name:
+            en["name"] = ai_ds_name
+            datasheets["EN"] = en
+            payload["datasheets"] = datasheets
+            payload["name"] = ai_ds_name
+            swap_report["datasheet_name"] = "ai"
+
     return payload, swap_report, route_info
 
 
@@ -369,6 +396,31 @@ def build_and_rewrite_transport_swap_payload(source: Dict[str, Any], api_client)
                   f"candidate_pairs={uniq_pairs!r}, plain={plain[:120]!r})")
     datasheets["EN"] = en
     payload["datasheets"] = datasheets
+
+    # AI rewrite for the name fields (same as transfer)
+    old_dep = route_info.get("old_departure_name", "")
+    old_arr = route_info.get("old_arrival_name", "")
+    new_dep = route_info.get("new_departure_name", "")
+    new_arr = route_info.get("new_arrival_name", "")
+    source_name = source.get("name") or ""
+    current_name = payload.get("name") or ""
+    if current_name and source_name and current_name == source_name:
+        ai_name = rewrite_route_name_for_new_direction(
+            current_name, old_dep, old_arr, new_dep, new_arr)
+        if ai_name and ai_name != current_name:
+            payload["name"] = ai_name
+            swap_report["name"] = "ai"
+    source_ds_name = ((source.get("datasheets") or {}).get("EN") or {}).get("name", "")
+    current_ds_name = en.get("name", "")
+    if current_ds_name and source_ds_name and current_ds_name == source_ds_name:
+        ai_ds_name = rewrite_route_name_for_new_direction(
+            current_ds_name, old_dep, old_arr, new_dep, new_arr)
+        if ai_ds_name and ai_ds_name != current_ds_name:
+            en["name"] = ai_ds_name
+            datasheets["EN"] = en
+            payload["datasheets"] = datasheets
+            payload["name"] = ai_ds_name
+            swap_report["datasheet_name"] = "ai"
 
     return payload, swap_report, route_info
 
