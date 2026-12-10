@@ -334,31 +334,31 @@ body {
   font-family: Arial, 'Liberation Sans', 'DejaVu Sans', Helvetica, sans-serif;
   background: #eef1f5 !important;
   color: #1c2b40 !important;
-  padding: 28px 20px;
+  padding: 16px 12px;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .voucher {
   max-width: 680px;
   margin: 0 auto;
   background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 1px 12px rgba(0,0,0,0.08);
+  border-radius: 10px;
+  box-shadow: 0 1px 10px rgba(0,0,0,0.08);
   overflow: hidden;
 }
 
 /* Header */
 .v-header {
   background: #fff;
-  padding: 24px 28px 20px;
+  padding: 14px 22px 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img { height: 64px; }
+.v-header-logo img { height: 52px; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
@@ -375,52 +375,52 @@ body {
 /* Type badge */
 .v-type-badge {
   display: inline-flex; align-items: center;
-  padding: 5px 14px; gap: 6px;
-  font-size: 11px; font-weight: 600;
+  padding: 3px 10px;
+  font-size: 10px; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.8px;
   border-radius: 20px;
-  margin: 20px 28px 0;
+  margin: 10px 22px 0;
 }
 .v-type-badge.transfer { background: #ebf3ff; color: #1a56aa !important; }
 .v-type-badge.transport { background: #fff2e5; color: #c05000 !important; }
 .v-type-badge.ticket { background: #eaf6ea; color: #256b25 !important; }
 
 /* Body */
-.v-body { padding: 18px 28px 24px; }
+.v-body { padding: 8px 22px 14px; }
 
 .v-service-name {
-  font-size: 19px; font-weight: 700; color: #1c2b40 !important;
-  margin: 16px 0 18px; line-height: 1.3;
+  font-size: 15px; font-weight: 700; color: #1c2b40 !important;
+  margin: 8px 0 10px; line-height: 1.3;
 }
 
 /* Route bar */
 .v-route {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   background: #f6f8fb;
-  border-radius: 10px; padding: 16px 18px;
-  margin-bottom: 20px; border: 1px solid #e5eaf0;
+  border-radius: 7px; padding: 8px 12px;
+  margin-bottom: 10px; border: 1px solid #e5eaf0;
 }
 .v-route-point { flex: 1; min-width: 0; }
 .v-route-label {
-  font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1.2px; color: #9aaabb !important; margin-bottom: 2px;
+  font-size: 8px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 1px;
 }
 .v-route-value {
-  font-size: 15px; font-weight: 600; color: #1c2b40 !important;
+  font-size: 12.5px; font-weight: 600; color: #1c2b40 !important;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .v-route-arrow { flex-shrink: 0; display: flex; align-items: center; }
-.v-route-arrow svg { width: 28px; height: 28px; }
+.v-route-arrow svg { width: 22px; height: 22px; }
 
 /* Detail grid */
 .v-grid {
   display: grid; grid-template-columns: 1fr 1fr;
-  margin-bottom: 18px;
-  border: 1px solid #e5eaf0; border-radius: 8px;
+  margin-bottom: 10px;
+  border: 1px solid #e5eaf0; border-radius: 7px;
   overflow: hidden;
 }
 .v-cell {
-  padding: 12px 16px;
+  padding: 7px 12px;
   border-bottom: 1px solid #f0f2f5;
   background: #fff;
 }
@@ -429,76 +429,76 @@ body {
 .v-cell:nth-last-child(2):nth-child(odd) { border-bottom: none; }
 .v-cell.full { grid-column: 1 / -1; border-right: none; }
 .v-cell-label {
-  font-size: 9px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 2px;
+  font-size: 8px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.8px; color: #9aaabb !important; margin-bottom: 1px;
 }
-.v-cell-value { font-size: 13.5px; font-weight: 500; color: #1c2b40 !important; }
+.v-cell-value { font-size: 12px; font-weight: 500; color: #1c2b40 !important; }
 
 /* Emergency / contact */
 .v-emergency {
-  display: flex; align-items: flex-start; gap: 12px;
+  display: flex; align-items: flex-start; gap: 8px;
   background: #fffbf0; border: 1px solid #fde68a;
-  border-radius: 8px; padding: 14px 16px; margin-bottom: 18px;
+  border-radius: 7px; padding: 8px 12px; margin-bottom: 10px;
 }
 .v-emergency-body { flex: 1; }
 .v-emergency-label {
-  font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #b45309 !important; margin-bottom: 4px;
+  font-size: 8px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #b45309 !important; margin-bottom: 2px;
 }
-.v-emergency-value { font-size: 14px; font-weight: 600; color: #92400e !important; line-height: 1.6; }
+.v-emergency-value { font-size: 12px; font-weight: 600; color: #92400e !important; line-height: 1.5; }
 
 /* Inclusions / exclusions */
-.v-incl-section { margin-bottom: 18px; }
+.v-incl-section { margin-bottom: 10px; }
 .v-incl-title {
-  font-size: 11px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.5px; margin-bottom: 6px; color: #1c2b40;
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-bottom: 4px; color: #1c2b40;
 }
 .v-incl-list { list-style: none; padding: 0; }
 .v-incl-list li {
-  padding: 4px 0; font-size: 13.5px; color: #374151;
-  display: flex; align-items: flex-start; gap: 8px;
+  padding: 3px 0; font-size: 12px; color: #374151;
+  display: flex; align-items: flex-start; gap: 6px;
 }
-.v-incl-list li .icon { flex-shrink: 0; font-size: 13px; margin-top: 1px; }
+.v-incl-list li .icon { flex-shrink: 0; font-size: 11px; margin-top: 1px; }
 .v-incl-list.included li .icon { color: #15803d; }
 .v-incl-list.excluded li .icon { color: #b91c1c; }
 
 /* Remarks / info block */
 .v-remarks {
-  background: #f6f8fb; border-radius: 8px;
-  padding: 12px 16px; margin-bottom: 18px;
+  background: #f6f8fb; border-radius: 7px;
+  padding: 8px 12px; margin-bottom: 10px;
   border-left: 3px solid #94a3b8;
 }
 .v-remarks.highlight { border-left-color: #1a56aa; }
 .v-remarks-label {
-  font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 4px;
+  font-size: 8px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 3px;
 }
-.v-remarks-text { font-size: 13px; color: #374151 !important; line-height: 1.6; white-space: pre-line; }
+.v-remarks-text { font-size: 12px; color: #374151 !important; line-height: 1.5; white-space: pre-line; }
 
 /* Footer */
 .v-footer {
   background: #f6f8fb; border-top: 1px solid #e5eaf0;
-  padding: 14px 28px;
+  padding: 9px 22px;
   display: flex; justify-content: space-between; align-items: center;
 }
-.v-footer-text { font-size: 10.5px; color: #9aaabb !important; line-height: 1.5; }
-.v-footer-brand { font-size: 12px; font-weight: 700; color: #1c2b40 !important; }
+.v-footer-text { font-size: 10px; color: #9aaabb !important; line-height: 1.4; }
+.v-footer-brand { font-size: 11px; font-weight: 700; color: #1c2b40 !important; }
 .v-footer-note {
-  font-size: 10.5px; color: #9aaabb !important; text-align: center;
-  padding: 7px 28px 14px; background: #f6f8fb;
+  font-size: 10px; color: #bbb !important; text-align: center;
+  padding: 5px 22px 10px; background: #f6f8fb;
 }
 
-/* Hint bar */
+/* Hint — subtle note, not a banner */
 .v-hint {
-  display: flex; align-items: center; gap: 10px;
-  background: #f0fdf4; border: 1px solid #bbf7d0;
-  border-radius: 8px; padding: 10px 14px; margin-bottom: 16px;
-  font-size: 13px; color: #166534 !important;
+  font-size: 11px; color: #6b7280 !important;
+  padding: 4px 0 8px; margin-bottom: 6px;
+  font-style: italic;
 }
 
 @media print {
   body { background: #fff; padding: 0; }
   .voucher { box-shadow: none; border-radius: 0; }
+  @page { margin: 8mm; size: A4; }
 }
 """
 
@@ -552,7 +552,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
-    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
@@ -599,7 +599,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     desc_html = ""
     if d.get("description"):
         desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
-    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
@@ -660,7 +660,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
             li = "".join(f'<li><span class="icon">&#10007;</span> {_esc(i)}</li>' for i in items)
             incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
 
-    hint_html = '<div class="v-hint">&#9203; We advise to be <strong>15 minutes prior</strong> at the meeting point.</div>'
+    hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
 
     return _wrap_voucher(
