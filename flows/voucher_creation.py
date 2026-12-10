@@ -642,25 +642,30 @@ def render_voucher_creation_flow(client):
     st.header("Voucher Creation")
 
     if st.button("Back", key="voucher_back"):
+        for k in list(st.session_state.keys()):
+            if k.startswith("voucher_") or k.startswith("v_"):
+                del st.session_state[k]
         st.session_state.active_tool = None
         st.rerun()
 
-    st.caption("Create a travel voucher for transfers, transports, or excursions. "
-               "Enter a booking number to auto-fill from the API, or fill in manually.")
+    # ── Step 1: Product type ──
+    st.subheader("Step 1 — Select product type")
+    svc_type = st.selectbox(
+        "What kind of voucher do you need?",
+        ["Transfer", "Transport", "Excursion / Ticket"],
+        key="voucher_svc_type",
+    )
 
-    # Step 1: Booking number
+    # ── Step 2: Booking number + fetch ──
+    st.subheader("Step 2 — Booking number")
     booking_ref = st.text_input(
-        "Booking number (e.g. BNR-1033)",
+        "Booking number (e.g. BNR-1041)",
         key="voucher_bnr",
-        placeholder="BNR-1033",
+        placeholder="BNR-1041",
     ).strip()
 
-    col_fetch, col_manual = st.columns(2)
-    with col_fetch:
-        fetch_clicked = st.button("Fetch booking", key="voucher_fetch",
-                                  disabled=not booking_ref, type="primary")
-    with col_manual:
-        manual_clicked = st.button("Create manually", key="voucher_manual")
+    fetch_clicked = st.button("Fetch booking", key="voucher_fetch",
+                              disabled=not booking_ref, type="primary")
 
     if fetch_clicked and booking_ref:
         with st.spinner(f"Fetching {booking_ref}..."):
@@ -686,26 +691,14 @@ def render_voucher_creation_flow(client):
                 st.error(f"Failed to fetch booking: {e}")
                 return
 
-    if manual_clicked:
-        st.session_state["voucher_booking"] = None
-        st.session_state["voucher_booking_ref"] = booking_ref or ""
-        st.session_state["voucher_services"] = []
-        st.session_state["voucher_pax"] = {
-            "adults": 0, "children": 0, "infants": 0,
-            "total_pax": 0, "contact_name": "", "contact_phone": "",
-            "contact_email": "", "passenger_names": [],
-        }
-        st.rerun()
-
     if "voucher_booking" not in st.session_state:
+        st.info("Enter a booking number and click Fetch to load the booking data.")
         return
 
     booking = st.session_state.get("voucher_booking")
     services = st.session_state.get("voucher_services") or []
     pax = st.session_state.get("voucher_pax") or {}
     bnr = st.session_state.get("voucher_booking_ref", booking_ref)
-
-    st.divider()
 
     # Diagnostic expander
     if booking:
@@ -727,16 +720,10 @@ def render_voucher_creation_flow(client):
                 if isinstance(val, (list, dict)) and val:
                     st.markdown(f"**{key}**: {type(val).__name__} with {len(val)} item(s)")
 
-    # Step 2: Service type
-    st.subheader("Voucher details")
+    # ── Step 3: Editable fields (pre-filled from API) ──
+    st.subheader("Step 3 — Voucher details")
 
-    svc_type = st.selectbox(
-        "Service type",
-        ["Transfer", "Transport", "Excursion / Ticket"],
-        key="voucher_svc_type",
-    )
-
-    # Pre-fill from found services
+    # Pre-fill from found services of matching type
     matching = [s for s in services if s["type"] == svc_type]
     prefill = {}
     if matching:
@@ -842,82 +829,111 @@ def render_voucher_creation_flow(client):
 
     remarks = st.text_area("Remarks / additional info", value=prefill.get("remarks", ""), key="v_remarks")
 
+    # ── Build voucher data from current field values ──
+    voucher_data = {
+        "service_type": svc_type,
+        "booking_ref": bnr,
+        "service_name": service_name,
+        "service_date": service_date,
+        "pax_count": pax_count,
+        "contact_name": contact_name,
+        "contact_phone": contact_phone,
+        "guest_names": guest_names,
+        "supplier": supplier,
+        "supplier_ref": supplier_ref,
+        "emergency_phone": emergency_phone,
+        "remarks": remarks,
+    }
+    if svc_type == "Transfer":
+        voucher_data.update({
+            "pickup_location": pickup_loc,
+            "dropoff_location": dropoff_loc,
+            "pickup_time": pickup_time,
+            "flight_number": flight_number,
+            "airline": airline,
+            "flight_arrival_time": flight_arrival,
+            "accommodation": accommodation,
+            "accommodation_address": accommodation_addr,
+        })
+    elif svc_type == "Transport":
+        voucher_data.update({
+            "departure_location": dep_loc,
+            "arrival_location": arr_loc,
+            "departure_time": dep_time,
+            "arrival_time": arr_time,
+            "flight_number": flight_number,
+            "airline": airline,
+            "description": description,
+        })
+    else:
+        voucher_data.update({
+            "description": description,
+            "start_time": start_time,
+            "meeting_point": meeting_point,
+            "duration": duration,
+            "language": language,
+            "inclusions": inclusions,
+            "exclusions": exclusions,
+        })
+
+    # ── Missing fields warning ──
+    missing = []
+    if not service_name:
+        missing.append("Service name")
+    if not service_date:
+        missing.append("Date of service")
+    if not contact_name:
+        missing.append("Lead passenger")
+    if not pax_count:
+        missing.append("Number of passengers")
+    if not emergency_phone:
+        missing.append("Supplier emergency phone")
+    if svc_type == "Transfer":
+        if not pickup_loc:
+            missing.append("From location")
+        if not dropoff_loc:
+            missing.append("To location")
+        if not pickup_time:
+            missing.append("Pickup time")
+    elif svc_type == "Transport":
+        if not dep_loc:
+            missing.append("Departure location")
+        if not arr_loc:
+            missing.append("Arrival location")
+        if not flight_number:
+            missing.append("Flight / ferry number")
+    else:
+        if not start_time:
+            missing.append("Start time")
+        if not meeting_point:
+            missing.append("Meeting point")
+
+    if missing:
+        st.warning(f"**Missing fields** (please fill in above): {', '.join(missing)}")
+
+    # ── Step 4: Live preview + download ──
     st.divider()
+    st.subheader("Voucher Preview")
 
-    # Step 3: Generate
-    if st.button("Generate Voucher", key="voucher_generate", type="primary",
-                 use_container_width=True):
-        voucher_data = {
-            "service_type": svc_type,
-            "booking_ref": bnr,
-            "service_name": service_name,
-            "service_date": service_date,
-            "pax_count": pax_count,
-            "contact_name": contact_name,
-            "contact_phone": contact_phone,
-            "guest_names": guest_names,
-            "supplier": supplier,
-            "supplier_ref": supplier_ref,
-            "emergency_phone": emergency_phone,
-            "remarks": remarks,
-        }
+    html = _generate_voucher_html(voucher_data)
+    st.components.v1.html(html, height=700, scrolling=True)
 
-        # Per-type fields
-        if svc_type == "Transfer":
-            voucher_data.update({
-                "pickup_location": pickup_loc,
-                "dropoff_location": dropoff_loc,
-                "pickup_time": pickup_time,
-                "flight_number": flight_number,
-                "airline": airline,
-                "flight_arrival_time": flight_arrival,
-                "accommodation": accommodation,
-                "accommodation_address": accommodation_addr,
-            })
-        elif svc_type == "Transport":
-            voucher_data.update({
-                "departure_location": dep_loc,
-                "arrival_location": arr_loc,
-                "departure_time": dep_time,
-                "arrival_time": arr_time,
-                "flight_number": flight_number,
-                "airline": airline,
-                "description": description,
-            })
-        else:
-            voucher_data.update({
-                "description": description,
-                "start_time": start_time,
-                "meeting_point": meeting_point,
-                "duration": duration,
-                "language": language,
-                "inclusions": inclusions,
-                "exclusions": exclusions,
-            })
-
-        html = _generate_voucher_html(voucher_data)
-
-        out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_output")
-        os.makedirs(out_dir, exist_ok=True)
-        safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
-        html_path = os.path.join(out_dir, f"voucher_{safe_ref}.html")
-        with open(html_path, "w", encoding="utf-8") as f:
-            f.write(html)
-
-        st.session_state["voucher_html"] = html
-        st.session_state["voucher_html_path"] = html_path
-        st.success("Voucher generated!")
-
-    # Preview and download
-    if st.session_state.get("voucher_html"):
-        st.subheader("Preview")
-        st.components.v1.html(st.session_state["voucher_html"], height=700, scrolling=True)
-
+    col_dl1, col_dl2 = st.columns(2)
+    safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
+    with col_dl1:
         st.download_button(
             "Download voucher (HTML)",
-            data=st.session_state["voucher_html"],
-            file_name=f"voucher_{re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or 'manual')}.html",
+            data=html,
+            file_name=f"voucher_{safe_ref}.html",
             mime="text/html",
             key="voucher_download_html",
             use_container_width=True,
         )
+    with col_dl2:
+        if st.button("Save to server", key="voucher_save", use_container_width=True):
+            out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_output")
+            os.makedirs(out_dir, exist_ok=True)
+            html_path = os.path.join(out_dir, f"voucher_{safe_ref}.html")
+            with open(html_path, "w", encoding="utf-8") as f:
+                f.write(html)
+            st.success(f"Saved to voucher_output/voucher_{safe_ref}.html")
