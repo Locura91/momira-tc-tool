@@ -329,10 +329,12 @@ def _esc(text: str) -> str:
 _CSS = """
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+html { color-scheme: light only; }
+
 body {
-  font-family: Arial, 'Liberation Sans', 'DejaVu Sans', 'Helvetica Neue', sans-serif;
-  background: #eef1f5;
-  color: #1c2b40;
+  font-family: Arial, 'Liberation Sans', 'DejaVu Sans', Helvetica, sans-serif;
+  background: #eef1f5 !important;
+  color: #1c2b40 !important;
   padding: 28px 20px;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
@@ -357,14 +359,14 @@ body {
   align-items: center;
   border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img { height: 56px; }
+.v-header-logo img { height: 64px; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
-  color: #9aaabb; margin-bottom: 2px;
+  color: #9aaabb !important; margin-bottom: 2px;
 }
 .v-header-right .value {
-  font-size: 17px; font-weight: 700; color: #1c2b40;
+  font-size: 17px; font-weight: 700; color: #1c2b40 !important;
   font-variant-numeric: tabular-nums; letter-spacing: -0.3px;
 }
 
@@ -380,15 +382,15 @@ body {
   border-radius: 20px;
   margin: 20px 28px 0;
 }
-.v-type-badge.transfer { background: #ebf3ff; color: #1a56aa; }
-.v-type-badge.transport { background: #fff2e5; color: #c05000; }
-.v-type-badge.ticket { background: #eaf6ea; color: #256b25; }
+.v-type-badge.transfer { background: #ebf3ff; color: #1a56aa !important; }
+.v-type-badge.transport { background: #fff2e5; color: #c05000 !important; }
+.v-type-badge.ticket { background: #eaf6ea; color: #256b25 !important; }
 
 /* Body */
 .v-body { padding: 18px 28px 24px; }
 
 .v-service-name {
-  font-size: 19px; font-weight: 700; color: #1c2b40;
+  font-size: 19px; font-weight: 700; color: #1c2b40 !important;
   margin: 16px 0 18px; line-height: 1.3;
 }
 
@@ -402,10 +404,10 @@ body {
 .v-route-point { flex: 1; min-width: 0; }
 .v-route-label {
   font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1.2px; color: #9aaabb; margin-bottom: 2px;
+  letter-spacing: 1.2px; color: #9aaabb !important; margin-bottom: 2px;
 }
 .v-route-value {
-  font-size: 15px; font-weight: 600; color: #1c2b40;
+  font-size: 15px; font-weight: 600; color: #1c2b40 !important;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .v-route-arrow { flex-shrink: 0; display: flex; align-items: center; }
@@ -429,9 +431,9 @@ body {
 .v-cell.full { grid-column: 1 / -1; border-right: none; }
 .v-cell-label {
   font-size: 9px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 1px; color: #9aaabb; margin-bottom: 2px;
+  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 2px;
 }
-.v-cell-value { font-size: 13.5px; font-weight: 500; color: #1c2b40; }
+.v-cell-value { font-size: 13.5px; font-weight: 500; color: #1c2b40 !important; }
 
 /* Emergency / contact */
 .v-emergency {
@@ -442,9 +444,9 @@ body {
 .v-emergency-body { flex: 1; }
 .v-emergency-label {
   font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #b45309; margin-bottom: 4px;
+  letter-spacing: 1px; color: #b45309 !important; margin-bottom: 4px;
 }
-.v-emergency-value { font-size: 14px; font-weight: 600; color: #92400e; line-height: 1.6; }
+.v-emergency-value { font-size: 14px; font-weight: 600; color: #92400e !important; line-height: 1.6; }
 
 /* Inclusions / exclusions */
 .v-incl-section { margin-bottom: 18px; }
@@ -470,9 +472,9 @@ body {
 .v-remarks.highlight { border-left-color: #1a56aa; }
 .v-remarks-label {
   font-size: 9px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 1px; color: #9aaabb; margin-bottom: 4px;
+  letter-spacing: 1px; color: #9aaabb !important; margin-bottom: 4px;
 }
-.v-remarks-text { font-size: 13px; color: #374151; line-height: 1.6; white-space: pre-line; }
+.v-remarks-text { font-size: 13px; color: #374151 !important; line-height: 1.6; white-space: pre-line; }
 
 /* Footer */
 .v-footer {
@@ -480,10 +482,10 @@ body {
   padding: 14px 28px;
   display: flex; justify-content: space-between; align-items: center;
 }
-.v-footer-text { font-size: 10.5px; color: #9aaabb; line-height: 1.5; }
-.v-footer-brand { font-size: 12px; font-weight: 700; color: #1c2b40; }
+.v-footer-text { font-size: 10.5px; color: #9aaabb !important; line-height: 1.5; }
+.v-footer-brand { font-size: 12px; font-weight: 700; color: #1c2b40 !important; }
 .v-footer-note {
-  font-size: 10.5px; color: #9aaabb; text-align: center;
+  font-size: 10.5px; color: #9aaabb !important; text-align: center;
   padding: 7px 28px 14px; background: #f6f8fb;
 }
 
@@ -492,7 +494,7 @@ body {
   display: flex; align-items: center; gap: 10px;
   background: #f0fdf4; border: 1px solid #bbf7d0;
   border-radius: 8px; padding: 10px 14px; margin-bottom: 16px;
-  font-size: 13px; color: #166534;
+  font-size: 13px; color: #166534 !important;
 }
 
 @media print {
@@ -795,16 +797,13 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 
 def _html_to_pdf(html: str) -> bytes:
     """Render HTML voucher to PDF using Playwright headless Chromium."""
-    import tempfile
     from playwright.sync_api import sync_playwright
-    with tempfile.NamedTemporaryFile(suffix=".html", delete=False, mode="w", encoding="utf-8") as f:
-        f.write(html)
-        tmp_path = f.name
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
             page = browser.new_page()
-            page.goto(f"file://{tmp_path}", wait_until="networkidle")
+            page.set_content(html, wait_until="domcontentloaded")
+            page.wait_for_timeout(500)
             pdf_bytes = page.pdf(
                 format="A4",
                 print_background=True,
@@ -812,11 +811,8 @@ def _html_to_pdf(html: str) -> bytes:
             )
             browser.close()
         return pdf_bytes
-    finally:
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
+    except Exception:
+        raise
 
 
 def _generate_voucher_html(data: Dict[str, Any]) -> str:
