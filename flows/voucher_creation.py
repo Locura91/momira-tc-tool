@@ -72,11 +72,11 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         is_inbound = transfer_type.upper() == "IN"
         if is_outbound:
             flight_time = time_part
-            pickup_time = ""
+            pickup_time = ""          # unknown — human must fill in
             direction = "outbound"
         elif is_inbound:
-            flight_time = time_part
-            pickup_time = ""
+            flight_time = time_part   # arrival time = pickup time
+            pickup_time = time_part   # same value, pre-filled
             direction = "inbound"
         else:
             flight_time = ""
@@ -515,9 +515,8 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         if d.get("flight_time"):
             cells.append(("Flight Departure", d["flight_time"]))
     elif direction == "inbound":
-        if d.get("flight_time"):
-            cells.append(("Flight Arrival", d["flight_time"]))
-        cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
+        # Arrival time = pickup time — show as one combined label
+        cells.append(("Flight Arrival / Pickup Time", d.get("flight_time", "") or "—"))
     else:
         cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
         if d.get("flight_time"):
@@ -541,14 +540,17 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
 
     cells_html = _build_grid_cells(cells)
     if direction == "outbound":
+        badge_text = "Transfer — Hotel to Airport"
         route_html = _build_route(d.get("accommodation", "") or d.get("pickup_location", ""),
                                   d.get("hub", "") or d.get("dropoff_location", ""),
-                                  from_label="PICKUP", to_label="DROP-OFF")
+                                  from_label="HOTEL (PICKUP)", to_label="AIRPORT / STATION")
     elif direction == "inbound":
+        badge_text = "Transfer — Airport to Hotel"
         route_html = _build_route(d.get("hub", "") or d.get("pickup_location", ""),
                                   d.get("accommodation", "") or d.get("dropoff_location", ""),
-                                  from_label="ARRIVAL", to_label="DROP-OFF")
+                                  from_label="AIRPORT / STATION", to_label="HOTEL (DROP-OFF)")
     else:
+        badge_text = "Transfer Voucher"
         route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
@@ -560,7 +562,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         booking_ref=d.get("booking_ref", ""),
         booking_date=d.get("booking_date", ""),
         badge_class="transfer",
-        badge_text="Transfer Voucher",
+        badge_text=badge_text,
         service_name=d.get("service_name", ""),
         route_html=route_html,
         cells_html=cells_html,
@@ -1141,7 +1143,8 @@ def render_voucher_creation_flow(client):
             missing.append("Accommodation")
         if not hub:
             missing.append("Airport / Station")
-        if not pickup_time:
+        transfer_direction = prefill.get("direction", "") if prefill else ""
+        if not pickup_time and transfer_direction != "inbound":
             missing.append("Pickup time — required")
     elif svc_type == "Transport":
         if not dep_loc:
