@@ -566,6 +566,8 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
             li = "".join(f'<li><span class="icon">&#10007;</span> {_esc(i)}</li>' for i in items)
             incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
 
+    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
+
     return _wrap_voucher(
         logo_uri=logo_uri,
         booking_ref=d.get("booking_ref", ""),
@@ -576,7 +578,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         route_html="",
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=desc_html + incl_html + remarks_html,
+        remarks_html=hint_html + desc_html + incl_html + remarks_html,
     )
 
 
@@ -805,11 +807,15 @@ def render_voucher_creation_flow(client):
     # Pre-fill from found services of matching type
     matching = [s for s in services if s["type"] == svc_type]
     prefill = {}
-    if matching:
+    if len(matching) == 1:
+        prefill = matching[0]
+        st.info(f"Pre-filled from: **{prefill.get('name', '')}**")
+    elif len(matching) > 1:
         opts = ["(Manual entry)"] + [
             f"{s.get('name', '') or '(unnamed)'} — {s.get('date', '')}" for s in matching
         ]
-        pick = st.selectbox("Pre-fill from booking service", opts, key="voucher_pick_svc")
+        pick = st.selectbox("Pre-fill from booking service", opts, key="voucher_pick_svc",
+                            index=1)
         if pick != "(Manual entry)":
             idx = opts.index(pick) - 1
             prefill = matching[idx]
