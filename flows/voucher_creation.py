@@ -2,25 +2,38 @@
 flows/voucher_creation.py — Voucher creation for transfers, transports, and excursions/tickets.
 
 The user enters a booking number (BNR-xxxx), the tool fetches the booking from TC API,
-extracts services, and lets the user generate a clean, modern, printable voucher PDF
-(no prices displayed). The user can also manually fill in or override any field.
+extracts services, and lets the user generate a clean, modern, printable voucher
+(no prices displayed). Per-product-type fields, emergency phone, Momira logo.
 """
-import copy
+import base64
 import io
+import json
 import os
 import re
 import streamlit as st
-from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List
 
-MODULE_BUILD = "2026-12-10-voucher-creation"
+MODULE_BUILD = "2026-12-10-voucher-v2"
+
+# ---------------------------------------------------------------------------
+# Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
+# ---------------------------------------------------------------------------
+_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "momira-logo.png")
+
+def _logo_data_uri() -> str:
+    try:
+        with open(_LOGO_PATH, "rb") as f:
+            return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+    except Exception:
+        return ""
+
 
 # ---------------------------------------------------------------------------
 # Booking data extraction
 # ---------------------------------------------------------------------------
 
 def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract transfer services from a booking."""
     results = []
     for svc in booking.get("transferservice") or booking.get("transferService") or []:
         results.append({
@@ -34,9 +47,14 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "supplier": svc.get("supplierName") or svc.get("supplier") or "",
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": svc.get("remarks") or svc.get("notes") or "",
+            "flight_number": svc.get("flightNumber") or svc.get("flight") or "",
+            "airline": svc.get("airline") or "",
+            "flight_arrival_time": svc.get("flightArrivalTime") or svc.get("arrivalTime") or "",
+            "accommodation": svc.get("accommodation") or svc.get("hotel") or svc.get("hotelName") or "",
+            "accommodation_address": svc.get("accommodationAddress") or svc.get("hotelAddress") or "",
+            "description": svc.get("description") or "",
             "_raw": svc,
         })
-    # Also check manualServices.transfer
     manual = booking.get("manualServices") or {}
     for svc in manual.get("transfer") or []:
         results.append({
@@ -50,13 +68,18 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "supplier": svc.get("supplierName") or "",
             "supplier_ref": svc.get("providerBookingReference") or "",
             "remarks": svc.get("remarks") or "",
+            "flight_number": svc.get("flightNumber") or "",
+            "airline": svc.get("airline") or "",
+            "flight_arrival_time": svc.get("flightArrivalTime") or "",
+            "accommodation": svc.get("accommodation") or svc.get("hotel") or "",
+            "accommodation_address": svc.get("accommodationAddress") or "",
+            "description": svc.get("description") or "",
             "_raw": svc,
         })
     return results
 
 
 def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract transport services from a booking."""
     results = []
     for svc in booking.get("transportservice") or booking.get("transportService") or []:
         segments = svc.get("segment") or []
@@ -64,11 +87,14 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             results.append({
                 "type": "Transport",
                 "name": svc.get("name") or svc.get("transportName") or "",
+                "description": svc.get("description") or "",
                 "date": seg.get("departureDate") or svc.get("date") or "",
-                "pickup_location": seg.get("departureAirportName") or seg.get("departureAirport") or "",
-                "dropoff_location": seg.get("arrivalAirportName") or seg.get("arrivalAirport") or "",
-                "pickup_time": seg.get("departureDate") or "",
-                "vehicle_type": seg.get("flightNumber") or "",
+                "departure_location": seg.get("departureAirportName") or seg.get("departureAirport") or "",
+                "arrival_location": seg.get("arrivalAirportName") or seg.get("arrivalAirport") or "",
+                "departure_time": seg.get("departureTime") or seg.get("departureDate") or "",
+                "arrival_time": seg.get("arrivalTime") or "",
+                "flight_number": seg.get("flightNumber") or seg.get("transportNumber") or "",
+                "airline": seg.get("airline") or seg.get("carrier") or svc.get("supplierName") or "",
                 "supplier": svc.get("supplierName") or svc.get("supplier") or "",
                 "supplier_ref": svc.get("bookingReference") or svc.get("providerBookingReference") or "",
                 "remarks": svc.get("remarks") or "",
@@ -78,11 +104,14 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             results.append({
                 "type": "Transport",
                 "name": svc.get("name") or "",
+                "description": svc.get("description") or "",
                 "date": svc.get("date") or "",
-                "pickup_location": "",
-                "dropoff_location": "",
-                "pickup_time": "",
-                "vehicle_type": "",
+                "departure_location": "",
+                "arrival_location": "",
+                "departure_time": "",
+                "arrival_time": "",
+                "flight_number": "",
+                "airline": "",
                 "supplier": svc.get("supplierName") or "",
                 "supplier_ref": svc.get("bookingReference") or "",
                 "remarks": svc.get("remarks") or "",
@@ -92,33 +121,37 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract ticket/excursion services from a booking."""
     results = []
     for svc in booking.get("ticketservice") or booking.get("ticketService") or []:
         results.append({
             "type": "Excursion / Ticket",
             "name": svc.get("name") or svc.get("ticketName") or "",
+            "description": svc.get("description") or "",
             "date": svc.get("date") or svc.get("serviceDate") or "",
-            "pickup_location": svc.get("pickupLocation") or svc.get("meetingPoint") or "",
-            "dropoff_location": "",
-            "pickup_time": svc.get("pickupTime") or svc.get("time") or "",
-            "vehicle_type": "",
+            "meeting_point": svc.get("pickupLocation") or svc.get("meetingPoint") or "",
+            "start_time": svc.get("pickupTime") or svc.get("time") or svc.get("startTime") or "",
+            "duration": svc.get("duration") or "",
+            "language": svc.get("language") or "",
+            "inclusions": svc.get("inclusions") or svc.get("included") or "",
+            "exclusions": svc.get("exclusions") or svc.get("excluded") or "",
             "supplier": svc.get("supplierName") or svc.get("supplier") or "",
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": svc.get("remarks") or svc.get("notes") or "",
             "_raw": svc,
         })
-    # Also check manualServices.ticket
     manual = booking.get("manualServices") or {}
     for svc in manual.get("ticket") or []:
         results.append({
             "type": "Excursion / Ticket",
             "name": svc.get("name") or svc.get("description") or "",
+            "description": svc.get("description") or "",
             "date": svc.get("date") or "",
-            "pickup_location": svc.get("meetingPoint") or "",
-            "dropoff_location": "",
-            "pickup_time": svc.get("time") or "",
-            "vehicle_type": "",
+            "meeting_point": svc.get("meetingPoint") or "",
+            "start_time": svc.get("time") or "",
+            "duration": svc.get("duration") or "",
+            "language": svc.get("language") or "",
+            "inclusions": svc.get("inclusions") or "",
+            "exclusions": svc.get("exclusions") or "",
             "supplier": svc.get("supplierName") or "",
             "supplier_ref": svc.get("providerBookingReference") or "",
             "remarks": svc.get("remarks") or "",
@@ -128,7 +161,6 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract all voucher-eligible services from a booking."""
     all_svcs = []
     all_svcs.extend(_extract_transfers(booking))
     all_svcs.extend(_extract_transports(booking))
@@ -143,6 +175,18 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
     contact = booking.get("contactName") or booking.get("mainContact") or ""
     phone = booking.get("contactPhone") or booking.get("phone") or ""
     email = booking.get("contactEmail") or booking.get("email") or ""
+    # Try to extract passenger names
+    passengers = []
+    for p in booking.get("passengers") or booking.get("travellers") or []:
+        name = ""
+        if isinstance(p, dict):
+            name = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
+            if not name:
+                name = p.get("name", "")
+        elif isinstance(p, str):
+            name = p
+        if name:
+            passengers.append(name)
     return {
         "adults": adults,
         "children": children,
@@ -151,293 +195,438 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "contact_name": contact,
         "contact_phone": phone,
         "contact_email": email,
+        "passenger_names": passengers,
     }
 
 
 # ---------------------------------------------------------------------------
-# PDF generation
+# HTML escape
 # ---------------------------------------------------------------------------
 
-def _generate_voucher_html(data: Dict[str, Any]) -> str:
-    """Generate a clean, modern HTML voucher."""
-    service_type = data.get("service_type", "Transfer")
-    booking_ref = data.get("booking_ref", "")
-    service_name = data.get("service_name", "")
-    service_date = data.get("service_date", "")
-    pickup_location = data.get("pickup_location", "")
-    dropoff_location = data.get("dropoff_location", "")
-    pickup_time = data.get("pickup_time", "")
-    pax_count = data.get("pax_count", "")
-    contact_name = data.get("contact_name", "")
-    contact_phone = data.get("contact_phone", "")
-    supplier = data.get("supplier", "")
-    supplier_ref = data.get("supplier_ref", "")
-    remarks = data.get("remarks", "")
+def _esc(text: str) -> str:
+    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
-    route_html = ""
-    if pickup_location and dropoff_location:
-        route_html = f"""
-        <div class="route-section">
-            <div class="route-point">
-                <div class="route-label">FROM</div>
-                <div class="route-value">{_esc(pickup_location)}</div>
-            </div>
-            <div class="route-arrow">→</div>
-            <div class="route-point">
-                <div class="route-label">TO</div>
-                <div class="route-value">{_esc(dropoff_location)}</div>
-            </div>
-        </div>"""
-    elif pickup_location:
-        route_html = f"""
-        <div class="route-section">
-            <div class="route-point" style="flex:1">
-                <div class="route-label">MEETING POINT</div>
-                <div class="route-value">{_esc(pickup_location)}</div>
-            </div>
-        </div>"""
 
-    remarks_html = ""
-    if remarks:
-        remarks_html = f"""
-        <div class="detail-row" style="grid-column: 1 / -1;">
-            <div class="detail-label">REMARKS</div>
-            <div class="detail-value">{_esc(remarks)}</div>
-        </div>"""
+# ---------------------------------------------------------------------------
+# HTML voucher generation — per product type
+# ---------------------------------------------------------------------------
 
-    type_icon = {"Transfer": "🚐", "Transport": "✈️", "Excursion / Ticket": "🎫"}.get(service_type, "📄")
+_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #f0f2f5;
+  color: #1a1a2e;
+  padding: 24px;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.voucher {
+  max-width: 700px;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 2px 20px rgba(0,0,0,0.07);
+  overflow: hidden;
+}
+
+/* Header */
+.v-header {
+  background: linear-gradient(135deg, #1a2744 0%, #1e3a5f 100%);
+  color: #fff;
+  padding: 28px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.v-header-logo img {
+  height: 36px;
+  filter: brightness(0) invert(1);
+}
+.v-header-right { text-align: right; }
+.v-header-right .label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
+  opacity: 0.6; margin-bottom: 2px;
+}
+.v-header-right .value {
+  font-size: 18px; font-weight: 700;
+  font-family: 'SF Mono', 'Consolas', monospace;
+}
+
+/* Type badge */
+.v-type-badge {
+  display: inline-block;
+  padding: 6px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  border-radius: 20px;
+  margin: 24px 32px 0;
+}
+.v-type-badge.transfer { background: #e8f4fd; color: #1565c0; }
+.v-type-badge.transport { background: #fff3e0; color: #e65100; }
+.v-type-badge.ticket { background: #e8f5e9; color: #2e7d32; }
+
+/* Body */
+.v-body { padding: 20px 32px 28px; }
+
+.v-service-name {
+  font-size: 20px; font-weight: 700; color: #1a2744;
+  margin-bottom: 20px; line-height: 1.3;
+}
+
+/* Route bar */
+.v-route {
+  display: flex; align-items: center; gap: 12px;
+  background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%);
+  border-radius: 12px; padding: 18px 20px;
+  margin-bottom: 24px; border: 1px solid #e3e8ef;
+}
+.v-route-point { flex: 1; }
+.v-route-label {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1.2px; color: #8898aa; margin-bottom: 3px;
+}
+.v-route-value { font-size: 16px; font-weight: 600; color: #1a2744; }
+.v-route-arrow {
+  font-size: 20px; color: #1565c0; flex-shrink: 0;
+  display: flex; align-items: center;
+}
+.v-route-arrow svg { width: 32px; height: 32px; }
+
+/* Detail rows */
+.v-grid {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 0; margin-bottom: 20px;
+  border: 1px solid #e3e8ef; border-radius: 10px;
+  overflow: hidden;
+}
+.v-cell {
+  padding: 14px 18px;
+  border-bottom: 1px solid #f0f2f5;
+}
+.v-cell:nth-child(odd) { border-right: 1px solid #f0f2f5; }
+.v-cell:last-child, .v-cell:nth-last-child(2):nth-child(odd) { border-bottom: none; }
+.v-cell.full { grid-column: 1 / -1; border-right: none; }
+.v-cell-label {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1.2px; color: #8898aa; margin-bottom: 3px;
+}
+.v-cell-value { font-size: 14px; font-weight: 500; color: #1a2744; }
+
+/* Emergency phone highlight */
+.v-emergency {
+  display: flex; align-items: center; gap: 10px;
+  background: #fff8e1; border: 1px solid #ffe082;
+  border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;
+}
+.v-emergency-icon { font-size: 20px; }
+.v-emergency-label {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #f57f17;
+}
+.v-emergency-value { font-size: 15px; font-weight: 600; color: #e65100; }
+
+/* Inclusions / exclusions for tickets */
+.v-incl-section { margin-bottom: 20px; }
+.v-incl-title {
+  font-size: 13px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-bottom: 8px; color: #1a2744;
+}
+.v-incl-list { list-style: none; padding: 0; }
+.v-incl-list li {
+  padding: 6px 0; font-size: 14px; color: #333;
+  display: flex; align-items: flex-start; gap: 8px;
+}
+.v-incl-list li .icon { flex-shrink: 0; font-size: 14px; }
+.v-incl-list.included li .icon { color: #2e7d32; }
+.v-incl-list.excluded li .icon { color: #c62828; }
+
+/* Remarks */
+.v-remarks {
+  background: #f8fafc; border-radius: 8px;
+  padding: 14px 18px; margin-bottom: 20px;
+  border-left: 3px solid #1565c0;
+}
+.v-remarks-label {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1px; color: #8898aa; margin-bottom: 4px;
+}
+.v-remarks-text { font-size: 13px; color: #444; line-height: 1.5; }
+
+/* Footer */
+.v-footer {
+  background: #f8fafc; border-top: 1px solid #e3e8ef;
+  padding: 16px 32px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.v-footer-text { font-size: 11px; color: #8898aa; }
+.v-footer-brand {
+  font-size: 13px; font-weight: 700; color: #1a2744;
+  letter-spacing: -0.3px;
+}
+.v-footer-note {
+  font-size: 11px; color: #aaa; text-align: center;
+  padding: 8px 32px 16px; background: #f8fafc;
+}
+
+@media print {
+  body { background: #fff; padding: 0; }
+  .voucher { box-shadow: none; border-radius: 0; }
+}
+"""
+
+_ARROW_SVG = '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 16h20m0 0l-6-6m6 6l-6 6" stroke="#1565c0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+
+def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
+    logo_uri = _logo_data_uri()
+    cells = []
+    cells.append(("Date", d.get("service_date", "")))
+    cells.append(("Pickup Time", d.get("pickup_time", "")))
+    if d.get("flight_number"):
+        cells.append(("Flight Number", d["flight_number"]))
+    if d.get("airline"):
+        cells.append(("Airline", d["airline"]))
+    if d.get("flight_arrival_time"):
+        cells.append(("Flight Arrival", d["flight_arrival_time"]))
+    if d.get("accommodation"):
+        addr = d.get("accommodation_address", "")
+        val = d["accommodation"]
+        if addr:
+            val += f"<br><span style='font-size:12px;color:#666'>{_esc(addr)}</span>"
+        cells.append(("Accommodation", val))
+    cells.append(("Passengers", str(d.get("pax_count", ""))))
+    if d.get("guest_names"):
+        cells.append(("Guest Names", d["guest_names"]))
+    cells.append(("Lead Passenger", d.get("contact_name", "")))
+    if d.get("contact_phone"):
+        cells.append(("Mobile Number", d["contact_phone"]))
+    cells.append(("Supplier", d.get("supplier", "")))
+    if d.get("supplier_ref"):
+        cells.append(("Supplier Ref.", d["supplier_ref"]))
+
+    cells_html = _build_grid_cells(cells)
+    route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
+    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    remarks_html = _build_remarks(d.get("remarks", ""))
+
+    return _wrap_voucher(
+        logo_uri=logo_uri,
+        booking_ref=d.get("booking_ref", ""),
+        badge_class="transfer",
+        badge_text="Transfer Voucher",
+        service_name=d.get("service_name", ""),
+        route_html=route_html,
+        cells_html=cells_html,
+        emergency_html=emergency_html,
+        remarks_html=remarks_html,
+    )
+
+
+def _generate_transport_voucher(d: Dict[str, Any]) -> str:
+    logo_uri = _logo_data_uri()
+    cells = []
+    cells.append(("Date", d.get("service_date", "")))
+    if d.get("flight_number"):
+        cells.append(("Flight / Ferry Number", d["flight_number"]))
+    if d.get("airline"):
+        cells.append(("Airline / Carrier", d["airline"]))
+    if d.get("departure_time"):
+        cells.append(("Departure Time", d["departure_time"]))
+    if d.get("arrival_time"):
+        cells.append(("Arrival Time", d["arrival_time"]))
+    cells.append(("Passengers", str(d.get("pax_count", ""))))
+    if d.get("guest_names"):
+        cells.append(("Passenger Names", d["guest_names"]))
+    cells.append(("Lead Passenger", d.get("contact_name", "")))
+    cells.append(("Supplier", d.get("supplier", "")))
+    if d.get("supplier_ref"):
+        cells.append(("Supplier Ref.", d["supplier_ref"]))
+
+    cells_html = _build_grid_cells(cells)
+    route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
+    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    remarks_html = _build_remarks(d.get("remarks", ""))
+    desc_html = ""
+    if d.get("description"):
+        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
+
+    return _wrap_voucher(
+        logo_uri=logo_uri,
+        booking_ref=d.get("booking_ref", ""),
+        badge_class="transport",
+        badge_text="Transport Voucher",
+        service_name=d.get("service_name", ""),
+        route_html=route_html,
+        cells_html=cells_html,
+        emergency_html=emergency_html,
+        remarks_html=desc_html + remarks_html,
+    )
+
+
+def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
+    logo_uri = _logo_data_uri()
+    cells = []
+    cells.append(("Date", d.get("service_date", "")))
+    if d.get("start_time"):
+        cells.append(("Start Time", d["start_time"]))
+    if d.get("meeting_point"):
+        cells.append(("Meeting Point", d["meeting_point"]))
+    if d.get("duration"):
+        cells.append(("Duration", d["duration"]))
+    if d.get("language"):
+        cells.append(("Language", d["language"]))
+    cells.append(("Passengers", str(d.get("pax_count", ""))))
+    if d.get("guest_names"):
+        cells.append(("Traveler Names", d["guest_names"]))
+    cells.append(("Lead Traveler", d.get("contact_name", "")))
+    cells.append(("Supplier", d.get("supplier", "")))
+    if d.get("supplier_ref"):
+        cells.append(("Supplier Ref.", d["supplier_ref"]))
+
+    cells_html = _build_grid_cells(cells)
+    emergency_html = _build_emergency(d.get("emergency_phone", ""))
+    remarks_html = _build_remarks(d.get("remarks", ""))
+
+    # Description
+    desc_html = ""
+    if d.get("description"):
+        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Tour Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
+
+    # Inclusions / exclusions
+    incl_html = ""
+    if d.get("inclusions"):
+        items = [i.strip() for i in d["inclusions"].split("\n") if i.strip()]
+        if items:
+            li = "".join(f'<li><span class="icon">&#10003;</span> {_esc(i)}</li>' for i in items)
+            incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Included</div><ul class="v-incl-list included">{li}</ul></div>'
+    if d.get("exclusions"):
+        items = [i.strip() for i in d["exclusions"].split("\n") if i.strip()]
+        if items:
+            li = "".join(f'<li><span class="icon">&#10007;</span> {_esc(i)}</li>' for i in items)
+            incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
+
+    return _wrap_voucher(
+        logo_uri=logo_uri,
+        booking_ref=d.get("booking_ref", ""),
+        badge_class="ticket",
+        badge_text="Excursion / Ticket Voucher",
+        service_name=d.get("service_name", ""),
+        route_html="",
+        cells_html=cells_html,
+        emergency_html=emergency_html,
+        remarks_html=desc_html + incl_html + remarks_html,
+    )
+
+
+# ---------------------------------------------------------------------------
+# HTML building helpers
+# ---------------------------------------------------------------------------
+
+def _build_grid_cells(cells: list) -> str:
+    html_parts = []
+    for label, value in cells:
+        if not value or value == "0":
+            continue
+        html_parts.append(f'<div class="v-cell"><div class="v-cell-label">{_esc(label)}</div><div class="v-cell-value">{value}</div></div>')
+    # Pad to even number for grid
+    if len(html_parts) % 2 == 1:
+        html_parts.append('<div class="v-cell"></div>')
+    return "\n".join(html_parts)
+
+
+def _build_route(from_loc: str, to_loc: str, from_label: str = "FROM", to_label: str = "TO") -> str:
+    if not from_loc and not to_loc:
+        return ""
+    if from_loc and to_loc:
+        return f"""<div class="v-route">
+  <div class="v-route-point"><div class="v-route-label">{_esc(from_label)}</div><div class="v-route-value">{_esc(from_loc)}</div></div>
+  <div class="v-route-arrow">{_ARROW_SVG}</div>
+  <div class="v-route-point"><div class="v-route-label">{_esc(to_label)}</div><div class="v-route-value">{_esc(to_loc)}</div></div>
+</div>"""
+    loc = from_loc or to_loc
+    lbl = from_label if from_loc else to_label
+    return f"""<div class="v-route">
+  <div class="v-route-point" style="flex:1"><div class="v-route-label">{_esc(lbl)}</div><div class="v-route-value">{_esc(loc)}</div></div>
+</div>"""
+
+
+def _build_emergency(phone: str) -> str:
+    if not phone:
+        return ""
+    return f"""<div class="v-emergency">
+  <div class="v-emergency-icon">&#9742;</div>
+  <div><div class="v-emergency-label">Emergency Contact (Supplier)</div><div class="v-emergency-value">{_esc(phone)}</div></div>
+</div>"""
+
+
+def _build_remarks(text: str) -> str:
+    if not text:
+        return ""
+    return f"""<div class="v-remarks">
+  <div class="v-remarks-label">Remarks</div>
+  <div class="v-remarks-text">{_esc(text)}</div>
+</div>"""
+
+
+def _wrap_voucher(*, logo_uri, booking_ref, badge_class, badge_text,
+                  service_name, route_html, cells_html, emergency_html, remarks_html) -> str:
+    logo_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Travel Voucher — {_esc(booking_ref)}</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-
-  *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
-
-  body {{
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    background: #f5f5f5;
-    color: #1a1a2e;
-    padding: 24px;
-  }}
-
-  .voucher {{
-    max-width: 720px;
-    margin: 0 auto;
-    background: #fff;
-    border-radius: 16px;
-    box-shadow: 0 4px 24px rgba(0,0,0,0.08);
-    overflow: hidden;
-  }}
-
-  .voucher-header {{
-    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-    color: #fff;
-    padding: 32px 36px;
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-  }}
-
-  .voucher-header-left h1 {{
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
-    margin-bottom: 4px;
-  }}
-
-  .voucher-header-left .subtitle {{
-    font-size: 13px;
-    font-weight: 400;
-    opacity: 0.75;
-  }}
-
-  .voucher-header-right {{
-    text-align: right;
-  }}
-
-  .voucher-header-right .ref-label {{
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    opacity: 0.6;
-    margin-bottom: 4px;
-  }}
-
-  .voucher-header-right .ref-value {{
-    font-size: 20px;
-    font-weight: 700;
-    font-family: 'SF Mono', 'Consolas', monospace;
-  }}
-
-  .voucher-body {{
-    padding: 32px 36px;
-  }}
-
-  .service-name {{
-    font-size: 18px;
-    font-weight: 600;
-    color: #1a1a2e;
-    margin-bottom: 24px;
-    padding-bottom: 16px;
-    border-bottom: 2px solid #f0f0f0;
-  }}
-
-  .route-section {{
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    background: #f8f9fb;
-    border-radius: 12px;
-    padding: 20px 24px;
-    margin-bottom: 24px;
-  }}
-
-  .route-point {{
-    flex: 1;
-  }}
-
-  .route-label {{
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: #888;
-    margin-bottom: 4px;
-  }}
-
-  .route-value {{
-    font-size: 16px;
-    font-weight: 600;
-    color: #1a1a2e;
-  }}
-
-  .route-arrow {{
-    font-size: 24px;
-    color: #ccc;
-    flex-shrink: 0;
-  }}
-
-  .details-grid {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 20px;
-    margin-bottom: 24px;
-  }}
-
-  .detail-row {{
-    padding: 0;
-  }}
-
-  .detail-label {{
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: #888;
-    margin-bottom: 4px;
-  }}
-
-  .detail-value {{
-    font-size: 15px;
-    font-weight: 500;
-    color: #1a1a2e;
-  }}
-
-  .voucher-footer {{
-    background: #f8f9fb;
-    padding: 20px 36px;
-    border-top: 1px solid #eee;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }}
-
-  .footer-text {{
-    font-size: 12px;
-    color: #888;
-  }}
-
-  .footer-logo {{
-    font-size: 14px;
-    font-weight: 700;
-    color: #1a1a2e;
-    letter-spacing: -0.3px;
-  }}
-
-  @media print {{
-    body {{ background: #fff; padding: 0; }}
-    .voucher {{ box-shadow: none; border-radius: 0; }}
-  }}
-</style>
+<title>Voucher — {_esc(booking_ref)}</title>
+<style>{_CSS}</style>
 </head>
 <body>
 <div class="voucher">
-  <div class="voucher-header">
-    <div class="voucher-header-left">
-      <h1>{type_icon} {_esc(service_type)} Voucher</h1>
-      <div class="subtitle">Please present this voucher to your service provider</div>
-    </div>
-    <div class="voucher-header-right">
-      <div class="ref-label">Booking Reference</div>
-      <div class="ref-value">{_esc(booking_ref)}</div>
+  <div class="v-header">
+    <div class="v-header-logo">{logo_img}</div>
+    <div class="v-header-right">
+      <div class="label">Booking Reference</div>
+      <div class="value">{_esc(booking_ref)}</div>
     </div>
   </div>
 
-  <div class="voucher-body">
-    <div class="service-name">{_esc(service_name)}</div>
+  <div class="v-type-badge {badge_class}">{_esc(badge_text)}</div>
 
+  <div class="v-body">
+    <div class="v-service-name">{_esc(service_name)}</div>
     {route_html}
-
-    <div class="details-grid">
-      <div class="detail-row">
-        <div class="detail-label">DATE</div>
-        <div class="detail-value">{_esc(service_date) or '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">PICKUP TIME</div>
-        <div class="detail-value">{_esc(pickup_time) or '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">PASSENGERS</div>
-        <div class="detail-value">{_esc(str(pax_count)) if pax_count else '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">MAIN CONTACT</div>
-        <div class="detail-value">{_esc(contact_name) or '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">CONTACT PHONE</div>
-        <div class="detail-value">{_esc(contact_phone) or '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">SUPPLIER</div>
-        <div class="detail-value">{_esc(supplier) or '—'}</div>
-      </div>
-      <div class="detail-row">
-        <div class="detail-label">SUPPLIER REFERENCE</div>
-        <div class="detail-value">{_esc(supplier_ref) or '—'}</div>
-      </div>
-      {remarks_html}
+    <div class="v-grid">
+      {cells_html}
     </div>
+    {emergency_html}
+    {remarks_html}
   </div>
 
-  <div class="voucher-footer">
-    <div class="footer-text">Generated {datetime.now().strftime('%d %b %Y, %H:%M')}</div>
-    <div class="footer-logo">momira travel</div>
+  <div class="v-footer">
+    <div class="v-footer-text">Generated {datetime.now().strftime('%d %b %Y, %H:%M')}</div>
+    <div class="v-footer-brand">momira.travel</div>
   </div>
+  <div class="v-footer-note">Please present this voucher to your service provider. No prices are included.</div>
 </div>
 </body>
 </html>"""
 
 
-def _esc(text: str) -> str:
-    """HTML-escape a string."""
-    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+def _generate_voucher_html(data: Dict[str, Any]) -> str:
+    svc_type = data.get("service_type", "Transfer")
+    if svc_type == "Transfer":
+        return _generate_transfer_voucher(data)
+    elif svc_type == "Transport":
+        return _generate_transport_voucher(data)
+    else:
+        return _generate_ticket_voucher(data)
 
 
 # ---------------------------------------------------------------------------
@@ -445,16 +634,14 @@ def _esc(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _get_booking_client():
-    """Booking GET methods only exist on travelcompositor_api.TravelCompositorAPI,
-    not on api_client.TravelCompositorAPI (same pattern as flight_monitor.py)."""
     from travelcompositor_api import TravelCompositorAPI
     return TravelCompositorAPI()
 
 
 def render_voucher_creation_flow(client):
-    st.header("📄 Voucher Creation")
+    st.header("Voucher Creation")
 
-    if st.button("🔙 Back", key="voucher_back"):
+    if st.button("Back", key="voucher_back"):
         st.session_state.active_tool = None
         st.rerun()
 
@@ -470,12 +657,11 @@ def render_voucher_creation_flow(client):
 
     col_fetch, col_manual = st.columns(2)
     with col_fetch:
-        fetch_clicked = st.button("🔍 Fetch booking", key="voucher_fetch",
+        fetch_clicked = st.button("Fetch booking", key="voucher_fetch",
                                   disabled=not booking_ref, type="primary")
     with col_manual:
-        manual_clicked = st.button("✏️ Create manually", key="voucher_manual")
+        manual_clicked = st.button("Create manually", key="voucher_manual")
 
-    # Fetch booking data
     if fetch_clicked and booking_ref:
         with st.spinner(f"Fetching {booking_ref}..."):
             try:
@@ -491,10 +677,8 @@ def render_voucher_creation_flow(client):
                 pax = _pax_info(result)
                 st.session_state["voucher_pax"] = pax
 
-                # Save raw response for diagnostics
                 diag_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_diagnostics")
                 os.makedirs(diag_dir, exist_ok=True)
-                import json
                 with open(os.path.join(diag_dir, f"{booking_ref}_response.json"), "w") as f:
                     json.dump(result, f, indent=2, default=str, ensure_ascii=False)
                 st.rerun()
@@ -508,11 +692,11 @@ def render_voucher_creation_flow(client):
         st.session_state["voucher_services"] = []
         st.session_state["voucher_pax"] = {
             "adults": 0, "children": 0, "infants": 0,
-            "total_pax": 0, "contact_name": "", "contact_phone": "", "contact_email": "",
+            "total_pax": 0, "contact_name": "", "contact_phone": "",
+            "contact_email": "", "passenger_names": [],
         }
         st.rerun()
 
-    # Only proceed if we have data (fetched or manual)
     if "voucher_booking" not in st.session_state:
         return
 
@@ -523,151 +707,196 @@ def render_voucher_creation_flow(client):
 
     st.divider()
 
-    # Show raw booking keys for diagnostics (collapsed)
+    # Diagnostic expander
     if booking:
-        with st.expander("📋 Booking data (diagnostic)"):
+        with st.expander("Booking data (diagnostic)"):
             st.markdown(f"**Booking reference:** {booking.get('bookingReference', bnr)}")
             st.markdown(f"**Top-level keys:** `{sorted(booking.keys())}`")
             st.markdown(f"**Passengers:** {pax.get('adults', 0)} adults, "
                         f"{pax.get('children', 0)} children, {pax.get('infants', 0)} infants")
+            if pax.get("passenger_names"):
+                st.markdown(f"**Passenger names:** {', '.join(pax['passenger_names'])}")
             if services:
                 st.markdown(f"**Services found:** {len(services)}")
                 for i, svc in enumerate(services):
-                    st.markdown(f"  {i+1}. **{svc['type']}**: {svc['name'] or '(unnamed)'} — {svc['date']}")
+                    st.markdown(f"  {i+1}. **{svc['type']}**: {svc.get('name', '') or '(unnamed)'} — {svc.get('date', '')}")
             else:
                 st.warning("No transfer/transport/ticket services found in this booking.")
-            # Show all keys at second level
             for key in sorted(booking.keys()):
                 val = booking[key]
                 if isinstance(val, (list, dict)) and val:
-                    st.markdown(f"**{key}**: {type(val).__name__} with "
-                                f"{len(val)} item(s)")
+                    st.markdown(f"**{key}**: {type(val).__name__} with {len(val)} item(s)")
 
-    # Step 2: Select or fill service details
+    # Step 2: Service type
     st.subheader("Voucher details")
 
-    # Service type
     svc_type = st.selectbox(
         "Service type",
         ["Transfer", "Transport", "Excursion / Ticket"],
         key="voucher_svc_type",
     )
 
-    # If services were found, let user pick one to pre-fill
+    # Pre-fill from found services
     matching = [s for s in services if s["type"] == svc_type]
     prefill = {}
     if matching:
         opts = ["(Manual entry)"] + [
-            f"{s['name'] or '(unnamed)'} — {s['date']}" for s in matching
+            f"{s.get('name', '') or '(unnamed)'} — {s.get('date', '')}" for s in matching
         ]
         pick = st.selectbox("Pre-fill from booking service", opts, key="voucher_pick_svc")
         if pick != "(Manual entry)":
             idx = opts.index(pick) - 1
             prefill = matching[idx]
 
-    service_name = st.text_input(
-        "Service name / description",
-        value=prefill.get("name", ""),
-        key="voucher_svc_name",
-    )
-    service_date = st.text_input(
-        "Date of service",
-        value=prefill.get("date", ""),
-        key="voucher_svc_date",
-    )
+    # --- Common fields ---
+    service_name = st.text_input("Service name", value=prefill.get("name", ""), key="voucher_svc_name")
+    service_date = st.text_input("Date of service", value=prefill.get("date", ""), key="voucher_svc_date")
 
-    col1, col2 = st.columns(2)
-    with col1:
-        pickup_loc = st.text_input(
-            "Pickup / From location",
-            value=prefill.get("pickup_location", ""),
-            key="voucher_pickup",
-        )
-    with col2:
-        dropoff_loc = st.text_input(
-            "Dropoff / To location",
-            value=prefill.get("dropoff_location", ""),
-            key="voucher_dropoff",
-        )
+    # --- Per-type fields ---
+    if svc_type == "Transfer":
+        col1, col2 = st.columns(2)
+        with col1:
+            pickup_loc = st.text_input("From location", value=prefill.get("pickup_location", ""), key="v_from")
+        with col2:
+            dropoff_loc = st.text_input("To location", value=prefill.get("dropoff_location", ""), key="v_to")
 
-    pickup_time = st.text_input(
-        "Pickup time",
-        value=prefill.get("pickup_time", ""),
-        key="voucher_pickup_time",
-    )
+        pickup_time = st.text_input("Pickup time (HH:MM)", value=prefill.get("pickup_time", ""), key="v_pickup_time",
+                                     help="Required if booking is pending confirmation")
 
-    col3, col4 = st.columns(2)
-    with col3:
-        pax_count = st.number_input(
-            "Number of passengers",
-            min_value=0,
-            value=pax.get("total_pax", 0),
-            key="voucher_pax_count",
-        )
-    with col4:
-        contact_name = st.text_input(
-            "Main contact person",
-            value=pax.get("contact_name", ""),
-            key="voucher_contact_name",
-        )
+        col3, col4 = st.columns(2)
+        with col3:
+            flight_number = st.text_input("Flight number", value=prefill.get("flight_number", ""), key="v_flight")
+        with col4:
+            airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
 
-    contact_phone = st.text_input(
-        "Contact phone number",
-        value=pax.get("contact_phone", ""),
-        key="voucher_contact_phone",
-    )
+        flight_arrival = st.text_input("Flight arrival time", value=prefill.get("flight_arrival_time", ""), key="v_flt_arr")
 
-    col5, col6 = st.columns(2)
-    with col5:
-        supplier = st.text_input(
-            "Supplier name",
-            value=prefill.get("supplier", ""),
-            key="voucher_supplier",
-        )
-    with col6:
-        supplier_ref = st.text_input(
-            "Supplier reference",
-            value=prefill.get("supplier_ref", ""),
-            key="voucher_supplier_ref",
-        )
+        col5, col6 = st.columns(2)
+        with col5:
+            accommodation = st.text_input("Accommodation", value=prefill.get("accommodation", ""), key="v_accomm")
+        with col6:
+            accommodation_addr = st.text_input("Accommodation address", value=prefill.get("accommodation_address", ""), key="v_accomm_addr")
 
-    remarks = st.text_area(
-        "Remarks / additional info",
-        value=prefill.get("remarks", ""),
-        key="voucher_remarks",
-    )
+    elif svc_type == "Transport":
+        col1, col2 = st.columns(2)
+        with col1:
+            dep_loc = st.text_input("Departure location", value=prefill.get("departure_location", ""), key="v_dep")
+        with col2:
+            arr_loc = st.text_input("Arrival location", value=prefill.get("arrival_location", ""), key="v_arr")
 
-    # Optional file upload
-    uploaded_file = st.file_uploader(
-        "Attach supplier document (optional)",
-        type=["pdf", "png", "jpg", "jpeg"],
-        key="voucher_upload",
-    )
+        col3, col4 = st.columns(2)
+        with col3:
+            flight_number = st.text_input("Flight / ferry number", value=prefill.get("flight_number", ""), key="v_flight")
+        with col4:
+            airline = st.text_input("Airline / carrier", value=prefill.get("airline", ""), key="v_airline")
+
+        col5, col6 = st.columns(2)
+        with col5:
+            dep_time = st.text_input("Departure time", value=prefill.get("departure_time", ""), key="v_dep_time")
+        with col6:
+            arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
+
+        description = st.text_area("Transport description", value=prefill.get("description", ""), key="v_desc")
+
+    else:  # Excursion / Ticket
+        description = st.text_area("Tour description", value=prefill.get("description", ""), key="v_desc")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            start_time = st.text_input("Start time", value=prefill.get("start_time", ""), key="v_start")
+        with col2:
+            meeting_point = st.text_input("Meeting point / address", value=prefill.get("meeting_point", ""), key="v_meet")
+
+        col3, col4 = st.columns(2)
+        with col3:
+            duration = st.text_input("Duration", value=prefill.get("duration", ""), key="v_duration")
+        with col4:
+            language = st.text_input("Language", value=prefill.get("language", ""), key="v_lang")
+
+        inclusions = st.text_area("Inclusions (one per line)", value=prefill.get("inclusions", ""), key="v_incl")
+        exclusions = st.text_area("Exclusions (one per line)", value=prefill.get("exclusions", ""), key="v_excl")
+
+    # --- Common bottom fields ---
+    st.markdown("---")
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        pax_count = st.number_input("Number of passengers", min_value=0,
+                                     value=pax.get("total_pax", 0), key="v_pax")
+    with col_p2:
+        contact_name = st.text_input("Lead passenger",
+                                      value=pax.get("contact_name", ""), key="v_lead")
+
+    guest_names = st.text_input("All guest names (comma-separated)",
+                                 value=", ".join(pax.get("passenger_names", [])), key="v_guests")
+    contact_phone = st.text_input("Mobile number",
+                                   value=pax.get("contact_phone", ""), key="v_phone")
+
+    col_s1, col_s2 = st.columns(2)
+    with col_s1:
+        supplier = st.text_input("Supplier name", value=prefill.get("supplier", ""), key="v_supplier")
+    with col_s2:
+        supplier_ref = st.text_input("Supplier reference", value=prefill.get("supplier_ref", ""), key="v_sup_ref")
+
+    emergency_phone = st.text_input("Supplier emergency phone number", key="v_emergency",
+                                     help="Emergency contact number from the supplier contract")
+
+    remarks = st.text_area("Remarks / additional info", value=prefill.get("remarks", ""), key="v_remarks")
 
     st.divider()
 
-    # Step 3: Generate voucher
-    if st.button("📄 Generate Voucher", key="voucher_generate", type="primary",
+    # Step 3: Generate
+    if st.button("Generate Voucher", key="voucher_generate", type="primary",
                  use_container_width=True):
         voucher_data = {
             "service_type": svc_type,
             "booking_ref": bnr,
             "service_name": service_name,
             "service_date": service_date,
-            "pickup_location": pickup_loc,
-            "dropoff_location": dropoff_loc,
-            "pickup_time": pickup_time,
             "pax_count": pax_count,
             "contact_name": contact_name,
             "contact_phone": contact_phone,
+            "guest_names": guest_names,
             "supplier": supplier,
             "supplier_ref": supplier_ref,
+            "emergency_phone": emergency_phone,
             "remarks": remarks,
         }
 
+        # Per-type fields
+        if svc_type == "Transfer":
+            voucher_data.update({
+                "pickup_location": pickup_loc,
+                "dropoff_location": dropoff_loc,
+                "pickup_time": pickup_time,
+                "flight_number": flight_number,
+                "airline": airline,
+                "flight_arrival_time": flight_arrival,
+                "accommodation": accommodation,
+                "accommodation_address": accommodation_addr,
+            })
+        elif svc_type == "Transport":
+            voucher_data.update({
+                "departure_location": dep_loc,
+                "arrival_location": arr_loc,
+                "departure_time": dep_time,
+                "arrival_time": arr_time,
+                "flight_number": flight_number,
+                "airline": airline,
+                "description": description,
+            })
+        else:
+            voucher_data.update({
+                "description": description,
+                "start_time": start_time,
+                "meeting_point": meeting_point,
+                "duration": duration,
+                "language": language,
+                "inclusions": inclusions,
+                "exclusions": exclusions,
+            })
+
         html = _generate_voucher_html(voucher_data)
 
-        # Save HTML
         out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voucher_output")
         os.makedirs(out_dir, exist_ok=True)
         safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
@@ -679,13 +908,13 @@ def render_voucher_creation_flow(client):
         st.session_state["voucher_html_path"] = html_path
         st.success("Voucher generated!")
 
-    # Show preview and download
+    # Preview and download
     if st.session_state.get("voucher_html"):
         st.subheader("Preview")
         st.components.v1.html(st.session_state["voucher_html"], height=700, scrolling=True)
 
         st.download_button(
-            "⬇️ Download voucher (HTML)",
+            "Download voucher (HTML)",
             data=st.session_state["voucher_html"],
             file_name=f"voucher_{re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or 'manual')}.html",
             mime="text/html",
