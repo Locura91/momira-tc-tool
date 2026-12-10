@@ -35,26 +35,42 @@ def _logo_data_uri() -> str:
 
 def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     results = []
-    raw_list = (booking.get("transferservice") or booking.get("transferService")
-                or booking.get("transferServices") or booking.get("transfer") or [])
+    raw_list = (booking.get("transferservice") or booking.get("transferService") or [])
     for svc in raw_list:
+        from_place = svc.get("fromPlace") or {}
+        to_place = svc.get("toPlace") or {}
+        start_dt = svc.get("startDate") or svc.get("endDate") or ""
+        date_part = start_dt[:10] if start_dt else ""
+        time_part = start_dt[11:16] if len(start_dt) > 11 else ""
+        raw_remarks = svc.get("remarks") or []
+        remarks_str = "\n".join(str(r) for r in raw_remarks if r) if isinstance(raw_remarks, list) else str(raw_remarks or "")
+        accomm = ""
+        if from_place.get("type") == "HOTEL":
+            accomm = from_place.get("name", "")
+        elif to_place.get("type") == "HOTEL":
+            accomm = to_place.get("name", "")
         results.append({
             "type": "Transfer",
-            "name": svc.get("name") or svc.get("transferName") or "",
-            "date": svc.get("date") or svc.get("serviceDate") or "",
-            "pickup_location": svc.get("pickupLocation") or svc.get("departure") or "",
-            "dropoff_location": svc.get("dropoffLocation") or svc.get("arrival") or "",
-            "pickup_time": svc.get("pickupTime") or svc.get("time") or "",
+            "name": svc.get("name") or "",
+            "date": date_part,
+            "pickup_location": from_place.get("name", ""),
+            "dropoff_location": to_place.get("name", ""),
+            "pickup_time": time_part,
             "vehicle_type": svc.get("vehicleType") or "",
-            "supplier": svc.get("supplierName") or svc.get("supplier") or "",
-            "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
-            "remarks": svc.get("remarks") or svc.get("notes") or "",
-            "flight_number": svc.get("flightNumber") or svc.get("flight") or "",
+            "supplier": svc.get("supplierName") or "",
+            "supplier_ref": svc.get("bookingReference") or "",
+            "remarks": remarks_str,
+            "flight_number": svc.get("flightNumber") or "",
             "airline": svc.get("airline") or "",
-            "flight_arrival_time": svc.get("flightArrivalTime") or svc.get("arrivalTime") or "",
-            "accommodation": svc.get("accommodation") or svc.get("hotel") or svc.get("hotelName") or "",
-            "accommodation_address": svc.get("accommodationAddress") or svc.get("hotelAddress") or "",
-            "description": svc.get("description") or "",
+            "flight_arrival_time": "",
+            "accommodation": accomm,
+            "accommodation_address": "",
+            "description": svc.get("providerDescription") or "",
+            "transfer_type": svc.get("transferType") or "",
+            "service_type": svc.get("serviceType") or "",
+            "status": svc.get("status") or "",
+            "supplier_id": svc.get("supplierId") or "",
+            "is_marketplace": "MARKETPLACE" in (svc.get("provider") or "").upper(),
             "_raw": svc,
         })
     manual = booking.get("manualServices") or {}
@@ -68,14 +84,15 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "pickup_time": svc.get("pickupTime") or svc.get("time") or "",
             "vehicle_type": svc.get("vehicleType") or "",
             "supplier": svc.get("supplierName") or "",
-            "supplier_ref": svc.get("providerBookingReference") or "",
-            "remarks": svc.get("remarks") or "",
+            "supplier_ref": svc.get("bookingReference") or "",
+            "remarks": str(svc.get("remarks") or ""),
             "flight_number": svc.get("flightNumber") or "",
             "airline": svc.get("airline") or "",
-            "flight_arrival_time": svc.get("flightArrivalTime") or "",
-            "accommodation": svc.get("accommodation") or svc.get("hotel") or "",
-            "accommodation_address": svc.get("accommodationAddress") or "",
+            "flight_arrival_time": "",
+            "accommodation": "",
+            "accommodation_address": "",
             "description": svc.get("description") or "",
+            "is_marketplace": False,
             "_raw": svc,
         })
     return results
@@ -164,30 +181,17 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     return results
 
 
-def _find_supplier_code(booking: Dict[str, Any], services: List[Dict[str, Any]]) -> str:
-    """Extract the supplier code from the booking or its services.
-    The provider field in TC typically looks like 'Marketplace Transfer MOMIRA_MY_AT Contract: TRANSFER-437881'.
-    We need to extract 'MOMIRA_MY_AT' as the supplier ID."""
-    # Try from extracted services first
+def _find_supplier_id(booking: Dict[str, Any], services: List[Dict[str, Any]]) -> str:
+    """Extract the numeric supplier ID from the booking or its services."""
     for svc in services:
-        sup = svc.get("supplier", "")
-        if sup:
-            return sup
-    # Try from raw booking service lists
-    for key in ["transferservice", "transferService", "transportservice", "transportService",
-                "ticketservice", "ticketService"]:
+        sid = svc.get("supplier_id", "")
+        if sid:
+            return str(sid)
+    for key in ["transferservice", "transportservice", "ticketservice"]:
         for svc in booking.get(key) or []:
-            # supplierCode is the direct ID
-            code = svc.get("supplierCode") or svc.get("supplierId") or svc.get("supplier") or ""
-            if code:
-                return code
-            # Parse from provider string like "Marketplace Transfer MOMIRA_MY_AT Contract: ..."
-            provider = svc.get("provider") or svc.get("providerName") or ""
-            if provider:
-                parts = provider.split()
-                for p in parts:
-                    if "_" in p and p == p.upper():
-                        return p
+            sid = svc.get("supplierId") or ""
+            if sid:
+                return str(sid)
     return ""
 
 
@@ -200,31 +204,40 @@ def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
-    adults = booking.get("adultCount") or booking.get("adults") or 0
-    children = booking.get("childCount") or booking.get("children") or 0
-    infants = booking.get("infantCount") or booking.get("infants") or 0
-    contact = (booking.get("contactName") or booking.get("mainContact")
-               or booking.get("leadPassenger") or booking.get("clientName") or "")
-    phone = booking.get("contactPhone") or booking.get("phone") or ""
-    email = booking.get("contactEmail") or booking.get("email") or ""
-    booking_date = (booking.get("bookingDate") or booking.get("creationDate")
-                    or booking.get("reservationDate") or booking.get("dateCreated")
-                    or booking.get("createDate") or "")
+    adults = booking.get("adultCount") or 0
+    children = booking.get("childCount") or 0
+    infants = booking.get("infantCount") or 0
+    cp = booking.get("contactPerson") or {}
+    contact = f"{cp.get('name', '')} {cp.get('lastName', '')}".strip() if cp else ""
+    if not contact:
+        contact = booking.get("contactName") or ""
+    phone = cp.get("phone", "") or booking.get("contactPhone") or ""
+    if cp.get("phoneCountryCode") and phone and not phone.startswith("+"):
+        phone = f"{cp['phoneCountryCode']}{phone}"
+    email = cp.get("email", "") or booking.get("contactEmail") or ""
+    booking_date = booking.get("creationDate") or booking.get("bookingDate") or ""
+    if booking_date and "T" in booking_date:
+        booking_date = booking_date[:10]
     passengers = []
-    pax_list = (booking.get("passengers") or booking.get("travellers")
-                or booking.get("paxList") or booking.get("travelerList") or [])
-    for p in pax_list:
-        name = ""
-        if isinstance(p, dict):
-            name = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
-            if not name:
-                name = p.get("name", "")
-        elif isinstance(p, str):
-            name = p
-        if name:
-            passengers.append(name)
-    reseller = (booking.get("resellerName") or booking.get("reseller")
-                or booking.get("agencyName") or booking.get("agency") or booking.get("client") or "")
+    dist_list = booking.get("distribution") or []
+    for dist in dist_list:
+        for p in (dist.get("person") or []):
+            name = f"{p.get('name', '')} {p.get('lastName', '')}".strip()
+            if name:
+                passengers.append(name)
+    if not passengers:
+        for p in (booking.get("passengers") or []):
+            name = ""
+            if isinstance(p, dict):
+                name = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
+                if not name:
+                    name = p.get("name", "")
+            elif isinstance(p, str):
+                name = p
+            if name:
+                passengers.append(name)
+    reseller = (booking.get("originalBookingAgency") or booking.get("resellerName")
+                or booking.get("reseller") or booking.get("agencyName") or "")
     return {
         "adults": adults,
         "children": children,
@@ -453,6 +466,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     route_html = _build_route(d.get("pickup_location", ""), d.get("dropoff_location", ""))
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
+    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -464,7 +478,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=remarks_html,
+        remarks_html=hint_html + remarks_html,
     )
 
 
@@ -495,6 +509,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     desc_html = ""
     if d.get("description"):
         desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
+    hint_html = '<div style="margin:10px 0;padding:8px 12px;background:#FFF8E1;border-left:3px solid #FFC107;font-size:13px;color:#795548;border-radius:0 4px 4px 0">&#9201; We advise to be 15 minutes prior at the meeting point.</div>'
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -506,7 +521,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=desc_html + remarks_html,
+        remarks_html=hint_html + desc_html + remarks_html,
     )
 
 
@@ -727,7 +742,7 @@ def render_voucher_creation_flow(client):
                 st.session_state["voucher_pax"] = pax
 
                 # Try to auto-fetch supplier contact info
-                supplier_code = _find_supplier_code(result, services)
+                supplier_code = _find_supplier_id(result, services)
                 if supplier_code:
                     try:
                         supplier_data = booking_client.get_supplier(supplier_code)
