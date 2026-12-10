@@ -41,9 +41,14 @@ import re as _re
 import sys as _sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-TOOL_VERSION = "2026-12-09-historia-stop-sale-reader"
+TOOL_VERSION = "2026-12-09-historia-api-reader"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 DIAGNOSTIC_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "historia_diagnostics")
+
+# TravelClick API — bypasses the browser entirely
+_TC_API_URL = "https://api.travelclick.com/ibe-shop/v1/hotel/114108/avail-booking-mask"
+_TC_BOOKING_PAGE = "https://bookings.travelclick.com/114108"
 
 
 def _save_diagnostic(page, label: str) -> Optional[str]:
@@ -585,6 +590,209 @@ def _save_network_log(net_log: List[Dict[str, Any]]) -> None:
         print(f"[historia] could not save network log: {exc}", file=_sys.stderr)
 
 
+def _api_fetch_availability(today: Optional[_dt.date] = None) -> Optional[Dict[str, Any]]:
+    """Fetch availability data from TravelClick API directly — no browser needed.
+
+    Returns the parsed JSON response, or None if the API call fails.
+    The response contains calendar availability data we can parse for blocked dates."""
+    import requests as _requests
+
+    today = today or _dt.date.today()
+    session = _requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+    })
+
+    # Step 1: GET the booking page to establish cookies/session
+    try:
+        landing = session.get(_TC_BOOKING_PAGE, timeout=30)
+        print(f"[historia-api] landing page status={landing.status_code}, "
+              f"cookies={list(session.cookies.keys())}", file=_sys.stderr)
+    except Exception as exc:
+        print(f"[historia-api] landing page failed: {exc}", file=_sys.stderr)
+        return None
+
+    # Step 2: POST to avail-booking-mask
+    payload = {
+        "queryString": {"devicetype": "Web4_Mobile"},
+        "cookies": [{"name": k, "value": v} for k, v in session.cookies.items()],
+    }
+    try:
+        resp = session.post(
+            _TC_API_URL, json=payload, timeout=30,
+            headers={
+                "Origin": "https://bookings.travelclick.com",
+                "Referer": "https://bookings.travelclick.com/114108",
+                "Content-Type": "application/json",
+            },
+        )
+        print(f"[historia-api] avail-booking-mask status={resp.status_code}, "
+              f"body_len={len(resp.text)}", file=_sys.stderr)
+    except Exception as exc:
+        print(f"[historia-api] avail-booking-mask failed: {exc}", file=_sys.stderr)
+        return None
+
+    # Save raw response for diagnostics
+    try:
+        _os.makedirs(DIAGNOSTIC_DIR, exist_ok=True)
+        diag_path = _os.path.join(DIAGNOSTIC_DIR, "api_response.json")
+        with open(diag_path, "w") as f:
+            f.write(resp.text[:50000])
+        print(f"[historia-api] raw response saved to {diag_path}", file=_sys.stderr)
+    except Exception:
+        pass
+
+    if resp.status_code != 200:
+        print(f"[historia-api] non-200 response: {resp.text[:500]}", file=_sys.stderr)
+        return None
+
+    try:
+        data = resp.json()
+    except Exception:
+        print(f"[historia-api] response is not JSON: {resp.text[:300]}", file=_sys.stderr)
+        return None
+
+    return data
+
+
+def _parse_api_blocked_dates(data: Dict[str, Any], weekday: int, nights: int,
+                              today: Optional[_dt.date] = None) -> List[_dt.date]:
+    """Parse TravelClick API response for blocked departure dates.
+
+    The API response format varies — this tries multiple known structures.
+    Returns a list of blocked departure dates for the given weekday."""
+    today = today or _dt.date.today()
+    first, last = scan_window(today)
+    blocked: List[_dt.date] = []
+
+    # Strategy 1: Look for "availableDates" / "blockedDates" / "closedDates" arrays
+    for key in ("blockedDates", "closedDates", "unavailableDates", "disabledDates"):
+        dates_raw = data.get(key) or []
+        if isinstance(data.get("data"), dict):
+            dates_raw = data["data"].get(key) or dates_raw
+        for d_str in dates_raw:
+            try:
+                d = _dt.date.fromisoformat(str(d_str)[:10])
+                if d.weekday() == weekday and first <= d <= last:
+                    blocked.append(d)
+            except (ValueError, TypeError):
+                continue
+        if blocked:
+            print(f"[historia-api] found {len(blocked)} blocked dates via key '{key}'",
+                  file=_sys.stderr)
+            return sorted(set(blocked))
+
+    # Strategy 2: Look for "calendar" with per-date availability objects
+    calendar = data.get("calendar") or data.get("data", {}).get("calendar") or []
+    if isinstance(calendar, list):
+        for entry in calendar:
+            if not isinstance(entry, dict):
+                continue
+            d_str = entry.get("date") or entry.get("checkInDate") or ""
+            available = entry.get("available", entry.get("isAvailable", True))
+            checkout_only = entry.get("checkOutOnly", entry.get("isCheckOutOnly", False))
+            try:
+                d = _dt.date.fromisoformat(str(d_str)[:10])
+            except (ValueError, TypeError):
+                continue
+            if d.weekday() != weekday or d < first or d > last:
+                continue
+            if not available or checkout_only:
+                blocked.append(d)
+        if blocked:
+            print(f"[historia-api] found {len(blocked)} blocked dates via calendar entries",
+                  file=_sys.stderr)
+            return sorted(set(blocked))
+
+    # Strategy 3: Look for per-date status in nested month structures
+    for month_key in ("months", "monthAvailability"):
+        months = data.get(month_key) or data.get("data", {}).get(month_key) or []
+        if not isinstance(months, list):
+            continue
+        for month_data in months:
+            if not isinstance(month_data, dict):
+                continue
+            year = month_data.get("year")
+            month = month_data.get("month")
+            days = month_data.get("days") or month_data.get("dates") or []
+            if not year or not month or not days:
+                continue
+            for day_data in days:
+                if not isinstance(day_data, dict):
+                    continue
+                day_num = day_data.get("day") or day_data.get("dayOfMonth")
+                if not day_num:
+                    continue
+                try:
+                    d = _dt.date(int(year), int(month), int(day_num))
+                except (ValueError, TypeError):
+                    continue
+                if d.weekday() != weekday or d < first or d > last:
+                    continue
+                avail = day_data.get("available", day_data.get("isAvailable", True))
+                co_only = day_data.get("checkOutOnly", day_data.get("isCheckOutOnly", False))
+                if not avail or co_only:
+                    blocked.append(d)
+        if blocked:
+            print(f"[historia-api] found {len(blocked)} blocked dates via month structures",
+                  file=_sys.stderr)
+            return sorted(set(blocked))
+
+    # Strategy 4: Look for "restrictions" or "stopsale" structures
+    for key in ("restrictions", "stopSales", "stopsale"):
+        restrictions = data.get(key) or data.get("data", {}).get(key) or []
+        if isinstance(restrictions, list):
+            for r in restrictions:
+                if not isinstance(r, dict):
+                    continue
+                start_str = r.get("startDate") or r.get("from") or ""
+                end_str = r.get("endDate") or r.get("to") or ""
+                try:
+                    start_d = _dt.date.fromisoformat(str(start_str)[:10])
+                    end_d = _dt.date.fromisoformat(str(end_str)[:10])
+                except (ValueError, TypeError):
+                    continue
+                cur = start_d
+                while cur <= end_d:
+                    if cur.weekday() == weekday and first <= cur <= last:
+                        blocked.append(cur)
+                    cur += _dt.timedelta(days=1)
+            if blocked:
+                print(f"[historia-api] found {len(blocked)} blocked dates via '{key}'",
+                      file=_sys.stderr)
+                return sorted(set(blocked))
+
+    # No recognized structure — log top-level keys for diagnostics
+    top_keys = sorted(data.keys()) if isinstance(data, dict) else []
+    nested_keys = []
+    if isinstance(data.get("data"), dict):
+        nested_keys = sorted(data["data"].keys())
+    print(f"[historia-api] could not parse response. top-level keys: {top_keys}, "
+          f"data keys: {nested_keys}", file=_sys.stderr)
+    return []
+
+
+def closed_departures_for_tour_api(tour: Dict[str, Any],
+                                    today: Optional[_dt.date] = None) -> List[_dt.date]:
+    """API-based alternative to closed_departures_for_tour — no browser needed."""
+    today = today or _dt.date.today()
+    weekday = int(tour["depart_weekday"])
+    nights = int(tour.get("nights", 4))
+
+    data = _api_fetch_availability(today)
+    if data is None:
+        print(f"[historia-api] API fetch failed for {tour['tour_code']}", file=_sys.stderr)
+        return []
+
+    blocked = _parse_api_blocked_dates(data, weekday, nights, today)
+    print(f"[historia-api] {tour['tour_code']}: {len(blocked)} blocked departure(s) found",
+          file=_sys.stderr)
+    return blocked
+
+
 def closed_departures_for_tour(page, tour: Dict[str, Any],
                                 today: Optional[_dt.date] = None) -> List[_dt.date]:
     """All closed departure dates for one tour across the full scan window.
@@ -725,11 +933,34 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
 
 
 def stop_sales_for_tour(page, tour: Dict[str, Any],
-                         today: Optional[_dt.date] = None) -> Dict[str, Any]:
-    """Full reading for one tour: what to write and what was seen but deliberately skipped."""
+                         today: Optional[_dt.date] = None,
+                         prefer_api: bool = True) -> Dict[str, Any]:
+    """Full reading for one tour: what to write and what was seen but deliberately skipped.
+
+    When prefer_api=True (default), tries the direct HTTP API first. Falls back to the
+    browser-based approach only if the API returns no data."""
     today = today or _dt.date.today()
     from_day = int(tour.get("release_days") or RELEASE_DAYS) + 1
-    closed = closed_departures_for_tour(page, tour, today)
+    method = "browser"
+
+    if prefer_api:
+        try:
+            closed = closed_departures_for_tour_api(tour, today)
+            if closed:
+                method = "api"
+                print(f"[historia] {tour['tour_code']}: API returned {len(closed)} blocked dates, "
+                      f"skipping browser", file=_sys.stderr)
+            else:
+                print(f"[historia] {tour['tour_code']}: API returned 0 dates, falling back to browser",
+                      file=_sys.stderr)
+                closed = closed_departures_for_tour(page, tour, today)
+        except Exception as exc:
+            print(f"[historia] {tour['tour_code']}: API failed ({exc}), falling back to browser",
+                  file=_sys.stderr)
+            closed = closed_departures_for_tour(page, tour, today)
+    else:
+        closed = closed_departures_for_tour(page, tour, today)
+
     buckets = split_by_window(closed, today=today, from_day=from_day, to_day=SCAN_TO_DAY)
     return {
         "tour_code": tour["tour_code"],
@@ -739,4 +970,5 @@ def stop_sales_for_tour(page, tour: Dict[str, Any],
         "skipped_past": days_to_ranges(buckets["skipped_past"]),
         "from_day": from_day,
         "release_days": tour.get("release_days"),
+        "method": method,
     }

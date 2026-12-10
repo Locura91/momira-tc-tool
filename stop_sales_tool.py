@@ -703,7 +703,9 @@ def _render_historia_run_now(client) -> None:
         new_ranges = plan.get("new_ranges") or []
         mod_results = plan.get("modality_results") or []
         if not new_ranges:
-            st.warning(f"**{tour_code}** — reader found 0 blocked dates on the calendar")
+            _method = plan.get("method", "browser")
+            st.warning(f"**{tour_code}** — reader found 0 blocked dates on the calendar "
+                       f"*(method: {_method})*")
             try:
                 import historia_availability as _ha
                 import os as _os
@@ -728,9 +730,22 @@ def _render_historia_run_now(client) -> None:
                                             st.code(entry["body_preview"][:300], language="json")
                                 except Exception:
                                     pass
+                            elif fname == "api_response.json":
+                                try:
+                                    import json as _json_mod
+                                    with open(fpath) as _f:
+                                        api_data = _json_mod.load(_f) if fpath.endswith(".json") else _f.read()
+                                    if isinstance(api_data, dict):
+                                        st.markdown(f"**API response keys:** `{sorted(api_data.keys())}`")
+                                        if "data" in api_data and isinstance(api_data["data"], dict):
+                                            st.markdown(f"**data keys:** `{sorted(api_data['data'].keys())}`")
+                                    st.code(str(api_data)[:2000], language="json")
+                                except Exception:
+                                    pass
             except Exception:
                 pass
             continue
+        _method = plan.get("method", "browser")
         ranges_str = ", ".join(
             r["start"] if r["start"] == r["end"] else f"{r['start']}…{r['end']}"
             for r in new_ranges
@@ -742,10 +757,11 @@ def _render_historia_run_now(client) -> None:
             st.warning(
                 f"**{tour_code}** — **{len(new_ranges)} range(s)** to add: {ranges_str}  \n"
                 f"Would update {len(would_add)} modality(ies); "
-                f"{len(unchanged)} already had these dates."
+                f"{len(unchanged)} already had these dates. *(method: {_method})*"
             )
         else:
-            st.info(f"**{tour_code}** — {ranges_str} — already present on all modalities")
+            st.info(f"**{tour_code}** — {ranges_str} — already present on all modalities "
+                    f"*(method: {_method})*")
 
     if any_to_add:
         st.markdown("---")
