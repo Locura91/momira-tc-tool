@@ -249,6 +249,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "passenger_names": passengers,
         "reseller": reseller,
         "booking_date": booking_date,
+        "sales_channel": booking.get("salesChannel") or "",
     }
 
 
@@ -479,6 +480,8 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         cells_html=cells_html,
         emergency_html=emergency_html,
         remarks_html=hint_html + remarks_html,
+        is_marketplace=d.get("is_marketplace", False),
+        supplier_ref=d.get("supplier_ref", ""),
     )
 
 
@@ -522,6 +525,8 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         cells_html=cells_html,
         emergency_html=emergency_html,
         remarks_html=hint_html + desc_html + remarks_html,
+        is_marketplace=d.get("is_marketplace", False),
+        supplier_ref=d.get("supplier_ref", ""),
     )
 
 
@@ -579,6 +584,8 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         cells_html=cells_html,
         emergency_html=emergency_html,
         remarks_html=hint_html + desc_html + incl_html + remarks_html,
+        is_marketplace=d.get("is_marketplace", False),
+        supplier_ref=d.get("supplier_ref", ""),
     )
 
 
@@ -637,15 +644,25 @@ def _build_remarks(text: str) -> str:
 
 
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
-                  service_name, route_html, cells_html, emergency_html, remarks_html) -> str:
+                  service_name, route_html, cells_html, emergency_html, remarks_html,
+                  is_marketplace=False, supplier_ref="") -> str:
     logo_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
+
+    if is_marketplace and supplier_ref:
+        header_ref_label = "Booking Reference"
+        header_ref_value = supplier_ref
+        footer_internal = f'<div style="font-size:10px;color:#999;margin-top:4px">Internal ref: {_esc(booking_ref)}</div>'
+    else:
+        header_ref_label = "Booking Reference"
+        header_ref_value = booking_ref
+        footer_internal = ""
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Voucher — {_esc(booking_ref)}</title>
+<title>Voucher — {_esc(header_ref_value)}</title>
 <style>{_CSS}</style>
 </head>
 <body>
@@ -653,8 +670,8 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   <div class="v-header">
     <div class="v-header-logo">{logo_img}</div>
     <div class="v-header-right">
-      <div class="label">Booking Reference</div>
-      <div class="value">{_esc(booking_ref)}</div>
+      <div class="label">{header_ref_label}</div>
+      <div class="value">{_esc(header_ref_value)}</div>
     </div>
   </div>
 
@@ -671,7 +688,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   </div>
 
   <div class="v-footer">
-    <div class="v-footer-text">Booking date: {_esc(booking_date)}</div>
+    <div class="v-footer-text">Booking date: {_esc(booking_date)}{footer_internal}</div>
     <div class="v-footer-brand">momira.travel</div>
   </div>
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
@@ -926,10 +943,12 @@ def render_voucher_creation_flow(client):
     remarks = st.text_area("Remarks / additional info", value=prefill.get("remarks", ""), key="v_remarks")
 
     # ── Build voucher data from current field values ──
+    is_marketplace = (pax.get("sales_channel") or "").upper() == "MARKETPLACE"
     voucher_data = {
         "service_type": svc_type,
         "booking_ref": bnr,
         "booking_date": pax.get("booking_date", ""),
+        "is_marketplace": is_marketplace,
         "service_name": service_name,
         "service_date": service_date,
         "pax_count": pax_count,
