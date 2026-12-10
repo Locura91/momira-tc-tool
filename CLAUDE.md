@@ -11,6 +11,12 @@ After every code change, Claude must commit and push to `main`. GitHub Actions t
 - **No manual SSH needed** — push to `main` = deployed. Claude does not ask the human to deploy.
 - **Dev branch**: `claude/great-mendel-ypbtm9` also auto-deploys (use for in-progress work).
 
+## TC API credentials (on server .env — do NOT commit passwords)
+
+- **Env vars**: `TRAVELC_USERNAME`, `TRAVELC_PASSWORD`, `TRAVELC_MICROSITE_ID` in `/opt/momira-tc-tool/.env`
+- **Microsite ID**: `momiratravel`
+- **Booking API**: `GET /booking/getBookings/{micrositeId}/{bookingReference}` — returns full BookedTripVO with transport/transfer/ticket services, passenger counts, contacts.
+
 ## Pricing tiers (bulk update rule — CRITICAL)
 
 When building bulk update tools for **transport**, **transfers**, or **tickets**:

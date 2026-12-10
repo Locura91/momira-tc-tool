@@ -1212,6 +1212,7 @@ TOOL_FLIGHTMONITOR = "✈️ Flight Change Monitor"
 # people stop reading. See hotel_automap.py for why this can't be automated away.
 TOOL_HOTEL_AUTOMAP = "🔗 Hotels awaiting automap"
 TOOL_CLOSEDTOUR_AUDIT = "🔍 ClosedTour Audit"
+TOOL_VOUCHER = "📄 Voucher Creation"
 
 # A Step 1 destination that is not a product type. It sits in the same list because that is
 # where a person looks when they have something to record about a supplier, even though
@@ -1437,6 +1438,11 @@ if st.session_state.active_tool is None:
          "so you always know what needs attention next. Opens directly into the Package "
          "Rollover tool for any package on the list.",
          "Holiday Packages"),
+        (TOOL_VOUCHER, "tool_btn_voucher",
+         "Create a travel voucher for a booking — ready to send with travel documents.",
+         "Enter a booking number to auto-fill from the API, or fill in manually. "
+         "Generates a clean, modern voucher (no prices) that the traveler shows to the supplier.",
+         "Transfers · Transports · Excursions"),
     ]
 
     for _row_cards in [_TOOL_CARDS[i:i+3] for i in range(0, len(_TOOL_CARDS), 3)]:
@@ -1537,6 +1543,11 @@ if st.session_state.active_tool == TOOL_PACKAGESTALENESS:
 # through the API at all; see hotel_automap.py). ----
 if st.session_state.active_tool == TOOL_HOTEL_AUTOMAP:
     render_hotel_automap_review(client)
+    st.stop()
+
+if st.session_state.active_tool == TOOL_VOUCHER:
+    from flows.voucher_creation import render_voucher_creation_flow
+    render_voucher_creation_flow(client)
     st.stop()
 
 # ======================================================================
