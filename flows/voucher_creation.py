@@ -6,7 +6,6 @@ extracts services, and lets the user generate a clean, modern, printable voucher
 (no prices displayed). Per-product-type fields, emergency phone, Momira logo.
 """
 import base64
-import hashlib
 import io
 import json
 import os
@@ -795,24 +794,17 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 </html>"""
 
 
-def _html_to_pdf(html: str) -> bytes:
-    """Render HTML voucher to PDF using Playwright headless Chromium."""
-    from playwright.sync_api import sync_playwright
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            page = browser.new_page()
-            page.set_content(html, wait_until="domcontentloaded")
-            page.wait_for_timeout(500)
-            pdf_bytes = page.pdf(
-                format="A4",
-                print_background=True,
-                margin={"top": "0", "bottom": "0", "left": "0", "right": "0"},
-            )
-            browser.close()
-        return pdf_bytes
-    except Exception:
-        raise
+def _make_printable_html(html: str) -> str:
+    """Add auto-print script so the page triggers the browser print dialog on load."""
+    script = (
+        "<script>"
+        "window.onload=function(){"
+        "  setTimeout(function(){window.print();},400);"
+        "  window.onafterprint=function(){window.close();};"
+        "};"
+        "</script>"
+    )
+    return html.replace("</body>", script + "</body>")
 
 
 def _generate_voucher_html(data: Dict[str, Any]) -> str:
@@ -1174,26 +1166,27 @@ def render_voucher_creation_flow(client):
     html = _generate_voucher_html(voucher_data)
     st.components.v1.html(html, height=700, scrolling=True)
 
-    safe_ref = re.sub(r'[^a-zA-Z0-9_-]', '_', bnr or "manual")
-    html_hash = hashlib.md5(html.encode()).hexdigest()[:12]
-    pdf_cache_key = f"voucher_pdf_{html_hash}"
-
-    if pdf_cache_key not in st.session_state:
-        with st.spinner("Preparing PDF…"):
-            try:
-                st.session_state[pdf_cache_key] = _html_to_pdf(html)
-            except Exception as e:
-                st.error(f"PDF generation failed: {e}")
-                st.session_state[pdf_cache_key] = None
-
-    pdf_bytes = st.session_state.get(pdf_cache_key)
-    if pdf_bytes:
-        st.download_button(
-            "⬇ Download Voucher as PDF",
-            data=pdf_bytes,
-            file_name=f"voucher_{safe_ref}.pdf",
-            mime="application/pdf",
-            key="voucher_download_pdf",
-            use_container_width=True,
-            type="primary",
-        )
+    # Open voucher in new browser tab → print dialog → Save as PDF
+    printable = _make_printable_html(html)
+    b64 = base64.b64encode(printable.encode("utf-8")).decode()
+    print_button = f"""
+<script>
+function openPrint() {{
+  var html = atob("{b64}");
+  var w = window.open("", "_blank", "width=820,height=960");
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}}
+</script>
+<button onclick="openPrint()" style="
+  width:100%; padding:14px 0; font-size:16px; font-weight:600;
+  background:#e53935; color:#fff; border:none; border-radius:8px;
+  cursor:pointer; letter-spacing:0.3px;">
+  ⬇ Download Voucher as PDF
+</button>
+<p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
+  A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
+</p>
+"""
+    st.components.v1.html(print_button, height=90)
