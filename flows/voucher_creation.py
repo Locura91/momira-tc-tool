@@ -1208,34 +1208,41 @@ function openPrint() {{
 """
     st.components.v1.html(print_button, height=90)
 
-    # ── Shareable URL ──
+    # ── Shareable URL — stored in Cloudflare R2 ──
     st.divider()
     st.subheader("Share Voucher")
-    st.caption("The link stays active until 1 month after the service date, then deletes automatically.")
+    st.caption("Stored in Cloudflare R2. The link stays active until 1 month after the service date, then auto-deletes.")
     if st.button("💾 Save & Get Shareable Link", key="voucher_save_share"):
         try:
-            voucher_dir = "/opt/momira-tc-tool/vouchers"
-            os.makedirs(voucher_dir, exist_ok=True)
-            # Embed service date in filename so the cleanup cron can find it without a database
-            svc_date_slug = service_date.replace("/", "-") if service_date else "nodate"
+            from r2_client import _get_client as _r2_client
+            from dotenv import load_dotenv
+            load_dotenv()
+            svc_date_slug = (service_date or "nodate").replace("/", "-")
             vid = str(uuid.uuid4())
-            fname = f"{vid}_{svc_date_slug}.html"
-            fpath = os.path.join(voucher_dir, fname)
-            with open(fpath, "w", encoding="utf-8") as f:
-                f.write(html)
-            share_url = f"https://tc.momira.travel/v/{fname}"
+            key = f"vouchers/{vid}_{svc_date_slug}.html"
+            bucket = os.getenv("R2_BUCKET_NAME", "")
+            base_url = os.getenv("R2_PUBLIC_BASE_URL", "").rstrip("/")
+            if not bucket or not base_url:
+                raise RuntimeError("R2_BUCKET_NAME or R2_PUBLIC_BASE_URL not set in .env")
+            client = _r2_client()
+            client.put_object(
+                Bucket=bucket,
+                Key=key,
+                Body=html.encode("utf-8"),
+                ContentType="text/html; charset=utf-8",
+            )
+            share_url = f"{base_url}/{key}"
             expiry_note = ""
             if service_date:
                 try:
-                    from datetime import date as dt_date
                     from dateutil.relativedelta import relativedelta
                     svc_dt = datetime.strptime(svc_date_slug, "%Y-%m-%d").date()
                     expiry = svc_dt + relativedelta(months=1)
                     expiry_note = f" · expires {expiry.strftime('%d %b %Y')}"
                 except Exception:
                     pass
-            st.success(f"Voucher saved{expiry_note}!")
+            st.success(f"Voucher saved to R2{expiry_note}!")
             st.code(share_url, language=None)
             st.caption("Anyone with this link can open and download the voucher — no login required.")
         except Exception as e:
-            st.error(f"Could not save voucher: {e}")
+            st.error(f"Could not save voucher to R2: {e}")
