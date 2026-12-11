@@ -52,3 +52,5 @@ jobs:
             HIS_JOB="30 3 * * * cd /opt/momira-tc-tool && $PYTHON run_historia_stop_sales.py --apply >> /var/log/momira-historia-stop-sales.log 2>&1"
             (crontab -l 2>/dev/null | grep -qF "run_eh_stop_sales.py") || (crontab -l 2>/dev/null; echo "$EH_JOB") | crontab -
             (crontab -l 2>/dev/null | grep -qF "run_historia_stop_sales.py") || (crontab -l 2>/dev/null; echo "$HIS_JOB") | crontab -
+            CLEANUP_JOB="0 4 * * * cd /opt/momira-tc-tool && $PYTHON cleanup_vouchers.py >> /var/log/momira-voucher-cleanup.log 2>&1"
+            (crontab -l 2>/dev/null | grep -qF "cleanup_vouchers.py") || (crontab -l 2>/dev/null; echo "$CLEANUP_JOB") | crontab -

@@ -1211,18 +1211,31 @@ function openPrint() {{
     # ── Shareable URL ──
     st.divider()
     st.subheader("Share Voucher")
+    st.caption("The link stays active until 1 month after the service date, then deletes automatically.")
     if st.button("💾 Save & Get Shareable Link", key="voucher_save_share"):
         try:
             voucher_dir = "/opt/momira-tc-tool/vouchers"
             os.makedirs(voucher_dir, exist_ok=True)
+            # Embed service date in filename so the cleanup cron can find it without a database
+            svc_date_slug = service_date.replace("/", "-") if service_date else "nodate"
             vid = str(uuid.uuid4())
-            fname = f"{vid}.html"
+            fname = f"{vid}_{svc_date_slug}.html"
             fpath = os.path.join(voucher_dir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(html)
             share_url = f"https://tc.momira.travel/v/{fname}"
-            st.success("Voucher saved!")
+            expiry_note = ""
+            if service_date:
+                try:
+                    from datetime import date as dt_date
+                    from dateutil.relativedelta import relativedelta
+                    svc_dt = datetime.strptime(svc_date_slug, "%Y-%m-%d").date()
+                    expiry = svc_dt + relativedelta(months=1)
+                    expiry_note = f" · expires {expiry.strftime('%d %b %Y')}"
+                except Exception:
+                    pass
+            st.success(f"Voucher saved{expiry_note}!")
             st.code(share_url, language=None)
-            st.caption("Anyone with this link can view and download the voucher — no login required.")
+            st.caption("Anyone with this link can open and download the voucher — no login required.")
         except Exception as e:
             st.error(f"Could not save voucher: {e}")
