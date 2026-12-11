@@ -322,6 +322,18 @@ def _esc(text: str) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def _fmt_date(date_str: str) -> str:
+    """Format YYYY-MM-DD (or YYYY/MM/DD) as '12 Jan 2026'. Returns original string on failure."""
+    if not date_str:
+        return date_str
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(date_str.strip(), fmt).strftime("%-d %b %Y")
+        except ValueError:
+            continue
+    return date_str
+
+
 # ---------------------------------------------------------------------------
 # HTML voucher generation — per product type
 # ---------------------------------------------------------------------------
@@ -1090,16 +1102,21 @@ def render_voucher_creation_flow(client):
                                          key="v_emergency_email",
                                          help="Supplier contact email")
 
-    remarks = st.text_area("Remarks / additional info", value=default_remarks_to_show, key="v_remarks")
+    remarks = st.text_area(
+        "Remarks (from supplier — hotline numbers, meeting instructions etc.)",
+        value=default_remarks_to_show,
+        key="v_remarks",
+        help="Pre-filled from supplier's 'Remarks to Show' field. Edit as needed.",
+    )
 
     # ── Build voucher data from current field values ──
     voucher_data = {
         "service_type": svc_type,
         "booking_ref": bnr,
-        "booking_date": pax.get("booking_date", ""),
+        "booking_date": _fmt_date(pax.get("booking_date", "")),
         "is_marketplace": is_marketplace,
         "service_name": service_name,
-        "service_date": service_date,
+        "service_date": _fmt_date(service_date),
         "pax_count": pax_count,
         "contact_name": contact_name,
         "reseller": reseller,
