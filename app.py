@@ -761,8 +761,6 @@ from flows.transport_inventory_audit import render_transport_inventory_audit_flo
 from flows.image_bulk import render_image_bulk_flow
 from flexible_schedule_audit import render_flexible_schedule_audit
 from flows.transport_segment_model_clear import render_transport_segment_model_clear
-from flows.transport_type_bulk_change import render_transport_type_bulk_change_flow
-from flows.transport_vehicle_to_pax import render_transport_vehicle_to_pax_flow
 
 
 
@@ -897,7 +895,7 @@ if st.session_state.client is None:
     st.session_state.client = TravelCompositorAPI()
 client = st.session_state.client
 
-BUILD_VERSION = "2026-12-09-vehicle-supplement-fix"
+BUILD_VERSION = "2026-11-27-modality-review"
 
 # Every module delivered alongside app.py carries the same MODULE_BUILD string. Comparing them
 # here catches a PARTIAL DEPLOY - one file committed and pushed, another left behind - which is
@@ -1212,7 +1210,6 @@ TOOL_FLIGHTMONITOR = "✈️ Flight Change Monitor"
 # people stop reading. See hotel_automap.py for why this can't be automated away.
 TOOL_HOTEL_AUTOMAP = "🔗 Hotels awaiting automap"
 TOOL_CLOSEDTOUR_AUDIT = "🔍 ClosedTour Audit"
-TOOL_VOUCHER = "📄 Voucher Creation"
 
 # A Step 1 destination that is not a product type. It sits in the same list because that is
 # where a person looks when they have something to record about a supplier, even though
@@ -1269,8 +1266,6 @@ TRANSPORT_INVENTORY_AUDIT_CHOICE = "Transport inventory audit (check modality co
 INVENTORY_AUDIT_CHOICE = "Inventory audit"
 FLEXIBLE_SCHEDULE_AUDIT_CHOICE = "Flexible schedule audit"
 TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE = "Clear Transport segment Model field"
-TRANSPORT_TYPE_BULK_CHANGE_CHOICE = "Bulk change transport type"
-TRANSPORT_VEHICLE_TO_PAX_CHOICE = "Rewrite Transport: per-vehicle → per-pax modalities"
 PRICE_AUDIT_CHOICE = "Price audit"
 # CONFIRMED PRODUCT-OWNER REQUEST (2026-10-18): merge the two separate image-bulk entry points
 # into one "Bulk-change images" destination under the new Update tool, with Transfer/Transport
@@ -1438,11 +1433,6 @@ if st.session_state.active_tool is None:
          "so you always know what needs attention next. Opens directly into the Package "
          "Rollover tool for any package on the list.",
          "Holiday Packages"),
-        (TOOL_VOUCHER, "tool_btn_voucher",
-         "Create a travel voucher for a booking — ready to send with travel documents.",
-         "Enter a booking number to auto-fill from the API, or fill in manually. "
-         "Generates a clean, modern voucher (no prices) that the traveler shows to the supplier.",
-         "Transfers · Transports · Excursions"),
     ]
 
     for _row_cards in [_TOOL_CARDS[i:i+3] for i in range(0, len(_TOOL_CARDS), 3)]:
@@ -1545,11 +1535,6 @@ if st.session_state.active_tool == TOOL_HOTEL_AUTOMAP:
     render_hotel_automap_review(client)
     st.stop()
 
-if st.session_state.active_tool == TOOL_VOUCHER:
-    from flows.voucher_creation import render_voucher_creation_flow
-    render_voucher_creation_flow(client)
-    st.stop()
-
 # ======================================================================
 # UPDATE EXISTING PRODUCTS - Step 1: which update action?
 # CONFIRMED PRODUCT-OWNER REDESIGN (2026-10-18): split "Create & Update Products" into two
@@ -1649,20 +1634,6 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         st.rerun()
     st.caption("Find all transport segments with a non-empty Model field (e.g. \"Private\") and clear it.")
 
-    if st.button(TRANSPORT_TYPE_BULK_CHANGE_CHOICE, key="bulk_choice_ttbc", use_container_width=True):
-        st.session_state.bulk_action = TRANSPORT_TYPE_BULK_CHANGE_CHOICE
-        st.rerun()
-    st.caption("Change transport type (e.g. VAN → CAR) for many transports of one supplier at once.")
-
-    if st.button(TRANSPORT_VEHICLE_TO_PAX_CHOICE, key="bulk_choice_vtop", use_container_width=True):
-        st.session_state.bulk_action = TRANSPORT_VEHICLE_TO_PAX_CHOICE
-        st.rerun()
-    st.caption(
-        "Convert per-vehicle transports to per-pax: creates one modality per passenger count "
-        "(1 pax, 2 pax, … N pax) with correct per-person prices and supplements. "
-        "Convert per-vehicle transports to per-pax pricing if needed."
-    )
-
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE and \
@@ -1690,10 +1661,6 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         render_flexible_schedule_audit(client)
     elif _bulk == TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE:
         render_transport_segment_model_clear(client)
-    elif _bulk == TRANSPORT_TYPE_BULK_CHANGE_CHOICE:
-        render_transport_type_bulk_change_flow(client)
-    elif _bulk == TRANSPORT_VEHICLE_TO_PAX_CHOICE:
-        render_transport_vehicle_to_pax_flow(client)
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE:
@@ -1921,15 +1888,10 @@ else:
                       "numeric ID belongs to a real Momira_ supplier.")
             supplier_id_choice = st.text_input("Supplier ID (numeric)", value="")
 
-    _btn_label = "➡️ Go to Price Audit" if action_key == "price_audit" else "➡️ Continue to Step 3"
-    if st.button(_btn_label, type="primary", disabled=not supplier_id_choice):
+    if st.button("➡️ Continue to Step 3", type="primary", disabled=not supplier_id_choice):
         st.session_state.cfg_action = action_key
         st.session_state.cfg_supplier_id = supplier_id_choice
         st.session_state.step1_confirmed = True
-        if action_key == "price_audit":
-            # Jump directly into the ClosedTour audit, bypassing Steps 3+
-            st.session_state.product_type = UPDATE_REFRESH_CHOICE
-            st.session_state["pa_ptype"] = "ClosedTour"
         st.rerun()
 
     st.stop()
@@ -2051,9 +2013,7 @@ else:
                               f"same tour).")
                 existing_modalities = t.get("modalityCodes", [])
                 st.write(f"Existing modality codes: {existing_modalities if existing_modalities else '(none)'}")
-                # Only show the "fetch existing modality pricing" block when UPDATING an existing
-                # modality — not when adding a NEW one (irrelevant: we're creating a fresh modality).
-                if existing_modalities and "modality_code" in needed and action != "add_option":
+                if existing_modalities and "modality_code" in needed:
                     check_modality = st.selectbox("Check pricing for modality:", existing_modalities, key="check_modality_pick")
                     if st.button("🔍 Fetch this modality's live pricing"):
                         with st.spinner("Fetching option..."):
@@ -2349,7 +2309,7 @@ else:
     url = st.text_input("Product page URL (optional)")
     uploaded_files = st.file_uploader(
         "Upload DMC document(s) (optional, multiple allowed)",
-        type=["pdf", "docx", "xlsx", "pptx", "csv", "jpg", "jpeg", "png", "webp"], accept_multiple_files=True
+        type=["pdf", "docx", "xlsx", "pptx", "csv"], accept_multiple_files=True
     )
     extraction_hint = st.text_input(
         "Extraction hint (optional)",
@@ -3158,8 +3118,6 @@ if st.session_state.extracted:
             # Clear any stale modality review data so Step 5b re-fetches fresh from TC.
             st.session_state.ct_modality_review_started = True
             st.session_state.ct_live_modalities = None
-            st.session_state.ct_5b_ai_done = False
-            st.session_state.ct_5b_ai = {}
             st.session_state.payloads = None
         else:
             # CONFIRMED BUG FIX (audit CRITICAL #3, 2026-09-01): used to fall back to a fresh,
@@ -3211,8 +3169,10 @@ if st.session_state.extracted:
 
     # ── Step 5b: Modality / Pricing Review (update_tour only) ─────────────────
     # Shown after the user clicks Continue on the tour-level review. Fetches each live modality
-    # from TC, then runs AI extraction from the document (if one was uploaded) to propose updated
-    # prices. Human reviews and edits before confirming.
+    # from TC and shows its prices, operational days and stop-sales for confirmation before the
+    # final payload is built. This is the second AI-assisted review call the user requested:
+    # "prices with the operational dates and all the information are way more important, and
+    # therefore we need a separate AI call so we are more precise and get these numbers correct."
     if _hide_modality_sections and st.session_state.get("ct_modality_review_started"):
         st.markdown("---")
         st.header("Step 5b — Modality & Pricing Review")
@@ -3221,17 +3181,6 @@ if st.session_state.extracted:
 
         _ft = st.session_state.get("fetched_tour") or {}
         _live_mcodes = _ft.get("modalityCodes") or []
-        _5b_nights = _ft.get("nights") or nights
-
-        # Extract document text from raw_preview (strip the "Source(s): ...\n\n" header)
-        _raw_preview = st.session_state.get("raw_preview") or ""
-        _in_review_mode_5b = _raw_preview.startswith("(No new document")
-        _5b_doc_text = ""
-        if not _in_review_mode_5b and _raw_preview:
-            # raw_preview format: "Source(s): ...\n\n<actual text>"
-            _sep = "\n\n"
-            _sep_idx = _raw_preview.find(_sep)
-            _5b_doc_text = _raw_preview[_sep_idx + len(_sep):] if _sep_idx != -1 else _raw_preview
 
         if not _live_mcodes:
             st.warning("No modality codes found on the live tour — cannot fetch pricing details. "
@@ -3252,30 +3201,7 @@ if st.session_state.extracted:
                             _fetched_mods.append({"code": _mcode, "data": {}, "raw": {}, "error": str(_e)})
                 st.session_state.ct_live_modalities = _fetched_mods
 
-            # AI extraction from document (run once, cache per-modality)
-            if _5b_doc_text and not st.session_state.get("ct_5b_ai_done"):
-                _5b_ai = {}
-                for _mod in st.session_state.ct_live_modalities or []:
-                    _mc = _mod["code"]
-                    _hint = (f"Extract prices ONLY for the modality/service named '{_mc}'. "
-                             f"If the document lists prices for multiple modalities or service types, "
-                             f"only return the ones for this specific modality.")
-                    with st.spinner(f"AI extracting prices for modality **{_mc}** from document…"):
-                        try:
-                            from ai_extractor import extract_modality_data as _extract_mod
-                            _5b_ai[_mc] = {"data": _extract_mod(_5b_doc_text, human_hint=_hint,
-                                                                 tour_nights=_5b_nights), "error": None}
-                        except Exception as _ex:
-                            _5b_ai[_mc] = {"data": {}, "error": str(_ex)}
-                st.session_state.ct_5b_ai = _5b_ai
-                st.session_state.ct_5b_ai_done = True
-                st.rerun()
-
-            _5b_ai = st.session_state.get("ct_5b_ai") or {}
             _live_mods = st.session_state.ct_live_modalities or []
-            _5b_occ_keys = ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice")
-            _5b_occ_labels = {"singlePrice": "Single", "doublePrice": "Double",
-                              "triplePrice": "Triple", "quadruplePrice": "Quadruple"}
 
             for _mi, _mod in enumerate(_live_mods):
                 _mcode = _mod["code"]
@@ -3292,7 +3218,7 @@ if st.session_state.extracted:
                         st.caption("This modality will be skipped — only the tour-level update will be published.")
                         continue
 
-                    # ── Current TC prices (read-only) ───────────────────────────
+                    # ── Price list (read-only display with issue flags) ──────────
                     _pl = _mdata.get("price_list") or []
                     if not _pl:
                         st.warning(f"⚠️ No pricing defined for modality `{_mcode}`.")
@@ -3307,7 +3233,7 @@ if st.session_state.extracted:
                             _send = _entry.get("endDate") or "?"
                             _pb = _entry.get("price") or {}
                             _prices = {}
-                            for _occ in _5b_occ_keys:
+                            for _occ in ("singlePrice", "doublePrice", "triplePrice", "quadruplePrice"):
                                 _mv = _pb.get(_occ)
                                 _prices[_occ] = (_mv.get("amount") if isinstance(_mv, dict) else _mv)
                             _price_str = "  |  ".join(
@@ -3319,50 +3245,6 @@ if st.session_state.extracted:
                             st.markdown(f"{_icon} **{_sname}** ({_sstart} → {_send}):  {_price_str}")
                             if _expired:
                                 st.caption(f"⚠️ Season expired on {_send} — update the end date before publishing.")
-
-                    # ── Proposed prices from document (editable) ────────────────
-                    if _5b_doc_text:
-                        st.markdown("---")
-                        _ai_entry = _5b_ai.get(_mcode) or {}
-                        _ai_err = _ai_entry.get("error")
-                        _ai_data = _ai_entry.get("data") or {}
-                        if _ai_err:
-                            st.warning(f"AI extraction error: {_ai_err}")
-                        else:
-                            from builder import normalize_price_list, fix_touching_season_boundaries
-                            _ai_pl_raw = fix_touching_season_boundaries(_ai_data.get("price_list") or [])
-                            _ai_pl = normalize_price_list(_ai_pl_raw, currency)
-                            if not _ai_pl:
-                                st.warning("⚠️ AI found no prices in the document for this modality.")
-                            else:
-                                if _ai_data.get("pricing_notes"):
-                                    st.info(f"📝 AI note: {_ai_data['pricing_notes']}")
-                                st.markdown("**Proposed prices from document** _(edit before applying)_:")
-                                _edited_pl = []
-                                for _si, _row in enumerate(_ai_pl):
-                                    _sname2 = _row.get("name") or f"Season {_si + 1}"
-                                    _s2 = _row.get("startDate", "")
-                                    _e2 = _row.get("endDate", "")
-                                    st.markdown(f"**{_sname2}** ({_s2} → {_e2})")
-                                    _edited_row = dict(_row)
-                                    _new_prices = {}
-                                    _cols = st.columns(4)
-                                    for _ci, _occ_key in enumerate(_5b_occ_keys):
-                                        _mv2 = (_row.get("price") or {}).get(_occ_key)
-                                        _cur_val = (_mv2.get("amount") if isinstance(_mv2, dict) else _mv2) or 0.0
-                                        _ekey = f"ct5b_edit_{_mi}_{_si}_{_occ_key}"
-                                        _new_val = _cols[_ci].number_input(
-                                            _5b_occ_labels[_occ_key],
-                                            value=float(_cur_val),
-                                            min_value=0.0, step=1.0, format="%.2f",
-                                            key=_ekey
-                                        )
-                                        _new_prices[_occ_key] = _new_val
-                                    _price_obj = {_ok: {"amount": _v, "currencyCode": currency}
-                                                  for _ok, _v in _new_prices.items()}
-                                    _edited_row["price"] = _price_obj
-                                    _edited_pl.append(_edited_row)
-                                st.session_state[f"ct5b_pl_{_mi}"] = _edited_pl
 
                     # ── Operational days ────────────────────────────────────────
                     _op_days = _mdata.get("operational_days") or []
@@ -3408,10 +3290,6 @@ if st.session_state.extracted:
                     _or_key = f"ct_mod_or_{_mi}"
                     _mod["data"]["operational_days"] = st.session_state.get(f"{_op_days_key}_ms", _mod["data"].get("operational_days", []))
                     _mod["data"]["on_request"] = st.session_state.get(f"{_or_key}_cb", False)
-                    # Apply proposed prices from document if the user edited them
-                    _proposed_pl = st.session_state.get(f"ct5b_pl_{_mi}")
-                    if _proposed_pl:
-                        _mod["data"]["price_list"] = _proposed_pl
             # Build the tour-level payload
             with st.spinner("Building payload..."):
                 try:
@@ -3431,7 +3309,7 @@ if st.session_state.extracted:
     if st.session_state.payloads:
         payloads = st.session_state.payloads
 
-        st.header("Step 6 — Payload Preview & Publish" if is_option_only else "Step 6 — Destination Resolution, Payload Preview & Publish")
+        st.header("Step 6 — Payload Preview" if is_option_only else "Step 6 — Destination Resolution & Payload Preview")
 
         render_modalities_review(
             "tour", modality_code, "Base Modality", data,
@@ -3532,16 +3410,12 @@ if st.session_state.extracted:
                     st.json(payloads["tour_option_payload"])
 
         # ----------------------------------------------------------------------
-        # Publish (was Step 7, now part of Step 6)
+        # STEP 7: Publish
         # ----------------------------------------------------------------------
-        st.subheader("Publish")
+        st.header("Step 7 — Publish")
 
         creating_new_tour = publish_action == "Create a brand-new tour (+ first option)"
-        # For add/update actions: prefer the code that actually worked during the Step 3 fetch
-        # (working_tour_code) over what the user typed (existing_tour_code), because TC may only
-        # recognise one variant (e.g. CLOSEDTOUR-445830 but not KCH-1, or vice versa).
-        _working = st.session_state.get("working_tour_code")
-        target_tour_code = payloads["main_tour_code"] if creating_new_tour else (_working or existing_tour_code)
+        target_tour_code = payloads["main_tour_code"] if creating_new_tour else existing_tour_code
         missing_existing_code = not creating_new_tour and not existing_tour_code
         # CONFIRMED BUG FIX (audit CRITICAL #3, 2026-09-01): must match the tour actually being
         # published, not just be present - see fetched_tour_matches_code()'s docstring.
@@ -3976,11 +3850,6 @@ render_memory_panel_footer()
 try:
     import eh_run_status as _eh_run_status
     _eh_run_status.render_banner(st)
-except Exception:
-    pass
-try:
-    import historia_run_status as _historia_run_status
-    _historia_run_status.render_banner(st)
     # (The on-demand "today's status" view used to be a button here too. CONFIRMED PRODUCT-OWNER
     # REQUEST (2026-10-08): it now lives inside the Stop Sales tool instead - "it's all stop
     # sales, so it should all go to the stop sales" - see stop_sales_tool.render_stop_sales_tool.

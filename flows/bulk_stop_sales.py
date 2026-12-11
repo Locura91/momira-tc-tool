@@ -24,7 +24,7 @@ name/label field. The "name" field shown in the UI is a local convenience label 
 human's own reference; it is not sent to TC and not stored.
 """
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-11-27-overwrite-mode"
 
 import json
 import re as _re_bss
@@ -497,25 +497,8 @@ def render_bulk_stop_sales_flow(client):
 
     st.caption("ℹ️ Transport stop sales are applied to ALL options/modalities of each selected transport automatically.")
 
-    # ── Closed Tour: manual code entry (no list-all API exists) ───────────────
-    closed_tour_codes_input: List[str] = []
-    if "ClosedTour" in selected_types:
-        st.markdown("**Closed Tour codes** *(TC has no list-all API — enter codes manually)*")
-        raw_codes = st.text_area(
-            "Enter one tour code per line (e.g. KCH-1 or CLOSEDTOUR-12345)",
-            key="bss_ct_codes",
-            height=100,
-            placeholder="KCH-1\nSSC-03\nCLOSEDTOUR-12345",
-        )
-        closed_tour_codes_input = [c.strip() for c in raw_codes.splitlines() if c.strip()]
-        if not closed_tour_codes_input:
-            st.info("Enter at least one Closed Tour code above, then click **Load products**.")
-            if set(selected_types) == {"ClosedTour"}:
-                st.stop()
-
     # ── load products ─────────────────────────────────────────────────────────
-    ct_codes_key = ",".join(sorted(closed_tour_codes_input))
-    load_key = f"bss_products_{supplier_id}_{'_'.join(sorted(selected_types))}_{ct_codes_key}"
+    load_key = f"bss_products_{supplier_id}_{'_'.join(sorted(selected_types))}"
     if _get("bss_load_key") != load_key or not _get("bss_products"):
         if st.button("🔄 Load products", key="bss_load"):
             with st.spinner("Loading products from Travel Compositor…"):
@@ -524,43 +507,15 @@ def render_bulk_stop_sales_flow(client):
                 loaders = {
                     "Transfer": _load_transfers,
                     "Ticket": _load_tickets,
+                    "ClosedTour": _load_tours,
                     "Hotel": _load_hotels,
                     "Transport": _load_transports,
                 }
                 for pt in selected_types:
-                    if pt == "ClosedTour":
-                        # Fetch each tour individually by code
-                        for code in closed_tour_codes_input:
-                            # Try the entered code, then with CLOSEDTOUR- prefix
-                            variants = [code]
-                            if not code.upper().startswith("CLOSEDTOUR-"):
-                                variants.append(f"CLOSEDTOUR-{code}")
-                            tour_data = None
-                            working_code = None
-                            for variant in variants:
-                                res = client.get_closed_tour(supplier_id, variant)
-                                if isinstance(res, dict) and "error" not in res:
-                                    tour_data = res
-                                    working_code = variant
-                                    break
-                            if tour_data is None:
-                                errors.append(f"Closed Tour '{code}': not found")
-                                continue
-                            name = (tour_data.get("name")
-                                    or ((tour_data.get("datasheets") or {}).get("EN") or {}).get("name")
-                                    or working_code)
-                            modalities = tour_data.get("modalityCodes") or []
-                            all_products.append({
-                                "id": working_code,
-                                "name": name,
-                                "modalities": modalities,
-                                "kind": "ClosedTour",
-                            })
-                    else:
-                        items, err = loaders[pt](client, supplier_id)
-                        if err:
-                            errors.append(f"{_TYPE_LABELS[pt]}: {err}")
-                        all_products.extend(items)
+                    items, err = loaders[pt](client, supplier_id)
+                    if err:
+                        errors.append(f"{_TYPE_LABELS[pt]}: {err}")
+                    all_products.extend(items)
                 # Drop checkbox state from a previous load, or boxes ticked for
                 # products that are no longer listed stay ticked behind the scenes.
                 for _k in [k for k in st.session_state if k.startswith("bss_prod_")]:

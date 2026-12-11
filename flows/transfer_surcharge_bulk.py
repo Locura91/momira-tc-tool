@@ -19,7 +19,7 @@ from app_helpers import _ur_pick_momira_supplier
 
 _TIME_PAT = re.compile(r"^\d{2}:\d{2}$")
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-11-27-multi-supplement"
 
 
 def _load_transfers(client, supplier_id):

@@ -11,7 +11,7 @@ wrong and must be blank. This tool finds and removes them in bulk.
 
 import streamlit as st
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-11-27-segment-model-clear-v1"
 
 _KEY = "tsmc_"
 
