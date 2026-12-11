@@ -39,55 +39,17 @@ jobs:
             # Create vouchers directory
             mkdir -p /opt/momira-tc-tool/vouchers
             chmod 755 /opt/momira-tc-tool/vouchers
-            # Dump full nginx config so we can inspect it
+            # Dump full nginx config for inspection
             nginx -T 2>&1 > /opt/momira-tc-tool/nginx-config-dump.txt || true
-            # Remove any broken conf.d snippet from previous deploys
+            echo "=== sites-enabled ===" >> /opt/momira-tc-tool/nginx-config-dump.txt
+            ls -la /etc/nginx/sites-enabled/ >> /opt/momira-tc-tool/nginx-config-dump.txt 2>&1 || true
+            echo "=== sites-available ===" >> /opt/momira-tc-tool/nginx-config-dump.txt
+            ls -la /etc/nginx/sites-available/ >> /opt/momira-tc-tool/nginx-config-dump.txt 2>&1 || true
+            # Remove broken conf.d snippet from previous deploys
             rm -f /etc/nginx/conf.d/momira-vouchers.conf
-            # Find the active server block for tc.momira.travel and inject /v/ location
-            python3 - << 'PYEOF'
-import glob, re, os
-
-dump = open("/opt/momira-tc-tool/nginx-config-dump.txt").read()
-print("=== nginx -T output (first 3000 chars) ===")
-print(dump[:3000])
-
-# Find which file contains the tc.momira.travel server block
-candidates = (
-    glob.glob("/etc/nginx/sites-enabled/*") +
-    glob.glob("/etc/nginx/sites-available/*") +
-    glob.glob("/etc/nginx/conf.d/*")
-)
-target = None
-for path in sorted(candidates):
-    try:
-        c = open(path).read()
-        if ("tool.momira.travel" in c or "momira" in c or "8501" in c) and "server" in c:
-            target = path
-            print(f"Found config: {path}")
-            print("--- content ---")
-            print(c[:2000])
-            break
-    except Exception as e:
-        print(f"Skip {path}: {e}")
-
-if target is None:
-    print("ERROR: could not find nginx config")
-else:
-    content = open(target).read()
-    if "location /v/" in content:
-        print("Already has /v/ location — OK")
-    else:
-        loc = '\n    location /v/ {\n        alias /opt/momira-tc-tool/vouchers/;\n        default_type text/html;\n        add_header Content-Disposition inline;\n        try_files $uri =404;\n    }'
-        # Insert before the LAST closing brace
-        idx = content.rfind("}")
-        if idx != -1:
-            new = content[:idx] + loc + "\n" + content[idx:]
-            open(target, "w").write(new)
-            print(f"Injected /v/ location into {target}")
-        else:
-            print("ERROR: no closing brace found")
-PYEOF
-            nginx -t && systemctl reload nginx || echo "nginx reload failed — check /opt/momira-tc-tool/nginx-config-dump.txt"
+            # Inject /v/ location into existing nginx config using the fix script
+            /opt/momira-tc-tool/venv/bin/python /opt/momira-tc-tool/nginx_fix.py
+            nginx -t && systemctl reload nginx || echo "nginx reload failed"
             systemctl restart momira-tc.service
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
             PYTHON=/opt/momira-tc-tool/venv/bin/python
