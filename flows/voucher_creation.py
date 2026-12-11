@@ -842,6 +842,15 @@ def _get_booking_client():
 def render_voucher_creation_flow(client):
     st.header("Voucher Creation")
 
+    # ── nginx debug (always visible, internal use) ──
+    with st.expander("🔧 nginx debug (internal)", expanded=False):
+        dump_path = "/opt/momira-tc-tool/nginx-config-dump.txt"
+        try:
+            with open(dump_path) as f:
+                st.code(f.read()[:6000], language="nginx")
+        except Exception as e:
+            st.warning(f"No dump yet ({e}) — deploy may still be running.")
+
     if st.button("Back", key="voucher_back"):
         for k in list(st.session_state.keys()):
             if k.startswith("voucher_") or k.startswith("v_"):
@@ -1250,11 +1259,3 @@ function openPrint() {{
         except Exception as e:
             st.error(f"Could not save voucher: {e}")
 
-    # ── Debug: nginx config dump (hidden expander) ──
-    with st.expander("🔧 nginx debug (internal)", expanded=False):
-        dump_path = "/opt/momira-tc-tool/nginx-config-dump.txt"
-        try:
-            with open(dump_path) as f:
-                st.code(f.read(), language="nginx")
-        except Exception as e:
-            st.warning(f"No dump yet: {e}")
