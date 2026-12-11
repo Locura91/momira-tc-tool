@@ -36,6 +36,14 @@ jobs:
               echo "AVIATIONSTACK_API_KEY=$AVIATIONSTACK_API_KEY" >> .env.tmp
               mv .env.tmp .env
             fi
+            # Create vouchers directory and wire nginx to serve it at /v/
+            mkdir -p /opt/momira-tc-tool/vouchers
+            chmod 755 /opt/momira-tc-tool/vouchers
+            NGINX_CONF="/etc/nginx/sites-available/momira-tc"
+            if [ -f "$NGINX_CONF" ] && ! grep -q "location /v/" "$NGINX_CONF"; then
+              sed -i 's|^}$|    location /v/ {\n        alias /opt/momira-tc-tool/vouchers/;\n        default_type text/html;\n        add_header Content-Disposition inline;\n    }\n}|' "$NGINX_CONF"
+              nginx -t && systemctl reload nginx || true
+            fi
             systemctl restart momira-tc.service
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
             PYTHON=/opt/momira-tc-tool/venv/bin/python

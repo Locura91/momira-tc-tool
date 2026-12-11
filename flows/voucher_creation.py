@@ -1225,30 +1225,21 @@ function openPrint() {{
 """
     st.components.v1.html(print_button, height=90)
 
-    # ── Shareable URL — stored in Cloudflare R2 ──
+    # ── Shareable URL — stored on server, served via tc.momira.travel/v/ ──
     st.divider()
     st.subheader("Share Voucher")
-    st.caption("Stored in Cloudflare R2. The link stays active until 1 month after the service date, then auto-deletes.")
+    st.caption("The link stays active until 1 month after the service date, then auto-deletes.")
     if st.button("💾 Save & Get Shareable Link", key="voucher_save_share"):
         try:
-            from r2_client import _get_client as _r2_client
-            from dotenv import load_dotenv
-            load_dotenv()
+            voucher_dir = "/opt/momira-tc-tool/vouchers"
+            os.makedirs(voucher_dir, exist_ok=True)
             svc_date_slug = (service_date or "nodate").replace("/", "-")
             vid = str(uuid.uuid4())
-            key = f"vouchers/{vid}_{svc_date_slug}.html"
-            bucket = os.getenv("R2_BUCKET_NAME", "")
-            base_url = os.getenv("R2_PUBLIC_BASE_URL", "").rstrip("/")
-            if not bucket or not base_url:
-                raise RuntimeError("R2_BUCKET_NAME or R2_PUBLIC_BASE_URL not set in .env")
-            client = _r2_client()
-            client.put_object(
-                Bucket=bucket,
-                Key=key,
-                Body=html.encode("utf-8"),
-                ContentType="text/html; charset=utf-8",
-            )
-            share_url = f"https://vouchers.momira.travel/{key}"
+            fname = f"{vid}_{svc_date_slug}.html"
+            fpath = os.path.join(voucher_dir, fname)
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(html)
+            share_url = f"https://tc.momira.travel/v/{fname}"
             expiry_note = ""
             if service_date:
                 try:
@@ -1258,8 +1249,8 @@ function openPrint() {{
                     expiry_note = f" · expires {expiry.strftime('%d %b %Y')}"
                 except Exception:
                     pass
-            st.success(f"Voucher saved to R2{expiry_note}!")
+            st.success(f"Voucher saved{expiry_note}!")
             st.code(share_url, language=None)
             st.caption("Anyone with this link can open and download the voucher — no login required.")
         except Exception as e:
-            st.error(f"Could not save voucher to R2: {e}")
+            st.error(f"Could not save voucher: {e}")
