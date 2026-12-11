@@ -1249,3 +1249,12 @@ function openPrint() {{
             st.caption("Anyone with this link can open and download the voucher — no login required.")
         except Exception as e:
             st.error(f"Could not save voucher: {e}")
+
+    # ── Debug: nginx config dump (hidden expander) ──
+    with st.expander("🔧 nginx debug (internal)", expanded=False):
+        dump_path = "/opt/momira-tc-tool/nginx-config-dump.txt"
+        try:
+            with open(dump_path) as f:
+                st.code(f.read(), language="nginx")
+        except Exception as e:
+            st.warning(f"No dump yet: {e}")
