@@ -39,47 +39,30 @@ jobs:
             # Create vouchers directory and wire nginx to serve it at /v/
             mkdir -p /opt/momira-tc-tool/vouchers
             chmod 755 /opt/momira-tc-tool/vouchers
-            python3 - << 'PYEOF'
-import os, glob
+            # Write a standalone nginx conf.d snippet (always included, no symlink needed)
+            cat > /etc/nginx/conf.d/momira-vouchers.conf << 'NGINXEOF'
+server {
+    listen 80;
+    server_name tc.momira.travel;
 
-# Find the nginx site config that handles tc.momira.travel
-candidates = (
-    glob.glob("/etc/nginx/sites-enabled/*") +
-    glob.glob("/etc/nginx/sites-available/*") +
-    glob.glob("/etc/nginx/conf.d/*")
-)
-target = None
-for path in candidates:
-    try:
-        content = open(path).read()
-        if "momira" in content or "8501" in content:
-            target = path
-            break
-    except Exception:
-        continue
-
-if target is None:
-    print("Could not find nginx site config — skipping /v/ setup")
-else:
-    content = open(target).read()
-    if "location /v/" not in content:
-        location_block = """
     location /v/ {
         alias /opt/momira-tc-tool/vouchers/;
         default_type text/html;
         add_header Content-Disposition inline;
-    }"""
-        # Insert before the last closing brace
-        idx = content.rfind("}")
-        if idx != -1:
-            content = content[:idx] + location_block + "\n" + content[idx:]
-            open(target, "w").write(content)
-            print(f"Added /v/ location to {target}")
-        else:
-            print("Could not find closing brace in nginx config")
-    else:
-        print("nginx /v/ location already present")
-PYEOF
+        try_files $uri =404;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8501;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 86400;
+    }
+}
+NGINXEOF
             nginx -t && systemctl reload nginx || true
             systemctl restart momira-tc.service
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
