@@ -10,8 +10,9 @@ import io
 import json
 import os
 import re
+import uuid
 import streamlit as st
-from datetime import datetime
+from datetime import datetime, time as dt_time
 from typing import Any, Dict, List
 
 MODULE_BUILD = "2026-12-10-voucher-v2"
@@ -971,12 +972,25 @@ def render_voucher_creation_flow(client):
         with col2:
             hub = st.text_input("Airport / Station", value=prefill.get("hub", ""), key="v_hub")
 
+        def _parse_time(t: str):
+            if not t:
+                return None
+            try:
+                h, m = t.split(":")
+                return dt_time(int(h), int(m))
+            except Exception:
+                return None
+
         col_pt1, col_pt2 = st.columns(2)
         with col_pt1:
-            pickup_time = st.text_input("Pickup time (HH:MM)", value=prefill.get("pickup_time", ""), key="v_pickup_time")
+            _pt_val = _parse_time(prefill.get("pickup_time", ""))
+            _pt_obj = st.time_input("Pickup time", value=_pt_val, key="v_pickup_time", step=300)
+            pickup_time = _pt_obj.strftime("%H:%M") if _pt_obj else ""
         with col_pt2:
             flight_lbl = "Flight departure time" if direction == "outbound" else "Flight arrival time" if direction == "inbound" else "Flight time"
-            flight_time = st.text_input(flight_lbl, value=prefill.get("flight_time", ""), key="v_flight_time")
+            _ft_val = _parse_time(prefill.get("flight_time", ""))
+            _ft_obj = st.time_input(flight_lbl, value=_ft_val, key="v_flight_time", step=300)
+            flight_time = _ft_obj.strftime("%H:%M") if _ft_obj else ""
 
         col3, col4 = st.columns(2)
         with col3:
@@ -1193,3 +1207,22 @@ function openPrint() {{
 </p>
 """
     st.components.v1.html(print_button, height=90)
+
+    # ── Shareable URL ──
+    st.divider()
+    st.subheader("Share Voucher")
+    if st.button("💾 Save & Get Shareable Link", key="voucher_save_share"):
+        try:
+            voucher_dir = "/opt/momira-tc-tool/vouchers"
+            os.makedirs(voucher_dir, exist_ok=True)
+            vid = str(uuid.uuid4())
+            fname = f"{vid}.html"
+            fpath = os.path.join(voucher_dir, fname)
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(html)
+            share_url = f"https://tc.momira.travel/v/{fname}"
+            st.success("Voucher saved!")
+            st.code(share_url, language=None)
+            st.caption("Anyone with this link can view and download the voucher — no login required.")
+        except Exception as e:
+            st.error(f"Could not save voucher: {e}")
