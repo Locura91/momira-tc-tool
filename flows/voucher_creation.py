@@ -1248,7 +1248,7 @@ function openPrint() {{
                 Body=html.encode("utf-8"),
                 ContentType="text/html; charset=utf-8",
             )
-            share_url = f"{base_url}/{key}"
+            share_url = f"https://vouchers.momira.travel/{key}"
             expiry_note = ""
             if service_date:
                 try:
