@@ -1118,7 +1118,7 @@ def render_voucher_creation_flow(client):
         "supplier": supplier,
         "supplier_ref": supplier_ref,
         "emergency_phone": emergency_phone,
-        "emergency_email": emergency_email,
+        "emergency_email": "info@momira.de",
         "remarks": remarks,
     }
     if svc_type == "Transfer":
