@@ -21,24 +21,28 @@ MODULE_BUILD = "2026-12-10-voucher-v2"
 # Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
 # ---------------------------------------------------------------------------
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
-_LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo-new.jpg")
-_DERTOUR_LOGO_PATH = os.path.join(_STATIC_DIR, "dertour-logo.svg")
+_LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo-new.png")
+_DERTOUR_LOGO_PATH = os.path.join(_STATIC_DIR, "dertour-logo.jpg")
 
 def _logo_data_uri() -> str:
-    try:
-        with open(_LOGO_PATH, "rb") as f:
-            ext = os.path.splitext(_LOGO_PATH)[1].lower()
-            mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"
-            return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
-    except Exception:
-        return ""
+    for path, mime in [(_LOGO_PATH, "image/png"),
+                       (os.path.join(_STATIC_DIR, "momira-logo-new.jpg"), "image/jpeg")]:
+        try:
+            with open(path, "rb") as f:
+                return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+        except Exception:
+            continue
+    return ""
 
 def _dertour_logo_data_uri() -> str:
-    try:
-        with open(_DERTOUR_LOGO_PATH, "rb") as f:
-            return "data:image/svg+xml;base64," + base64.b64encode(f.read()).decode()
-    except Exception:
-        return ""
+    for path, mime in [(_DERTOUR_LOGO_PATH, "image/jpeg"),
+                       (os.path.join(_STATIC_DIR, "dertour-logo.svg"), "image/svg+xml")]:
+        try:
+            with open(path, "rb") as f:
+                return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+        except Exception:
+            continue
+    return ""
 
 def _is_dertour_reseller(reseller: str) -> bool:
     r = reseller.lower()
@@ -371,7 +375,8 @@ body {
   align-items: center;
   border-bottom: 2px solid #1c2b40;
 }
-.v-header-logo img { height: 52px; }
+.v-header-logos { display: flex; align-items: center; gap: 12px; }
+.v-header-logos img { height: 44px; width: auto; object-fit: contain; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
@@ -381,9 +386,6 @@ body {
   font-size: 17px; font-weight: 700; color: #1c2b40 !important;
   font-variant-numeric: tabular-nums; letter-spacing: -0.3px;
 }
-
-/* Reseller logo in header */
-.v-header-reseller img { height: 26px; }
 
 /* Type badge */
 .v-type-badge {
@@ -753,7 +755,8 @@ def _build_remarks(text: str) -> str:
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html,
                   is_marketplace=False, supplier_ref="", reseller_logo_uri="") -> str:
-    logo_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
+    momira_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
+    reseller_img = f'<img src="{reseller_logo_uri}" alt="Reseller">' if reseller_logo_uri else ""
 
     if is_marketplace and supplier_ref:
         header_ref_label = "Booking Reference"
@@ -763,10 +766,6 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
         header_ref_label = "Booking Reference"
         header_ref_value = booking_ref
         footer_internal = ""
-
-    reseller_logo_html = ""
-    if reseller_logo_uri:
-        reseller_logo_html = f'<div class="v-header-reseller"><img src="{reseller_logo_uri}" alt="Reseller"></div>'
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -779,8 +778,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 <body>
 <div class="voucher">
   <div class="v-header">
-    <div class="v-header-logo">{logo_img}</div>
-    {reseller_logo_html}
+    <div class="v-header-logos">{momira_img}{reseller_img}</div>
     <div class="v-header-right">
       <div class="label">{header_ref_label}</div>
       <div class="value">{_esc(header_ref_value)}</div>
