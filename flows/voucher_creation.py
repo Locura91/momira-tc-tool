@@ -1081,10 +1081,7 @@ def render_voucher_creation_flow(client):
         or sup_data.get("mobile") or sup_data.get("phone") or sup_data.get("telephone")
         or sup_data.get("contactPhone") or sup_data.get("contactMobile") or ""
     )
-    default_emergency_email = (
-        sup_data.get("email") or sup_data.get("contactEmail")
-        or sup_data.get("emergencyEmail") or "info@momira.de"
-    )
+    default_emergency_email = "info@momira.de"
     # Use supplier's "Remarks To Show" as default remarks (contains hotline numbers etc.)
     default_remarks_to_show = (
         sup_data.get("remarksToShow") or sup_data.get("remarkstoshow")
