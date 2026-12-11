@@ -1220,7 +1220,7 @@ function openPrint() {{
 """
     st.components.v1.html(print_button, height=90)
 
-    # ── Shareable URL — stored on server, served via tc.momira.travel/v/ ──
+    # ── Shareable URL — stored on server, served via tool.momira.travel/v/ ──
     st.divider()
     st.subheader("Share Voucher")
     st.caption("The link stays active until 1 month after the service date, then auto-deletes.")
@@ -1234,7 +1234,7 @@ function openPrint() {{
             fpath = os.path.join(voucher_dir, fname)
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(html)
-            share_url = f"https://tc.momira.travel/v/{fname}"
+            share_url = f"https://tool.momira.travel/v/{fname}"
             expiry_note = ""
             if service_date:
                 try:

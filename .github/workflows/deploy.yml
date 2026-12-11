@@ -61,7 +61,7 @@ target = None
 for path in sorted(candidates):
     try:
         c = open(path).read()
-        if ("tc.momira.travel" in c or "momira" in c or "8501" in c) and "server" in c:
+        if ("tool.momira.travel" in c or "momira" in c or "8501" in c) and "server" in c:
             target = path
             print(f"Found config: {path}")
             print("--- content ---")
