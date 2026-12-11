@@ -1169,9 +1169,8 @@ def render_voucher_creation_flow(client):
             missing.append("Accommodation")
         if not hub:
             missing.append("Airport / Station")
-        transfer_direction = prefill.get("direction", "") if prefill else ""
-        if not pickup_time and transfer_direction != "inbound":
-            missing.append("Pickup time — required")
+        if not pickup_time:
+            missing.append("Pickup time")
     elif svc_type == "Transport":
         if not dep_loc:
             missing.append("Departure location")
@@ -1186,7 +1185,8 @@ def render_voucher_creation_flow(client):
             missing.append("Meeting point")
 
     if missing:
-        st.warning(f"**Missing fields** (please fill in above): {', '.join(missing)}")
+        st.error(f"**Cannot generate voucher — please fill in:** {', '.join(missing)}")
+        return
 
     # ── Step 4: Live preview + download ──
     st.divider()
