@@ -39,11 +39,48 @@ jobs:
             # Create vouchers directory and wire nginx to serve it at /v/
             mkdir -p /opt/momira-tc-tool/vouchers
             chmod 755 /opt/momira-tc-tool/vouchers
-            NGINX_CONF="/etc/nginx/sites-available/momira-tc"
-            if [ -f "$NGINX_CONF" ] && ! grep -q "location /v/" "$NGINX_CONF"; then
-              sed -i 's|^}$|    location /v/ {\n        alias /opt/momira-tc-tool/vouchers/;\n        default_type text/html;\n        add_header Content-Disposition inline;\n    }\n}|' "$NGINX_CONF"
-              nginx -t && systemctl reload nginx || true
-            fi
+            python3 - << 'PYEOF'
+import os, glob
+
+# Find the nginx site config that handles tc.momira.travel
+candidates = (
+    glob.glob("/etc/nginx/sites-enabled/*") +
+    glob.glob("/etc/nginx/sites-available/*") +
+    glob.glob("/etc/nginx/conf.d/*")
+)
+target = None
+for path in candidates:
+    try:
+        content = open(path).read()
+        if "momira" in content or "8501" in content:
+            target = path
+            break
+    except Exception:
+        continue
+
+if target is None:
+    print("Could not find nginx site config — skipping /v/ setup")
+else:
+    content = open(target).read()
+    if "location /v/" not in content:
+        location_block = """
+    location /v/ {
+        alias /opt/momira-tc-tool/vouchers/;
+        default_type text/html;
+        add_header Content-Disposition inline;
+    }"""
+        # Insert before the last closing brace
+        idx = content.rfind("}")
+        if idx != -1:
+            content = content[:idx] + location_block + "\n" + content[idx:]
+            open(target, "w").write(content)
+            print(f"Added /v/ location to {target}")
+        else:
+            print("Could not find closing brace in nginx config")
+    else:
+        print("nginx /v/ location already present")
+PYEOF
+            nginx -t && systemctl reload nginx || true
             systemctl restart momira-tc.service
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
             PYTHON=/opt/momira-tc-tool/venv/bin/python
