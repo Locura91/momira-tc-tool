@@ -5830,7 +5830,11 @@ def build_transport_option_swap_payload(existing_option_payload: Dict[str, Any],
     option = copy.deepcopy(existing_option_payload or {})
     min_occ = _safe_int(option.get("minPassengers", 1), fallback=1)
     max_occ = _safe_int(option.get("maxPassengers", min_occ), fallback=min_occ)
-    option["code"] = _generate_transport_option_code(new_departure_name, new_arrival_name, min_occ, max_occ)
+    # Keep the original modality code (e.g. "VAN", "CAR") — it describes the
+    # vehicle/service class, not the route, so regenerating it from the new
+    # departure/arrival names would produce a meaningless route abbreviation.
+    if not option.get("code"):
+        option["code"] = _generate_transport_option_code(new_departure_name, new_arrival_name, min_occ, max_occ)
     option["active"] = True
 
     translations = dict(option.get("translations") or {})
