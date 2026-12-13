@@ -15,7 +15,7 @@ import streamlit as st
 from datetime import datetime, time as dt_time
 from typing import Any, Dict, List
 
-MODULE_BUILD = "2026-12-10-voucher-v2"
+MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 # ---------------------------------------------------------------------------
 # Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
