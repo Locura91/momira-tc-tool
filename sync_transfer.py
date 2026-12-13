@@ -28,11 +28,80 @@ TEXT_FIELDS = ("name", "description", "pickupInformation")
 # duplicate-code audit) - byte-identical across every sync_*.py module, imported above instead
 # of redefined here.
 
+# Key prefixes used to pack additionalService/property names into the flat translation dict.
+_ADDL_SVC_PREFIX = "addl_svc_"
+_PROP_PREFIX = "prop_"
+
+
+def _extract_addl_svc_fields(transfer_entry: Dict[str, Any]) -> Dict[str, str]:
+    """Return flat dict of addl_svc_0, addl_svc_1, ... → EN name for each additionalService."""
+    out = {}
+    for i, svc in enumerate(transfer_entry.get("additionalServices") or []):
+        translations = svc.get("translations") or {}
+        en_name = (translations.get("EN") or translations.get("EN_US") or {}).get("name", "")
+        if not en_name:
+            # Fall back to any EN-prefixed key
+            for k, v in translations.items():
+                if k.upper().startswith("EN"):
+                    en_name = (v or {}).get("name", "")
+                    break
+        if en_name and en_name.strip():
+            out[f"{_ADDL_SVC_PREFIX}{i}"] = en_name.strip()
+    return out
+
+
+def _extract_prop_fields(transfer_entry: Dict[str, Any]) -> Dict[str, str]:
+    """Return flat dict of prop_0, prop_1, ... → EN description for each property (characteristic)."""
+    out = {}
+    for i, prop in enumerate(transfer_entry.get("properties") or []):
+        translations = prop.get("translations") or {}
+        en_desc = (translations.get("EN") or translations.get("EN_US") or {}).get("description", "")
+        if not en_desc:
+            for k, v in translations.items():
+                if k.upper().startswith("EN"):
+                    en_desc = (v or {}).get("description", "")
+                    break
+        if en_desc and en_desc.strip():
+            out[f"{_PROP_PREFIX}{i}"] = en_desc.strip()
+    return out
+
+
+def _apply_addl_svc_translations(transfer_entry: Dict[str, Any],
+                                  translations_by_lang: Dict[str, Dict[str, str]]) -> None:
+    """Write translated additionalService names back into transfer_entry in-place."""
+    svcs = transfer_entry.get("additionalServices") or []
+    for i, svc in enumerate(svcs):
+        key = f"{_ADDL_SVC_PREFIX}{i}"
+        for lang, trans in translations_by_lang.items():
+            if key in trans:
+                lang_code = lang.upper()
+                if "translations" not in svc or svc["translations"] is None:
+                    svc["translations"] = {}
+                if lang_code not in svc["translations"]:
+                    svc["translations"][lang_code] = {}
+                svc["translations"][lang_code]["name"] = trans[key]
+
+
+def _apply_prop_translations(transfer_entry: Dict[str, Any],
+                               translations_by_lang: Dict[str, Dict[str, str]]) -> None:
+    """Write translated property descriptions back into transfer_entry in-place."""
+    props = transfer_entry.get("properties") or []
+    for i, prop in enumerate(props):
+        key = f"{_PROP_PREFIX}{i}"
+        for lang, trans in translations_by_lang.items():
+            if key in trans:
+                lang_code = lang.upper()
+                if "translations" not in prop or prop["translations"] is None:
+                    prop["translations"] = {}
+                if lang_code not in prop["translations"]:
+                    prop["translations"][lang_code] = {}
+                prop["translations"][lang_code]["description"] = trans[key]
+
 
 def extract_translatable_fields_from_transfer(transfer_entry: Dict[str, Any]) -> Dict[str, str]:
     """
-    Extract translatable fields from the EN datasheet of a transfer.
-    Expects transfer_entry to have a 'datasheets' dict mapping language -> descriptor.
+    Extract translatable fields from the EN datasheet plus additionalService names
+    and property descriptions. Returns a flat dict sent to the translator.
     """
     datasheets = transfer_entry.get("datasheets")
     if not datasheets:
@@ -58,11 +127,26 @@ def extract_translatable_fields_from_transfer(transfer_entry: Dict[str, Any]) ->
         val = en_entry.get(f)
         if isinstance(val, str) and val.strip():
             fields[f] = val
+
+    # Additional service names and property descriptions (per-language in TC API)
+    fields.update(_extract_addl_svc_fields(transfer_entry))
+    fields.update(_extract_prop_fields(transfer_entry))
     return fields
 
 
 def get_existing_content_for_language(transfer_entry: Dict[str, Any], lang: str) -> Dict[str, str]:
-    return _shared_get_existing_content_for_language(transfer_entry, lang, TEXT_FIELDS)
+    base = _shared_get_existing_content_for_language(transfer_entry, lang, TEXT_FIELDS)
+    # Existing additionalService translations for this language
+    for i, svc in enumerate((transfer_entry.get("additionalServices") or [])):
+        t = ((svc.get("translations") or {}).get(lang.upper()) or {})
+        if t.get("name"):
+            base[f"{_ADDL_SVC_PREFIX}{i}"] = t["name"]
+    # Existing property translations for this language
+    for i, prop in enumerate((transfer_entry.get("properties") or [])):
+        t = ((prop.get("translations") or {}).get(lang.upper()) or {})
+        if t.get("description"):
+            base[f"{_PROP_PREFIX}{i}"] = t["description"]
+    return base
 
 
 def verify_and_filter_needed(
@@ -173,7 +257,7 @@ def sync_transfer_from_data(
     new_datasheets = build_updated_datasheets(datasheets, successful, en_entry)
 
     if dry_run:
-        preview = {lang: {k: v for k, v in trans.items() if k in TEXT_FIELDS}
+        preview = {lang: {k: v for k, v in trans.items()}
                    for lang, trans in successful.items()}
         return {"status": "dry_run_preview", "transfer_id": transfer_id,
                 "languages": list(successful.keys()), "preview": preview,
@@ -183,6 +267,9 @@ def sync_transfer_from_data(
     write_start = time.time()
     payload = dict(transfer_entry)
     payload["datasheets"] = new_datasheets
+    # Apply additionalService name and property description translations
+    _apply_addl_svc_translations(payload, successful)
+    _apply_prop_translations(payload, successful)
     result = api.update_transfer(supplier_id, payload)
     write_time = time.time() - write_start
     if isinstance(result, dict) and "error" in result:
