@@ -59,7 +59,7 @@ def render_transport_cancellation_bulk_flow(client):
     # Optional transport type filter — shown before loading so the human can narrow down
     # which transports they want to touch without having to deselect rows manually.
     _TRANSPORT_TYPE_OPTIONS = [
-        "CAR", "VAN", "BUS", "PLANE", "FERRY", "BOAT", "TRAIN", "COMBINED",
+        "BOAT", "BUGGY", "BUS", "CAR", "COMBINED", "PLANE", "TRAIN", "VAN",
     ]
     type_filter = st.multiselect(
         "Filter by transport type (optional — leave empty to load all)",
