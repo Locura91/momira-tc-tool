@@ -51,9 +51,29 @@ def render_transport_cancellation_bulk_flow(client):
     if st.session_state.get("ctb_supplier_id") != supplier_id:
         # Supplier changed - drop everything loaded for the previous one so nothing from a
         # different supplier's review screen can leak into this one.
-        for key in ("ctb_rows", "ctb_new_tiers", "ctb_default_scope", "ctb_selected", "ctb_results"):
+        for key in ("ctb_rows", "ctb_new_tiers", "ctb_default_scope", "ctb_selected",
+                    "ctb_results", "ctb_type_filter"):
             st.session_state.pop(key, None)
         st.session_state.ctb_supplier_id = supplier_id
+
+    # Optional transport type filter — shown before loading so the human can narrow down
+    # which transports they want to touch without having to deselect rows manually.
+    _TRANSPORT_TYPE_OPTIONS = [
+        "CAR", "VAN", "BUS", "PLANE", "FERRY", "BOAT", "TRAIN", "COMBINED",
+    ]
+    type_filter = st.multiselect(
+        "Filter by transport type (optional — leave empty to load all)",
+        options=_TRANSPORT_TYPE_OPTIONS,
+        default=st.session_state.get("ctb_type_filter", []),
+        key="ctb_type_filter_widget",
+        help="Only transports whose type matches any selected value will be loaded. "
+             "Leave empty to load every transport for this supplier.",
+    )
+    if type_filter != st.session_state.get("ctb_type_filter"):
+        st.session_state.ctb_type_filter = type_filter
+        # Drop any previously loaded rows so the human must re-load with the new filter.
+        for key in ("ctb_rows", "ctb_new_tiers", "ctb_default_scope", "ctb_selected", "ctb_results"):
+            st.session_state.pop(key, None)
 
     if st.session_state.get("ctb_results"):
         st.markdown("---")
@@ -92,6 +112,9 @@ def render_transport_cancellation_bulk_flow(client):
         if err:
             st.error(f"❌ Couldn't load Transports: {err}")
         else:
+            active_filter = st.session_state.get("ctb_type_filter") or []
+            if active_filter:
+                rows = [r for r in rows if r.get("transport_type") in active_filter]
             st.session_state.ctb_rows = rows
             st.session_state.ctb_selected = {r["id"]: True for r in rows}
             st.rerun()
@@ -103,7 +126,9 @@ def render_transport_cancellation_bulk_flow(client):
         st.info("This supplier has no live Transports.")
         return
 
-    st.subheader(f"2 — New cancellation policy (will apply to up to {len(rows)} Transport(s))")
+    _active_filter = st.session_state.get("ctb_type_filter") or []
+    _filter_note = f" — type filter: {', '.join(_active_filter)}" if _active_filter else ""
+    st.subheader(f"2 — New cancellation policy (will apply to up to {len(rows)} Transport(s){_filter_note})")
 
     if "ctb_new_tiers" not in st.session_state:
         default_tiers, scope_label = cancellation_bulk_transport.default_new_tiers(supplier_id)
@@ -187,7 +212,8 @@ def render_transport_cancellation_bulk_flow(client):
 
     for p in proposals:
         route = f"  ·  {p['departure_code']} → {p['arrival_code']}" if (p["departure_code"] or p["arrival_code"]) else ""
-        label = f"**{p['name']}**{route}  ·  id `{p['id']}`"
+        ttype = f"  ·  {p['transport_type']}" if p.get("transport_type") else ""
+        label = f"**{p['name']}**{route}{ttype}  ·  id `{p['id']}`"
         if p["unchanged"]:
             st.session_state.ctb_selected[p["id"]] = False
             st.checkbox(f"{label}  ·  ✅ already matches — nothing to do", value=False, disabled=True,
