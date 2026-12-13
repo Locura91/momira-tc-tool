@@ -252,12 +252,16 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
             f"own). If both are set for the same supplier, the supplier-specific one wins."
         )
 
-        st.markdown(f"**This supplier's {product_type}s** (supplier {supplier_id})")
-        supplier_df = _tier_table((supplier_existing or {}).get("tiers"))
+        st.caption("💡 **Days = 0** means **Immediate** — the fee applies from the moment of "
+                  "booking. Use the button below each table to add that row quickly.")
+
         col_config = {
             "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
             _REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
         }
+
+        st.markdown(f"**This supplier's {product_type}s** (supplier {supplier_id})")
+        supplier_df = _tier_table((supplier_existing or {}).get("tiers"))
 
         def _save_supplier(edited_df):
             if set_supplier_link(supplier_id, product_type, _df_to_tiers(edited_df)):
@@ -268,6 +272,13 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
         editable_table(f"Supplier-specific {product_type} policy", supplier_df,
                        f"cxl_supplier_{supplier_id}_{product_type}{key_suffix}",
                        on_save=_save_supplier, column_config=col_config)
+        _supp_imm_key = f"cxl_supp_imm_{supplier_id}_{product_type}{key_suffix}"
+        if st.button("➕ Add Immediate row (0 days)", key=_supp_imm_key):
+            existing_tiers = list((supplier_existing or {}).get("tiers") or [])
+            if not any(t.get("days") == 0 for t in existing_tiers):
+                existing_tiers.append({"days": 0, "fee_percentage": 0.0})
+                set_supplier_link(supplier_id, product_type, existing_tiers)
+            st.rerun()
         if supplier_existing and supplier_existing.get("updated_at"):
             st.caption(f"Last updated {supplier_existing['updated_at'][:16].replace('T', ' ')} UTC")
 
@@ -283,6 +294,13 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
         editable_table(f"Company-wide {product_type} policy", type_df,
                        f"cxl_type_{product_type}{key_suffix}",
                        on_save=_save_type, column_config=col_config)
+        _type_imm_key = f"cxl_type_imm_{product_type}{key_suffix}"
+        if st.button("➕ Add Immediate row (0 days)", key=_type_imm_key):
+            existing_tiers = list((type_existing or {}).get("tiers") or [])
+            if not any(t.get("days") == 0 for t in existing_tiers):
+                existing_tiers.append({"days": 0, "fee_percentage": 0.0})
+                set_type_link(product_type, existing_tiers)
+            st.rerun()
         if type_existing and type_existing.get("updated_at"):
             st.caption(f"Last updated {type_existing['updated_at'][:16].replace('T', ' ')} UTC")
 

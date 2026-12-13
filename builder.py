@@ -1024,14 +1024,12 @@ def _cancellation_voucher_text(cancellation_policy_text, cancellation_tiers, def
             if fee_pct <= 0:
                 lines.append(f"Free cancellation if cancelled at least {days} days before arrival.")
             elif days == 0:
-                # The days=0 tier is the extraction convention for "day of check-in / no-show"
-                # (see ai_extractor's cancellation_policy_tiers rule) - phrase it as such rather
-                # than the slightly odd-sounding "within 0 days of arrival".
+                # days=0 means "Immediate" — the fee applies from the moment of booking.
                 if refund_pct <= 0:
-                    lines.append("No refund for cancellations on the day of arrival or no-shows.")
+                    lines.append("No refund — cancellation fee applies immediately from the moment of booking.")
                 else:
-                    lines.append(f"{fee_pct:g}% cancellation fee on the day of arrival or for no-shows "
-                                  f"({refund_pct:g}% refund).")
+                    lines.append(f"{fee_pct:g}% cancellation fee applies immediately from the moment of "
+                                  f"booking ({refund_pct:g}% refund).")
             elif refund_pct <= 0:
                 # CONFIRMED BUG FIX (audit 2026-09-01, MEDIUM/LOW batch 3): a tier means "cancel
                 # AT LEAST `days` days BEFORE arrival -> this refund" (see
@@ -1062,6 +1060,12 @@ _VOUCHER_NO_REFUND_DAY_OF_RE = re.compile(
     r"^No refund for cancellations on the day of arrival or no-shows\.$", re.IGNORECASE)
 _VOUCHER_PARTIAL_DAY_OF_RE = re.compile(
     r"^([\d.]+)%\s*cancellation fee on the day of arrival or for no-shows \(([\d.]+)%\s*refund\)\.$",
+    re.IGNORECASE)
+# "Immediate" phrasing (days=0) written by _cancellation_voucher_text from 2026-12 onwards.
+_VOUCHER_NO_REFUND_IMMEDIATE_RE = re.compile(
+    r"^No refund — cancellation fee applies immediately from the moment of booking\.$", re.IGNORECASE)
+_VOUCHER_PARTIAL_IMMEDIATE_RE = re.compile(
+    r"^([\d.]+)%\s*cancellation fee applies immediately from the moment of booking \(([\d.]+)%\s*refund\)\.$",
     re.IGNORECASE)
 _VOUCHER_NO_REFUND_RE = re.compile(
     r"^No refund if cancelled less than (\d+) days? before arrival\.$", re.IGNORECASE)
@@ -1124,6 +1128,14 @@ def parse_cancellation_tiers_from_voucher_text(text):
             tiers.append((0, 0.0))
             continue
         m = _VOUCHER_PARTIAL_DAY_OF_RE.match(line)
+        if m:
+            tiers.append((0, _safe_float(m.group(2))))
+            continue
+        m = _VOUCHER_NO_REFUND_IMMEDIATE_RE.match(line)
+        if m:
+            tiers.append((0, 0.0))
+            continue
+        m = _VOUCHER_PARTIAL_IMMEDIATE_RE.match(line)
         if m:
             tiers.append((0, _safe_float(m.group(2))))
             continue

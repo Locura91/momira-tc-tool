@@ -181,14 +181,24 @@ def render_transport_cancellation_bulk_flow(client):
         "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
         _CTB_REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
     }
+    st.caption("💡 **Days = 0** means **Immediate** — the cancellation fee applies from the moment "
+              "of booking. Use the button below to add that row quickly.")
     editable_table("New policy", _ctb_tier_table(st.session_state.ctb_new_tiers), "ctb_new_policy",
                    on_save=_ctb_save_new_tiers, column_config=ctb_col_config)
+    if st.button("➕ Add Immediate row (0 days)", key="ctb_add_immediate"):
+        existing = list(st.session_state.ctb_new_tiers or [])
+        if not any(t.get("days") == 0 for t in existing):
+            existing.append({"days": 0, "fee_percentage": 0.0})
+            st.session_state.ctb_new_tiers = existing
+        st.rerun()
 
     def _ctb_fmt_tiers(tiers):
         if not tiers:
             return "(system default — 30 days, 100% refund)"
-        return "; ".join(f"{t['days']}+ days: {100.0 - t['fee_percentage']:.0f}% refund"
-                         for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
+        def _fmt_tier(t):
+            label = "Immediate" if t["days"] == 0 else f"{t['days']}+ days"
+            return f"{label}: {100.0 - t['fee_percentage']:.0f}% refund"
+        return "; ".join(_fmt_tier(t) for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
 
     proposals = cancellation_bulk_transport.build_proposals(rows, st.session_state.ctb_new_tiers)
     proposals_by_id = {p["id"]: p for p in proposals}
@@ -419,14 +429,24 @@ def render_generic_cancellation_bulk_flow(client, product_type):
         "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
         _CB_REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
     }
+    st.caption("💡 **Days = 0** means **Immediate** — the cancellation fee applies from the moment "
+              "of booking. Use the button below to add that row quickly.")
     editable_table("New policy", _cb_tier_table(st.session_state.cb_new_tiers), "cb_new_policy",
                    on_save=_cb_save_new_tiers, column_config=cb_col_config)
+    if st.button("➕ Add Immediate row (0 days)", key="cb_add_immediate"):
+        existing = list(st.session_state.cb_new_tiers or [])
+        if not any(t.get("days") == 0 for t in existing):
+            existing.append({"days": 0, "fee_percentage": 0.0})
+            st.session_state.cb_new_tiers = existing
+        st.rerun()
 
     def _cb_fmt_tiers(tiers):
         if not tiers:
             return "(system default — 30 days, 100% refund)"
-        return "; ".join(f"{t['days']}+ days: {100.0 - t['fee_percentage']:.0f}% refund"
-                         for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
+        def _fmt_tier(t):
+            label = "Immediate" if t["days"] == 0 else f"{t['days']}+ days"
+            return f"{label}: {100.0 - t['fee_percentage']:.0f}% refund"
+        return "; ".join(_fmt_tier(t) for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
 
     proposals = cancellation_bulk.build_proposals(rows, st.session_state.cb_new_tiers, product_type)
     proposals_by_id = {p["id"]: p for p in proposals}
