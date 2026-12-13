@@ -153,23 +153,32 @@ def render_transport_cancellation_bulk_flow(client):
     # converted right at this boundary (refund = 100 - fee) - same fix as cancellation_links.
     # render_cancellation_link_editor's identical table.
     _CTB_REFUND_COL = "Refund % if cancelled by this deadline"
+    _DAYS_COL = "Days before arrival"
+    _DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
+
+    def _days_to_str(days):
+        return "Immediate" if int(days) == 0 else str(int(days))
+
+    def _str_to_days(val):
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            return None
+        return 0 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
 
     def _ctb_tier_table(tiers):
-        table_rows = [{"Days before arrival (or more)": t.get("days"),
+        table_rows = [{_DAYS_COL: _days_to_str(t.get("days", 0)),
                        _CTB_REFUND_COL: round(100.0 - _safe_float(t.get("fee_percentage"), fallback=0.0), 4)}
                      for t in (tiers or []) if isinstance(t, dict)]
-        return pd.DataFrame(table_rows) if table_rows else pd.DataFrame(
-            columns=["Days before arrival (or more)", _CTB_REFUND_COL])
+        return pd.DataFrame(table_rows) if table_rows else pd.DataFrame(columns=[_DAYS_COL, _CTB_REFUND_COL])
 
     def _ctb_df_to_tiers(edited_df):
         new_tiers = []
         for _, row in edited_df.iterrows():
-            days_val = row.get("Days before arrival (or more)")
-            if days_val is None or (isinstance(days_val, float) and pd.isna(days_val)):
+            days = _str_to_days(row.get(_DAYS_COL))
+            if days is None:
                 continue
             refund_pct = max(0.0, min(100.0, _safe_float(row.get(_CTB_REFUND_COL), fallback=100.0)))
             new_tiers.append({
-                "days": _safe_int(days_val, fallback=0),
+                "days": days,
                 "fee_percentage": max(0.0, min(100.0, 100.0 - refund_pct)),
             })
         return new_tiers
@@ -178,19 +187,11 @@ def render_transport_cancellation_bulk_flow(client):
         st.session_state.ctb_new_tiers = _ctb_df_to_tiers(edited_df)
 
     ctb_col_config = {
-        "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
+        _DAYS_COL: st.column_config.SelectboxColumn(options=_DAYS_OPTIONS, required=True),
         _CTB_REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
     }
-    st.caption("💡 **Days = 0** means **Immediate** — the cancellation fee applies from the moment "
-              "of booking. Use the button below to add that row quickly.")
     editable_table("New policy", _ctb_tier_table(st.session_state.ctb_new_tiers), "ctb_new_policy",
                    on_save=_ctb_save_new_tiers, column_config=ctb_col_config)
-    if st.button("➕ Add Immediate row (0 days)", key="ctb_add_immediate"):
-        existing = list(st.session_state.ctb_new_tiers or [])
-        if not any(t.get("days") == 0 for t in existing):
-            existing.append({"days": 0, "fee_percentage": 0.0})
-            st.session_state.ctb_new_tiers = existing
-        st.rerun()
 
     def _ctb_fmt_tiers(tiers):
         if not tiers:
@@ -401,23 +402,32 @@ def render_generic_cancellation_bulk_flow(client, product_type):
     # refund%, not fee%. Storage stays {"days","fee_percentage"} - only this column's label and
     # the boundary conversion changed.
     _CB_REFUND_COL = "Refund % if cancelled by this deadline"
+    _CB_DAYS_COL = "Days before arrival"
+    _CB_DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
+
+    def _cb_days_to_str(days):
+        return "Immediate" if int(days) == 0 else str(int(days))
+
+    def _cb_str_to_days(val):
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            return None
+        return 0 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
 
     def _cb_tier_table(tiers):
-        table_rows = [{"Days before arrival (or more)": t.get("days"),
+        table_rows = [{_CB_DAYS_COL: _cb_days_to_str(t.get("days", 0)),
                        _CB_REFUND_COL: round(100.0 - _safe_float(t.get("fee_percentage"), fallback=0.0), 4)}
                      for t in (tiers or []) if isinstance(t, dict)]
-        return pd.DataFrame(table_rows) if table_rows else pd.DataFrame(
-            columns=["Days before arrival (or more)", _CB_REFUND_COL])
+        return pd.DataFrame(table_rows) if table_rows else pd.DataFrame(columns=[_CB_DAYS_COL, _CB_REFUND_COL])
 
     def _cb_df_to_tiers(edited_df):
         new_tiers = []
         for _, row in edited_df.iterrows():
-            days_val = row.get("Days before arrival (or more)")
-            if days_val is None or (isinstance(days_val, float) and pd.isna(days_val)):
+            days = _cb_str_to_days(row.get(_CB_DAYS_COL))
+            if days is None:
                 continue
             refund_pct = max(0.0, min(100.0, _safe_float(row.get(_CB_REFUND_COL), fallback=100.0)))
             new_tiers.append({
-                "days": _safe_int(days_val, fallback=0),
+                "days": days,
                 "fee_percentage": max(0.0, min(100.0, 100.0 - refund_pct)),
             })
         return new_tiers
@@ -426,19 +436,11 @@ def render_generic_cancellation_bulk_flow(client, product_type):
         st.session_state.cb_new_tiers = _cb_df_to_tiers(edited_df)
 
     cb_col_config = {
-        "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
+        _CB_DAYS_COL: st.column_config.SelectboxColumn(options=_CB_DAYS_OPTIONS, required=True),
         _CB_REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
     }
-    st.caption("💡 **Days = 0** means **Immediate** — the cancellation fee applies from the moment "
-              "of booking. Use the button below to add that row quickly.")
     editable_table("New policy", _cb_tier_table(st.session_state.cb_new_tiers), "cb_new_policy",
                    on_save=_cb_save_new_tiers, column_config=cb_col_config)
-    if st.button("➕ Add Immediate row (0 days)", key="cb_add_immediate"):
-        existing = list(st.session_state.cb_new_tiers or [])
-        if not any(t.get("days") == 0 for t in existing):
-            existing.append({"days": 0, "fee_percentage": 0.0})
-            st.session_state.cb_new_tiers = existing
-        st.rerun()
 
     def _cb_fmt_tiers(tiers):
         if not tiers:

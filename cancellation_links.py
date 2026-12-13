@@ -215,22 +215,30 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
     from ui_components import editable_table, _safe_int, _safe_float
 
     _REFUND_COL = "Refund % if cancelled by this deadline"
+    _DAYS_COL = "Days before arrival"
+    _DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
+
+    def _days_to_str(days):
+        return "Immediate" if int(days) == 0 else str(int(days))
 
     def _tier_table(tiers):
-        rows = [{"Days before arrival (or more)": t.get("days"),
+        rows = [{_DAYS_COL: _days_to_str(t.get("days", 0)),
                  _REFUND_COL: round(100.0 - _safe_float(t.get("fee_percentage"), fallback=0.0), 4)}
                 for t in (tiers or []) if isinstance(t, dict)]
-        return pd.DataFrame(rows) if rows else pd.DataFrame(columns=["Days before arrival (or more)", _REFUND_COL])
+        return pd.DataFrame(rows) if rows else pd.DataFrame(columns=[_DAYS_COL, _REFUND_COL])
 
     def _df_to_tiers(edited_df):
         new_tiers = []
         for _, row in edited_df.iterrows():
-            days_val = row.get("Days before arrival (or more)")
+            days_val = row.get(_DAYS_COL)
             if days_val is None or (isinstance(days_val, float) and pd.isna(days_val)):
+                continue
+            days = 0 if str(days_val).strip().lower() == "immediate" else _safe_int(days_val, fallback=None)
+            if days is None:
                 continue
             refund_pct = max(0.0, min(100.0, _safe_float(row.get(_REFUND_COL), fallback=100.0)))
             new_tiers.append({
-                "days": _safe_int(days_val, fallback=0),
+                "days": days,
                 "fee_percentage": max(0.0, min(100.0, 100.0 - refund_pct)),
             })
         return new_tiers
@@ -252,11 +260,8 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
             f"own). If both are set for the same supplier, the supplier-specific one wins."
         )
 
-        st.caption("💡 **Days = 0** means **Immediate** — the fee applies from the moment of "
-                  "booking. Use the button below each table to add that row quickly.")
-
         col_config = {
-            "Days before arrival (or more)": st.column_config.NumberColumn(min_value=0, step=1),
+            _DAYS_COL: st.column_config.SelectboxColumn(options=_DAYS_OPTIONS, required=True),
             _REFUND_COL: st.column_config.NumberColumn(min_value=0, max_value=100, step=1),
         }
 
@@ -272,13 +277,6 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
         editable_table(f"Supplier-specific {product_type} policy", supplier_df,
                        f"cxl_supplier_{supplier_id}_{product_type}{key_suffix}",
                        on_save=_save_supplier, column_config=col_config)
-        _supp_imm_key = f"cxl_supp_imm_{supplier_id}_{product_type}{key_suffix}"
-        if st.button("➕ Add Immediate row (0 days)", key=_supp_imm_key):
-            existing_tiers = list((supplier_existing or {}).get("tiers") or [])
-            if not any(t.get("days") == 0 for t in existing_tiers):
-                existing_tiers.append({"days": 0, "fee_percentage": 0.0})
-                set_supplier_link(supplier_id, product_type, existing_tiers)
-            st.rerun()
         if supplier_existing and supplier_existing.get("updated_at"):
             st.caption(f"Last updated {supplier_existing['updated_at'][:16].replace('T', ' ')} UTC")
 
@@ -294,13 +292,6 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
         editable_table(f"Company-wide {product_type} policy", type_df,
                        f"cxl_type_{product_type}{key_suffix}",
                        on_save=_save_type, column_config=col_config)
-        _type_imm_key = f"cxl_type_imm_{product_type}{key_suffix}"
-        if st.button("➕ Add Immediate row (0 days)", key=_type_imm_key):
-            existing_tiers = list((type_existing or {}).get("tiers") or [])
-            if not any(t.get("days") == 0 for t in existing_tiers):
-                existing_tiers.append({"days": 0, "fee_percentage": 0.0})
-                set_type_link(product_type, existing_tiers)
-            st.rerun()
         if type_existing and type_existing.get("updated_at"):
             st.caption(f"Last updated {type_existing['updated_at'][:16].replace('T', ' ')} UTC")
 
