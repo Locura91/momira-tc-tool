@@ -46,6 +46,49 @@ MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
 
 DIAGNOSTIC_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "historia_diagnostics")
 
+# ---------------------------------------------------------------------------
+# Stealth browser launch helper
+# ---------------------------------------------------------------------------
+
+_STEALTH_ARGS = [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    # Hide the Playwright automation flag from Akamai / HUMAN Security detection.
+    # Without this the React app never makes its API calls (grey spinner).
+    "--disable-blink-features=AutomationControlled",
+]
+
+_STEALTH_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+
+_STEALTH_INIT_SCRIPT = """
+    Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+    window.chrome = {runtime: {}, loadTimes: function(){}, csi: function(){}, app: {}};
+    Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
+    Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
+"""
+
+
+def new_stealth_context(browser):
+    """Return a Playwright BrowserContext with Akamai/bot-detection evasion applied."""
+    ctx = browser.new_context(
+        viewport={"width": 1280, "height": 900},
+        user_agent=_STEALTH_UA,
+    )
+    ctx.add_init_script(_STEALTH_INIT_SCRIPT)
+    return ctx
+
+
+def launch_stealth_browser(playwright, headless: bool = True):
+    """Launch Chromium with stealth args. Returns (browser, context, page)."""
+    browser = playwright.chromium.launch(headless=headless, args=_STEALTH_ARGS)
+    ctx = new_stealth_context(browser)
+    page = ctx.new_page()
+    return browser, ctx, page
+
 # TravelClick API — bypasses the browser entirely
 _TC_API_URL = "https://api.travelclick.com/ibe-shop/v1/hotel/114108/avail-booking-mask"
 _TC_BOOKING_PAGE = "https://bookings.travelclick.com/114108"
@@ -538,21 +581,27 @@ def _navigate_to_dates_step(page) -> None:
 
 
 def _setup_network_logging(page) -> List[Dict[str, Any]]:
-    """Attach request/response logging to a Playwright page. Returns the shared log list."""
+    """Attach request/response logging to a Playwright page. Returns the shared log list.
+
+    IMPORTANT: call this BEFORE page.goto() so no responses are missed.
+    JSON responses from api.travelclick.com are captured in full (up to 100 KB)
+    so the caller can find and parse the calendar/availability endpoint."""
     net_log: List[Dict[str, Any]] = []
 
     def _on_response(resp):
         try:
             entry = {
-                "url": resp.url[:200],
+                "url": resp.url[:300],
                 "status": resp.status,
                 "method": resp.request.method,
             }
-            # Capture JSON API responses (availability data)
             ct = resp.headers.get("content-type", "")
+            # Capture full body for TravelClick API JSON responses (availability data lives here)
             if "json" in ct and resp.status == 200:
                 try:
-                    entry["body_preview"] = resp.text()[:500]
+                    body = resp.text()
+                    entry["body"] = body[:100_000]
+                    entry["body_preview"] = body[:500]
                 except Exception:
                     pass
             net_log.append(entry)
@@ -562,7 +611,7 @@ def _setup_network_logging(page) -> List[Dict[str, Any]]:
     def _on_request_failed(req):
         try:
             net_log.append({
-                "url": req.url[:200],
+                "url": req.url[:300],
                 "method": req.method,
                 "failure": req.failure or "unknown",
             })
@@ -572,6 +621,40 @@ def _setup_network_logging(page) -> List[Dict[str, Any]]:
     page.on("response", _on_response)
     page.on("requestfailed", _on_request_failed)
     return net_log
+
+
+def _find_calendar_data_in_log(net_log: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Scan captured XHR responses for TravelClick calendar/availability data.
+
+    Returns the first parsed JSON response that looks like it contains date availability
+    information (calendar data, blocked dates, or monthly rate availability).
+    Returns None if no such response is found."""
+    calendar_keywords = (
+        "calendar", "availab", "blocked", "closed", "dates", "checkin",
+        "checkOut", "restriction", "stopsale", "inventory",
+    )
+    for entry in net_log:
+        url = entry.get("url", "").lower()
+        body = entry.get("body", "")
+        if not body:
+            continue
+        # Prioritise responses from TravelClick API
+        is_tc = "travelclick.com" in url
+        # Check if body or URL suggests calendar/availability data
+        body_lower = body.lower()
+        has_dates = any(kw in body_lower for kw in calendar_keywords)
+        url_match = any(kw in url for kw in calendar_keywords)
+        if not (is_tc and (has_dates or url_match)):
+            continue
+        try:
+            data = _json.loads(body)
+            print(f"[historia] found calendar-like response: {url[:120]}, "
+                  f"keys={sorted(data.keys()) if isinstance(data, dict) else type(data).__name__}",
+                  file=_sys.stderr)
+            return data
+        except Exception:
+            pass
+    return None
 
 
 def _save_network_log(net_log: List[Dict[str, Any]]) -> None:
@@ -805,11 +888,10 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     weekday = int(tour["depart_weekday"])
     _first, last = scan_window(today, from_day, SCAN_TO_DAY)
 
-    # Set up network request/response logging to diagnose SPA loading issues
+    # Set up network request/response logging BEFORE goto() — no responses are missed.
     net_log = _setup_network_logging(page)
 
     # Load the page fresh for this tour.
-    # Use wait_until="load" so all resources (JS, CSS) are loaded before proceeding.
     try:
         page.goto(TRAVELCLICK_URL, wait_until="load", timeout=60000)
     except Exception:
@@ -834,6 +916,19 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     # Save network log to diagnose what the SPA is doing
     _save_network_log(net_log)
 
+    # --- First pass: check if any XHR response already contains calendar data ---
+    # This works when the stealth settings successfully bypass bot detection and the
+    # React app loads its availability data via XHR before we even try DOM scraping.
+    _api_data = _find_calendar_data_in_log(net_log)
+    if _api_data is not None:
+        print(f"[historia] XHR calendar data found — trying API parse before DOM scrape",
+              file=_sys.stderr)
+        _api_blocked = _parse_api_blocked_dates(_api_data, weekday, tour.get("nights", 4), today)
+        if _api_blocked:
+            print(f"[historia] XHR parse found {len(_api_blocked)} blocked dates", file=_sys.stderr)
+            return _api_blocked
+        print(f"[historia] XHR parse found 0 dates — continuing to DOM scrape", file=_sys.stderr)
+
     # Diagnostic: dump what we see
     try:
         body_text = page.inner_text("body")
@@ -850,6 +945,15 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
 
     # Diagnostic: screenshot after navigation attempt
     _save_diagnostic(page, "02_after_dates_click")
+
+    # Second XHR pass — the app may have loaded calendar data after navigation
+    _api_data2 = _find_calendar_data_in_log(net_log)
+    if _api_data2 is not None:
+        _api_blocked2 = _parse_api_blocked_dates(_api_data2, weekday, tour.get("nights", 4), today)
+        if _api_blocked2:
+            print(f"[historia] XHR second pass found {len(_api_blocked2)} blocked dates",
+                  file=_sys.stderr)
+            return _api_blocked2
 
     # Wait for the calendar grid to appear — look for any visible month name
     _month_re = _re.compile(

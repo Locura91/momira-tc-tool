@@ -642,14 +642,9 @@ def _render_historia_run_now(client) -> None:
         readings: list = []
         try:
             from playwright.sync_api import sync_playwright
+            import historia_availability as _ha_mod
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(
-                    headless=True,
-                    args=["--no-sandbox", "--disable-setuid-sandbox"])
-                page = browser.new_page(
-                    viewport={"width": 1280, "height": 900},
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                )
+                _browser, _ctx, page = _ha_mod.launch_stealth_browser(pw)
                 for i, tour_cfg in enumerate(tours):
                     bar.progress(i / len(tours),
                                  text=f"Reading {tour_cfg['tour_code']} ({i + 1}/{len(tours)})…")
@@ -659,7 +654,8 @@ def _render_historia_run_now(client) -> None:
                         reading = {"tour_code": tour_cfg["tour_code"], "error": str(exc),
                                    "ranges": []}
                     readings.append(reading)
-                browser.close()
+                _ctx.close()
+                _browser.close()
         except Exception as exc:
             bar.empty()
             st.error(f"Browser error: {exc}")
@@ -770,10 +766,9 @@ def _render_historia_run_now(client) -> None:
             bar2 = st.progress(0, text="Applying…")
             try:
                 from playwright.sync_api import sync_playwright
+                import historia_availability as _ha_mod2
                 with sync_playwright() as pw:
-                    browser = pw.chromium.launch(
-                        headless=True, args=["--no-sandbox", "--disable-setuid-sandbox"])
-                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    _browser2, _ctx2, page = _ha_mod2.launch_stealth_browser(pw)
                     apply_readings = []
                     for i, (plan, tour_cfg) in enumerate(zip(plans, result["tours"])):
                         bar2.progress(i / len(plans),
@@ -785,7 +780,8 @@ def _render_historia_run_now(client) -> None:
                             client, result["supplier_id"], tour_cfg, new_ranges, dry_run=False
                         )
                         apply_readings.append((plan["tour_code"], apply_results))
-                    browser.close()
+                    _ctx2.close()
+                    _browser2.close()
                 bar2.progress(1.0, text="Done")
                 bar2.empty()
                 st.session_state.pop("historia_run_result", None)
