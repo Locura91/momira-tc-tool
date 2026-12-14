@@ -459,6 +459,96 @@ def _find_checkout_only_dates(page, months: List[Tuple[int, int]],
     return closed
 
 
+_DISABLED_DATES_JS = r"""
+() => {
+    // Find date cells that are disabled/unavailable but NOT just "check-out only"
+    // TravelClick may use: disabled button attribute, aria-disabled, CSS classes,
+    // strikethrough text, or specific class names.
+    const BLOCKED_CLS = /disabled|unavailable|closed|blocked|sold.?out|no.?avail/i;
+    const results = [];
+    for (const el of document.querySelectorAll('*')) {
+        try {
+            const r = el.getBoundingClientRect();
+            if (r.width < 20 || r.width > 200 || r.height < 20 || r.height > 150) continue;
+            if (r.top < 100 || r.left < 0) continue;
+
+            // Must look like a day cell: text starts with a 1-2 digit number
+            const t = (el.innerText || el.textContent || '').trim();
+            const m = t.match(/^(\d{1,2})(?:\s|$|\n)/);
+            if (!m) continue;
+            const dayNum = parseInt(m[1], 10);
+            if (dayNum < 1 || dayNum > 31) continue;
+
+            // Check if it's disabled
+            const isDisabled = el.disabled
+                || el.getAttribute('disabled') !== null
+                || el.getAttribute('aria-disabled') === 'true';
+            const cls = el.className || '';
+            const hasBlockedCls = BLOCKED_CLS.test(cls);
+            if (!isDisabled && !hasBlockedCls) continue;
+
+            // Skip elements that also say "check-out only" (handled elsewhere)
+            const inner = (el.innerText || '').toLowerCase();
+            if (/check[\s\-]*out\s*only/i.test(inner)) continue;
+
+            results.push({
+                dayNum,
+                x: Math.round(r.left),
+                y: Math.round(r.top),
+                disabled: isDisabled,
+                cls: cls.substring(0, 60),
+            });
+        } catch(e) {}
+    }
+    return results;
+}
+"""
+
+
+def _find_disabled_dates(page, months: List[Tuple[int, int]],
+                          target_weekday: int) -> List[_dt.date]:
+    """Find departure dates on the current calendar view that are disabled/blocked.
+
+    Complements _find_checkout_only_dates: catches cells that are greyed out /
+    disabled (fully unavailable) rather than merely marked 'Check-out only'."""
+    if not months:
+        return []
+    try:
+        raw = page.evaluate(_DISABLED_DATES_JS) or []
+    except Exception as exc:
+        print(f"[historia] _find_disabled_dates JS error: {exc}", file=_sys.stderr)
+        return []
+
+    if raw:
+        print(f"[historia] disabled/blocked cells: {len(raw)}", file=_sys.stderr)
+
+    mid_x = 760.0
+    closed: List[_dt.date] = []
+    for item in raw:
+        day_num = item.get("dayNum")
+        if not day_num or not (1 <= day_num <= 31):
+            continue
+        el_x = float(item.get("x", mid_x))
+        month_idx = 0 if (len(months) < 2 or el_x < mid_x) else 1
+        candidates = [month_idx]
+        if len(months) >= 2:
+            candidates.append(1 - month_idx)
+        date: Optional[_dt.date] = None
+        for idx in candidates:
+            if idx >= len(months):
+                continue
+            yr, mo = months[idx]
+            try:
+                date = _dt.date(yr, mo, day_num)
+                break
+            except ValueError:
+                pass
+        if date is None or date.weekday() != target_weekday:
+            continue
+        closed.append(date)
+    return closed
+
+
 def _click_next_month(page) -> bool:
     """Click the forward (>) navigation arrow. Returns False when the arrow is gone/disabled."""
     try:
@@ -501,81 +591,99 @@ def _wait_for_month_change(page, previous_months: List[Tuple[int, int]],
 def _navigate_to_dates_step(page) -> None:
     """Click through to the dates/calendar step on TravelClick.
 
-    The booking page lands on Step 1 (Guests & Rooms). We need to reach the
-    calendar which is on the DATES step.
+    TravelClick always lands on Step 1 (Guests & Rooms) regardless of the URL hash.
+    The only way to reach the calendar is to submit the guest selection — typically
+    by clicking the main CTA ("FIND MY ROOM", "SEARCH", "CHECK AVAILABILITY", etc.).
+    Clicking a "DATES" tab is not possible from the initial step; it appears only after
+    the guest form has been submitted at least once.
     """
-    # Wait for the page to settle after load
     try:
         page.wait_for_timeout(2000)
     except Exception:
         pass
 
-    # Strategy 1 (most reliable): JS click on the DATES tab in the top nav bar.
-    # The tab shows "DATES" (line 1) and "Select" (line 2). We look for any
-    # clickable element in the top 150px whose text contains "DATES".
+    # Check if we're already on the calendar (month headers visible)
+    months = _read_month_headers(page)
+    if months:
+        print("[historia] already on calendar view — skipping navigation", file=_sys.stderr)
+        return
+
+    # --- Primary strategy: click the main CTA / submit button ---
+    # On the GUEST_AND_ROOMS step, TravelClick shows a large call-to-action button
+    # that submits the guest count and loads the calendar. Its label varies
+    # ("FIND MY ROOM", "SEARCH", "CHECK AVAILABILITY") but it is always the most
+    # prominent button at the bottom of the form and is not disabled.
     try:
         clicked = page.evaluate(r"""
         () => {
-            // Find all elements whose text includes "DATES" near the top of the page
+            const CTA_RE = /find[\s\-]*my[\s\-]*room|search|check[\s\-]*avail|find[\s\-]*room|select[\s\-]*dates|continue|next\b/i;
+            const btns = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')];
+            // Try buttons whose text matches CTA keywords
+            for (const b of btns) {
+                const t = (b.innerText || b.textContent || b.value || '').trim();
+                if (!CTA_RE.test(t)) continue;
+                if (b.disabled || b.getAttribute('disabled') !== null) continue;
+                const r = b.getBoundingClientRect();
+                if (r.width < 60 || r.height < 25) continue;
+                b.click();
+                return 'cta:' + t.substring(0, 50);
+            }
+            // Fallback: largest enabled button (the main submit is usually the biggest)
+            const enabled = btns.filter(b => {
+                if (b.disabled || b.getAttribute('disabled') !== null) return false;
+                const r = b.getBoundingClientRect();
+                return r.width > 80 && r.height > 30;
+            });
+            if (!enabled.length) return 'no_enabled_buttons';
+            enabled.sort((a, b) => {
+                const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                return (rb.width * rb.height) - (ra.width * ra.height);
+            });
+            const t = (enabled[0].innerText || enabled[0].value || '').trim().substring(0, 50);
+            enabled[0].click();
+            return 'largest:' + t;
+        }
+        """)
+        print(f"[historia] CTA click result: {clicked}", file=_sys.stderr)
+        if clicked and clicked not in ('no_enabled_buttons',):
+            page.wait_for_timeout(3000)
+            # Check if calendar appeared
+            months = _read_month_headers(page)
+            if months:
+                print(f"[historia] calendar appeared after CTA click: {months}", file=_sys.stderr)
+                return
+            print("[historia] calendar not visible after CTA click, trying fallback strategies",
+                  file=_sys.stderr)
+    except Exception as exc:
+        print(f"[historia] CTA click error: {exc}", file=_sys.stderr)
+
+    # --- Fallback: DATES tab in the top nav (visible only after first submission) ---
+    try:
+        clicked = page.evaluate(r"""
+        () => {
             const candidates = [];
             for (const el of document.querySelectorAll('*')) {
                 try {
                     const t = (el.innerText || el.textContent || '').trim();
-                    if (!/DATES/i.test(t)) continue;
+                    if (!/^DATES$/i.test(t)) continue;
                     const r = el.getBoundingClientRect();
-                    // Must be in the top nav bar area and reasonably sized
-                    if (r.top > 150 || r.height < 10 || r.width < 50) continue;
-                    if (r.height > 200) continue;  // skip the whole page container
-                    candidates.push({el, area: r.width * r.height, top: r.top});
+                    if (r.top > 200 || r.height < 10 || r.width < 20) continue;
+                    if (r.height > 200) continue;
+                    candidates.push({el, area: r.width * r.height});
                 } catch(e) {}
             }
-            if (!candidates.length) return 'no_candidates';
-            // Pick the smallest (most specific) element — that's the tab itself
+            if (!candidates.length) return 'no_dates_tab';
             candidates.sort((a, b) => a.area - b.area);
             candidates[0].el.click();
-            return 'clicked_' + (candidates[0].el.innerText || '').trim().substring(0, 30);
+            return 'dates_tab:' + (candidates[0].el.innerText || '').trim().substring(0, 30);
         }
         """)
-        print(f"[historia] DATES tab JS result: {clicked}", file=_sys.stderr)
-        if clicked and clicked.startswith("clicked_"):
+        print(f"[historia] DATES tab result: {clicked}", file=_sys.stderr)
+        if clicked and clicked.startswith('dates_tab:'):
             page.wait_for_timeout(2000)
             return
     except Exception as exc:
-        print(f"[historia] DATES tab JS error: {exc}", file=_sys.stderr)
-
-    # Strategy 2: Playwright text locator for "UPDATE GUESTS & ROOMS" button
-    try:
-        update_btn = page.locator("text=/UPDATE GUESTS/i").first
-        if update_btn.is_visible(timeout=3000):
-            update_btn.click()
-            page.wait_for_timeout(2000)
-            print("[historia] clicked UPDATE GUESTS & ROOMS button", file=_sys.stderr)
-            return
-    except Exception:
-        pass
-
-    # Strategy 3: click the second step in the breadcrumb nav (index 1)
-    try:
-        clicked = page.evaluate(r"""
-        () => {
-            // The nav has steps: STEP 1, DATES, STEP 2, STEP 3
-            // Find all step-like containers in the header
-            const steps = document.querySelectorAll('[class*="step"], [class*="nav"] > *, [role="tab"]');
-            for (const s of steps) {
-                if (/DATES/i.test(s.innerText || s.textContent || '')) {
-                    s.click();
-                    return true;
-                }
-            }
-            return false;
-        }
-        """)
-        if clicked:
-            page.wait_for_timeout(2000)
-            print("[historia] clicked DATES via step selector", file=_sys.stderr)
-            return
-    except Exception:
-        pass
+        print(f"[historia] DATES tab error: {exc}", file=_sys.stderr)
 
     print("[historia] WARNING: could not navigate to dates step", file=_sys.stderr)
 
@@ -596,12 +704,21 @@ def _setup_network_logging(page) -> List[Dict[str, Any]]:
                 "method": resp.request.method,
             }
             ct = resp.headers.get("content-type", "")
-            # Capture full body for TravelClick API JSON responses (availability data lives here)
-            if "json" in ct and resp.status == 200:
+            # Capture JSON bodies from TravelClick (any 2xx/3xx — calendar data lives here)
+            if "json" in ct and resp.status < 400:
                 try:
                     body = resp.text()
                     entry["body"] = body[:100_000]
                     entry["body_preview"] = body[:500]
+                except Exception:
+                    pass
+            elif "travelclick.com" in resp.url.lower():
+                # Always capture TravelClick responses even if not JSON (may be text/plain with JSON)
+                try:
+                    body = resp.text()
+                    if body.strip().startswith(("{", "[")):
+                        entry["body"] = body[:100_000]
+                        entry["body_preview"] = body[:500]
                 except Exception:
                     pass
             net_log.append(entry)
@@ -910,50 +1027,19 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
     except Exception:
         pass
 
-    # Diagnostic: screenshot after initial load
+    # Diagnostic: screenshot + page text after initial load
     _save_diagnostic(page, "01_after_load")
-
-    # Save network log to diagnose what the SPA is doing
-    _save_network_log(net_log)
-
-    # --- First pass: check if any XHR response already contains calendar data ---
-    # This works when the stealth settings successfully bypass bot detection and the
-    # React app loads its availability data via XHR before we even try DOM scraping.
-    _api_data = _find_calendar_data_in_log(net_log)
-    if _api_data is not None:
-        print(f"[historia] XHR calendar data found — trying API parse before DOM scrape",
-              file=_sys.stderr)
-        _api_blocked = _parse_api_blocked_dates(_api_data, weekday, tour.get("nights", 4), today)
-        if _api_blocked:
-            print(f"[historia] XHR parse found {len(_api_blocked)} blocked dates", file=_sys.stderr)
-            return _api_blocked
-        print(f"[historia] XHR parse found 0 dates — continuing to DOM scrape", file=_sys.stderr)
-
-    # Diagnostic: dump what we see
     try:
         body_text = page.inner_text("body")
-        preview = body_text[:500].replace("\n", " | ")
+        preview = body_text[:300].replace("\n", " | ")
         print(f"[historia] page text after load: {preview}", file=_sys.stderr)
         print(f"[historia] current URL: {page.url}", file=_sys.stderr)
     except Exception as exc:
         print(f"[historia] could not read page text: {exc}", file=_sys.stderr)
 
-    # TravelClick may land on Step 1 (Guests & Rooms) instead of the calendar.
-    # Navigate to the dates step by clicking the "DATES" tab or the
-    # "UPDATE GUESTS & ROOMS" button, then wait for the calendar to appear.
+    # TravelClick always lands on GUEST_AND_ROOMS. Submit the guest form (click
+    # "FIND MY ROOM" / "SEARCH" CTA) to reach the calendar/dates step.
     _navigate_to_dates_step(page)
-
-    # Diagnostic: screenshot after navigation attempt
-    _save_diagnostic(page, "02_after_dates_click")
-
-    # Second XHR pass — the app may have loaded calendar data after navigation
-    _api_data2 = _find_calendar_data_in_log(net_log)
-    if _api_data2 is not None:
-        _api_blocked2 = _parse_api_blocked_dates(_api_data2, weekday, tour.get("nights", 4), today)
-        if _api_blocked2:
-            print(f"[historia] XHR second pass found {len(_api_blocked2)} blocked dates",
-                  file=_sys.stderr)
-            return _api_blocked2
 
     # Wait for the calendar grid to appear — look for any visible month name
     _month_re = _re.compile(
@@ -961,17 +1047,48 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
         r"July|August|September|October|November|December)\s+20\d\d"
     )
     try:
-        page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=15000)
+        page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=20000)
+        print("[historia] calendar grid appeared", file=_sys.stderr)
     except Exception:
-        # Retry navigation once — the page may have been slow to render Step 1
-        print("[historia] month header not found after first navigation attempt, retrying",
+        # Retry once — the first CTA click may have been missed
+        print("[historia] month header not found after first navigation, retrying",
               file=_sys.stderr)
         _navigate_to_dates_step(page)
         try:
-            page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=15000)
+            page.locator("*").filter(has_text=_month_re).first.wait_for(timeout=20000)
         except Exception:
-            print("[historia] WARNING: calendar month header still not visible after retry",
+            print("[historia] WARNING: calendar grid still not visible after retry",
                   file=_sys.stderr)
+
+    # Additional settle time for React to finish rendering date states
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    try:
+        page.wait_for_timeout(2000)
+    except Exception:
+        pass
+
+    # Diagnostic: screenshot after navigation attempt
+    _save_diagnostic(page, "02_after_dates_click")
+
+    # XHR pass after navigation — TravelClick loads calendar data via XHR when
+    # the DATES step renders. Capture ALL XHR bodies (net_log is live-updated).
+    _save_network_log(net_log)
+    for _entry in net_log:
+        _body = _entry.get("body", "")
+        if not _body or "travelclick.com" not in _entry.get("url", "").lower():
+            continue
+        try:
+            _d = _json.loads(_body)
+        except Exception:
+            continue
+        _cal_blocked = _parse_api_blocked_dates(_d, weekday, tour.get("nights", 4), today)
+        if _cal_blocked:
+            print(f"[historia] XHR post-nav found {len(_cal_blocked)} blocked dates "
+                  f"from {_entry['url'][:80]}", file=_sys.stderr)
+            return _cal_blocked
 
     # Additional settle time for React to finish rendering
     try:
@@ -1020,8 +1137,9 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
             continue
         months_seen.update(months)
 
-        # Find all "Check-out only" cells on this view that match our departure weekday
+        # Find blocked departure dates: "Check-out only" label OR disabled/unavailable cell
         blocked_on_this_view = _find_checkout_only_dates(page, months, weekday)
+        blocked_on_this_view += _find_disabled_dates(page, months, weekday)
         for dep_date in blocked_on_this_view:
             if dep_date not in closed:
                 closed.append(dep_date)
