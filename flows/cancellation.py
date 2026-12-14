@@ -278,12 +278,17 @@ def render_transport_cancellation_bulk_flow(client):
     # button used to stay enabled through that whole window, so clicking "Apply" while the table
     # had unsaved edits pushed the OLD policy to every selected live Transport while the screen
     # displayed the new, not-yet-saved numbers right above it. Disabled until the table is saved.
+    ctb_has_immediate = any(t.get("days") == 0 for t in (st.session_state.ctb_new_tiers or []))
+    if ctb_has_immediate:
+        st.error("🚫 The policy contains an **Immediate** tier (0 days). Travel Compositor's API "
+                 "does not currently accept this via API — it must be set **manually inside TC**. "
+                 "Remove the Immediate row from the table above before applying.")
     ctb_table_being_edited = bool(st.session_state.get("_editing_table_ctb_new_policy"))
     if ctb_table_being_edited:
         st.error("🚫 The New Policy table above has unsaved edits — click its own Save button "
                  "first, or this button would apply the OLD numbers while the screen shows new ones.")
     if st.button(f"🚀 Update {len(selected_ids)} Transport(s)", key="ctb_confirm", type="primary",
-                 disabled=ctb_table_being_edited):
+                 disabled=ctb_table_being_edited or ctb_has_immediate):
         to_apply = [proposals_by_id[pid] for pid in selected_ids]
         with st.spinner("Updating..."):
             results = cancellation_bulk_transport.apply_proposals(client, supplier_id, to_apply)
@@ -535,12 +540,17 @@ def render_generic_cancellation_bulk_flow(client, product_type):
                   "each one's Voucher remarks")
     st.warning(f"⚠️ This will PUT (update) {len(selected_ids)} {product_type}(s) — {field_note}. "
               f"Everything else on each record is left exactly as it is.")
+    cb_has_immediate = any(t.get("days") == 0 for t in (st.session_state.cb_new_tiers or []))
+    if cb_has_immediate:
+        st.error("🚫 The policy contains an **Immediate** tier (0 days). Travel Compositor's API "
+                 "does not currently accept this via API — it must be set **manually inside TC**. "
+                 "Remove the Immediate row from the table above before applying.")
     cb_table_being_edited = bool(st.session_state.get("_editing_table_cb_new_policy"))
     if cb_table_being_edited:
         st.error("🚫 The New Policy table above has unsaved edits — click its own Save button "
                  "first, or this button would apply the OLD numbers while the screen shows new ones.")
     if st.button(f"🚀 Update {len(selected_ids)} {product_type}(s)", key="cb_confirm", type="primary",
-                 disabled=cb_table_being_edited):
+                 disabled=cb_table_being_edited or cb_has_immediate):
         to_apply = [proposals_by_id[pid] for pid in selected_ids]
         with st.spinner("Updating..."):
             results = cancellation_bulk.apply_proposals(client, supplier_id, product_type, to_apply)
