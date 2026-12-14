@@ -204,10 +204,11 @@ def render_price_refresh_flow(client, preselected_kind=None):
             st.session_state[_cached_routes_key] = _pre_routes
             st.rerun()
 
-    # Clear stale city selections from a different supplier/kind
+    # Clear stale city/type selections from a different supplier/kind
     for _old_key in [k for k in st.session_state if k.startswith("pr_preloaded_routes_")
                      and k != _cached_routes_key]:
         del st.session_state[_old_key]
+        st.session_state.pop("_pr_type_selection", None)
     _preloaded = st.session_state.get(_cached_routes_key)
     name_filter = ""
     if _preloaded:
@@ -239,8 +240,28 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 st.session_state["_pr_city_selection"] = _selected
             else:
                 st.session_state.pop("_pr_city_selection", None)
+        # Transport type filter — only shown for Transport (Transfer has no transportType field)
+        if kind == price_refresh.KIND_TRANSPORT:
+            _all_types = sorted({
+                (r.get("transport_type") or "OTHER").upper().strip() or "OTHER"
+                for r in _preloaded
+            })
+            if len(_all_types) > 1:
+                _TYPE_LABELS = {"BOAT": "🚢 Boat", "BUS": "🚌 Bus", "CAR": "🚗 Car",
+                                "COMBINED": "🔀 Combined", "TRAIN": "🚆 Train",
+                                "VAN": "🚐 Van", "OTHER": "❓ Other"}
+                _type_opts = [_TYPE_LABELS.get(t, t) for t in _all_types]
+                _type_sel = st.multiselect(
+                    "Filter by transport type",
+                    _type_opts, default=_type_opts, key="pr_type_filter",
+                    help="Deselect types to skip them — e.g. select only Boat when the rate sheet covers ferries only.")
+                # Map labels back to raw type strings
+                _LABEL_TO_TYPE = {v: k for k, v in _TYPE_LABELS.items()}
+                st.session_state["_pr_type_selection"] = [_LABEL_TO_TYPE.get(l, l) for l in _type_sel]
+            else:
+                st.session_state.pop("_pr_type_selection", None)
         st.caption(f"ℹ️ {len(_preloaded)} route(s) loaded from this supplier. "
-                   f"Select cities above to narrow down, or leave empty to check all.")
+                   f"Select cities/types above to narrow down, or leave defaults to check all.")
 
     def _pr_read_and_build(routes, raw_text, fts_csv_tmp_paths, hint, scope, base_bracket=None):
         """Read the document for these already-loaded routes and put the proposals on screen.
@@ -384,8 +405,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                            f"**Create & Update Products → {kind}** first; this flow only updates "
                            f"what already exists.")
             else:
-                # Filter routes by selected cities so the AI doesn't overflow on
-                # suppliers with 200+ routes.
+                # Filter routes by selected cities and/or transport types.
                 filtered = routes
                 _city_sel = st.session_state.get("_pr_city_selection")
                 if _city_sel:
@@ -399,6 +419,17 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     else:
                         st.warning(f"No routes match the selected cities — "
                                    f"checking all {_before} route(s) instead.")
+                        filtered = routes
+                _type_sel = st.session_state.get("_pr_type_selection")
+                if _type_sel is not None:
+                    _before_t = len(filtered)
+                    filtered = [r for r in filtered
+                                if (r.get("transport_type") or "OTHER").upper().strip() in _type_sel]
+                    if filtered:
+                        st.info(f"🚗 Transport type filter: **{len(filtered)}** of {_before_t} "
+                                f"route(s) ({', '.join(_type_sel)})")
+                    else:
+                        st.warning("No routes match the selected transport type(s) — checking all instead.")
                         filtered = routes
                 # When reading from an FTS matrix (CSV or consolidated xlsx), force
                 # Sedan (1-3 pax) as the base bracket — confirmed pricing rule.
