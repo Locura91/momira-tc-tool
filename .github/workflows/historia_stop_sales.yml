@@ -1,0 +1,35 @@
+name: Historia Stop Sales Reader
+
+# Runs daily on GitHub-hosted runners (not the Hetzner server) because
+# api.travelclick.com blocks Hetzner datacenter IPs via Akamai.
+# GitHub runner IPs are residential-adjacent and are not blocked.
+on:
+  schedule:
+    - cron: '28 5 * * *'   # ~06:28 Berlin winter / 07:28 summer (avoids :00/:30 traffic peaks)
+  workflow_dispatch:        # allow manual trigger from GitHub UI
+
+jobs:
+  read-historia:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Playwright Chromium
+        run: playwright install chromium --with-deps
+
+      - name: Write .env with TC credentials
+        run: |
+          echo "TRAVELC_USERNAME=${{ secrets.TRAVELC_USERNAME }}" >> .env
+          echo "TRAVELC_PASSWORD=${{ secrets.TRAVELC_PASSWORD }}" >> .env
+          echo "TRAVELC_MICROSITE_ID=momiratravel" >> .env
+
+      - name: Run Historia stop sales reader
+        run: python run_historia_stop_sales.py --apply
