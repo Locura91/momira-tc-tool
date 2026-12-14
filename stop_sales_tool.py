@@ -471,26 +471,20 @@ def _render_eh_run_now(client) -> None:
         bar = st.progress(0, text="Starting browser…")
         readings: list = []
         try:
-            import eh_availability as _eh_av
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
-                browser, context, page = _eh_av.launch_stealth_browser(pw)
-                try:
-                    for i, tour_cfg in enumerate(tours):
-                        bar.progress(i / len(tours),
-                                     text=f"Reading {tour_cfg['tour_code']} ({i + 1}/{len(tours)})…")
-                        try:
-                            reading = run_eh_stop_sales.check_tour(page, tour_cfg, today)
-                        except Exception as exc:
-                            reading = {"tour_code": tour_cfg["tour_code"], "error": str(exc),
-                                       "new_ranges": [], "now_open_again": []}
-                        readings.append(reading)
-                finally:
+                browser = pw.chromium.launch(headless=True)
+                page = browser.new_page()
+                for i, tour_cfg in enumerate(tours):
+                    bar.progress(i / len(tours),
+                                 text=f"Reading {tour_cfg['tour_code']} ({i + 1}/{len(tours)})…")
                     try:
-                        context.close()
-                    except Exception:
-                        pass
-                    browser.close()
+                        reading = run_eh_stop_sales.check_tour(page, tour_cfg, today)
+                    except Exception as exc:
+                        reading = {"tour_code": tour_cfg["tour_code"], "error": str(exc),
+                                   "new_ranges": [], "now_open_again": []}
+                    readings.append(reading)
+                browser.close()
         except Exception as exc:
             st.error(f"Browser error: {exc}")
             return
