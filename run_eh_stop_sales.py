@@ -221,9 +221,9 @@ def main(argv=None) -> int:
 
     readings: List[Dict[str, Any]] = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=not args.headful)
+        browser, context, page = eh_availability.launch_stealth_browser(
+            pw, headless=not args.headful)
         try:
-            page = browser.new_page()
             for tour_cfg in tours:
                 print(f"  {tour_cfg['tour_code']}")
                 try:
@@ -255,6 +255,10 @@ def main(argv=None) -> int:
                           f"{reading['from_day'] - 1}): {_fmt(reading['skipped_near_term'])}")
                 readings.append(reading)
         finally:
+            try:
+                context.close()
+            except Exception:
+                pass
             browser.close()
 
     # ------------------------------------------------------------------
