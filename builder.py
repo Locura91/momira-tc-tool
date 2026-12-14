@@ -949,10 +949,7 @@ def existing_cancellation_at_least_as_strict(current_ranges, new_ranges):
     return True
 
 
-_DEFAULT_CANCELLATION_VOUCHER_TEXT = (
-    "Free cancellation up to 30 days before arrival. Cancellation fees apply "
-    "within 30 days of arrival or for no-shows."
-)
+_DEFAULT_CANCELLATION_VOUCHER_TEXT = ""  # Cancellation terms go in TC's structured fields, not remarks.
 
 
 def _cancellation_voucher_text(cancellation_policy_text, cancellation_tiers, default_text=_DEFAULT_CANCELLATION_VOUCHER_TEXT):
