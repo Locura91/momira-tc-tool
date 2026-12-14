@@ -2,14 +2,22 @@ name: Historia Stop Sales Reader
 
 # Runs daily on GitHub-hosted runners (not the Hetzner server) because
 # api.travelclick.com blocks Hetzner datacenter IPs via Akamai.
-# GitHub runner IPs are residential-adjacent and are not blocked.
+# GitHub runner IPs are not blocked by Akamai.
+#
+# SPLIT APPROACH (no extra secrets needed):
+#   Step 1 — READ: runs on GitHub runner (bypasses Akamai IP block),
+#             finds blocked Historia departure dates, saves result as base64 JSON.
+#   Step 2 — WRITE: SSHes into Hetzner server, passes the JSON via env var,
+#             and applies them to TC using the credentials already in .env there.
+#
+# Required secrets (already in GitHub): DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY
 on:
   schedule:
-    - cron: '28 5 * * *'   # ~06:28 Berlin winter / 07:28 summer (avoids :00/:30 traffic peaks)
+    - cron: '28 5 * * *'   # ~06:28 Berlin winter / 07:28 summer
   workflow_dispatch:        # allow manual trigger from GitHub UI
 
 jobs:
-  read-historia:
+  read-and-apply:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,11 +33,43 @@ jobs:
       - name: Install Playwright Chromium
         run: playwright install chromium --with-deps
 
-      - name: Write .env with TC credentials
+      - name: Read Historia calendar on GitHub runner
         run: |
-          echo "TRAVELC_USERNAME=${{ secrets.TRAVELC_USERNAME }}" >> .env
-          echo "TRAVELC_PASSWORD=${{ secrets.TRAVELC_PASSWORD }}" >> .env
-          echo "TRAVELC_MICROSITE_ID=momiratravel" >> .env
+          python run_historia_stop_sales.py \
+            --save-ranges /tmp/historia_ranges.json \
+            2>&1 | tee historia_read.log
+          echo "--- ranges JSON ---"
+          cat /tmp/historia_ranges.json
 
-      - name: Run Historia stop sales reader
-        run: python run_historia_stop_sales.py --apply
+      - name: Encode ranges for SSH transfer
+        id: encode
+        run: |
+          RANGES_B64=$(base64 -w0 /tmp/historia_ranges.json)
+          echo "ranges_b64=$RANGES_B64" >> $GITHUB_OUTPUT
+
+      - name: Apply blocked dates via Hetzner server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          HISTORIA_RANGES_B64: ${{ steps.encode.outputs.ranges_b64 }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: HISTORIA_RANGES_B64
+          script: |
+            set -e
+            RANGES_FILE=$(mktemp /tmp/historia_ranges_XXXXXX.json)
+            echo "$HISTORIA_RANGES_B64" | base64 -d > "$RANGES_FILE"
+            echo "Ranges file: $RANGES_FILE"
+            cat "$RANGES_FILE"
+
+            cd /opt/momira-tc-tool
+            git pull --ff-only 2>&1 || true
+
+            /opt/momira-env/bin/python run_historia_stop_sales.py \
+              --apply-ranges "$RANGES_FILE" \
+              --apply \
+              2>&1 | tee -a /var/log/momira-historia-stop-sales.log
+
+            rm -f "$RANGES_FILE"
+            echo "Historia stop sales apply done: $(date)"

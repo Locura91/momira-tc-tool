@@ -145,6 +145,11 @@ def main(argv=None) -> int:
     ap.add_argument("--headful", action="store_true", help="show the browser window")
     ap.add_argument("--today", default=None,
                     help="override today's date (YYYY-MM-DD), for testing the window")
+    # GitHub Actions split-mode: read on runner, apply on Hetzner via SSH
+    ap.add_argument("--save-ranges", metavar="FILE",
+                    help="read calendar, save ranges as JSON to FILE, do not apply")
+    ap.add_argument("--apply-ranges", metavar="FILE",
+                    help="skip browser, load ranges from JSON FILE and apply to TC")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -160,9 +165,66 @@ def main(argv=None) -> int:
     dry_run = not args.apply
 
     import historia_availability as ha
+
+    # ------------------------------------------------------------------
+    # Mode: --apply-ranges FILE  (Hetzner side: skip browser, apply JSON)
+    # ------------------------------------------------------------------
+    if args.apply_ranges:
+        with open(args.apply_ranges, "r", encoding="utf-8") as fh:
+            readings = json.load(fh)
+        print(f"Historia Nile Cruise stop-sale applicator  [{TOOL_VERSION}]")
+        print(f"  ranges file: {args.apply_ranges}  ({len(readings)} tour(s))")
+        print(f"  mode:  {'DRY RUN' if dry_run else 'APPLY — writing to Travel Compositor'}")
+        print()
+        if not dry_run:
+            from api_client import TravelCompositorAPI
+            client = TravelCompositorAPI()
+        else:
+            client = None
+        all_ok = True
+        for reading in readings:
+            tour_code = reading.get("tour_code", "?")
+            if "error" in reading:
+                print(f"  {tour_code}: SKIPPED (read error from runner: {reading['error']})")
+                all_ok = False
+                continue
+            ranges = reading.get("ranges") or []
+            if not ranges:
+                print(f"  {tour_code}: no stop sales in window — nothing to write")
+                continue
+            tour_cfg_match = next((t for t in cfg["tours"] if t["tour_code"] == tour_code), None)
+            if tour_cfg_match is None:
+                print(f"  {tour_code}: not in config — skipped")
+                continue
+            results = apply_tour(client, supplier_id, tour_cfg_match, ranges, dry_run)
+            for r in results:
+                status = r.get("status", "?")
+                code = r.get("code", "?")
+                if status in ("ok", "would-add"):
+                    changed = r.get("changed") or ranges
+                    print(f"  {tour_code}/{code}: {status} — {_fmt(changed)}")
+                elif status == "unchanged":
+                    print(f"  {tour_code}/{code}: already up to date")
+                else:
+                    detail = r.get("detail") or r.get("error") or "(no detail)"
+                    print(f"  {tour_code}/{code}: FAILED — {detail}")
+                    all_ok = False
+        print()
+        if dry_run:
+            print("Dry run complete. No changes were written. Pass --apply to write.")
+        else:
+            print(f"Done. {'All ok.' if all_ok else 'Some tours had errors — see above.'}")
+        return 0 if all_ok else 1
+
+    # ------------------------------------------------------------------
+    # Normal mode: browser reading
+    # ------------------------------------------------------------------
     print(f"Historia Nile Cruise stop-sale check  [{TOOL_VERSION}]")
     print(f"  today: {today}   scan window: day {ha.SCAN_FROM_DAY}..{ha.SCAN_TO_DAY}")
-    print(f"  mode:  {'DRY RUN — nothing will be written' if dry_run else 'APPLY — will write to Travel Compositor'}")
+    if args.save_ranges:
+        print(f"  mode:  SAVE RANGES → {args.save_ranges}  (no TC write)")
+    else:
+        print(f"  mode:  {'DRY RUN — nothing will be written' if dry_run else 'APPLY — will write to Travel Compositor'}")
     print()
 
     try:
@@ -175,7 +237,7 @@ def main(argv=None) -> int:
             f"    python -m playwright install chromium\n"
             f"Interpreter: {sys.executable}")
 
-    if dry_run:
+    if dry_run or args.save_ranges:
         client = None
     else:
         from api_client import TravelCompositorAPI
@@ -210,6 +272,15 @@ def main(argv=None) -> int:
             except Exception:
                 pass
             browser.close()
+
+    # ------------------------------------------------------------------
+    # Mode: --save-ranges FILE  (GitHub runner side: write JSON and exit)
+    # ------------------------------------------------------------------
+    if args.save_ranges:
+        with open(args.save_ranges, "w", encoding="utf-8") as fh:
+            json.dump(readings, fh, indent=2, default=str)
+        print(f"\nRanges saved to {args.save_ranges}. No TC changes made.")
+        return 0
 
     # Apply / report
     print()
