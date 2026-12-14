@@ -884,9 +884,15 @@ def _cancellation_ranges_from_tiers(tiers):
     # Full-refund (100%) tiers with days < 30 are pushed up to day 30 (no full
     # refund within 30 days). Partial-refund tiers below 30 are kept as stated.
     # Tiers at day 30 or above are kept as stated.
+    # Exception: days=0 (Immediate) is always kept as-is — it means "fee applies
+    # from the moment of booking" and must never be floored to day 30, which would
+    # create a duplicate day-30 entry and cause a TC "conflicting cancellation
+    # policies" error.
     merged_by_day = {}
     for days, refund_pct in cleaned:
-        if days < _MIN_FULL_REFUND_NOTICE_DAYS and refund_pct >= 100.0:
+        if days == 0:
+            effective_days = 0
+        elif days < _MIN_FULL_REFUND_NOTICE_DAYS and refund_pct >= 100.0:
             effective_days = _MIN_FULL_REFUND_NOTICE_DAYS
         else:
             effective_days = days
