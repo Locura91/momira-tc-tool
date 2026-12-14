@@ -1156,11 +1156,13 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
 
 def stop_sales_for_tour(page, tour: Dict[str, Any],
                          today: Optional[_dt.date] = None,
-                         prefer_api: bool = True) -> Dict[str, Any]:
+                         prefer_api: bool = False) -> Dict[str, Any]:
     """Full reading for one tour: what to write and what was seen but deliberately skipped.
 
-    When prefer_api=True (default), tries the direct HTTP API first. Falls back to the
-    browser-based approach only if the API returns no data."""
+    prefer_api is disabled by default: the avail-booking-mask endpoint returns booking
+    form state, not calendar data, so the API path always finds 0 dates and wastes ~5s.
+    Browser-based reading is the only working approach from datacenter IPs (when not
+    blocked by Akamai)."""
     today = today or _dt.date.today()
     from_day = int(tour.get("release_days") or RELEASE_DAYS) + 1
     method = "browser"
