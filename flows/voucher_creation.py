@@ -570,7 +570,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
     hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
-    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
+    reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -617,7 +617,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     if d.get("description"):
         desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
     hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
-    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
+    reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -678,7 +678,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
             incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
 
     hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
-    reseller_logo_uri = _dertour_logo_data_uri() if _is_dertour_reseller(d.get("reseller", "")) else ""
+    reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
     return _wrap_voucher(
         logo_uri=logo_uri,
@@ -1078,6 +1078,12 @@ def render_voucher_creation_flow(client):
         default_reseller = "DER Touristik Deutschland GmbH"
     reseller = st.text_input("Reseller", value=default_reseller, key="v_reseller",
                               help="Travel agency / reseller if applicable")
+    include_reseller_logo = st.checkbox(
+        "Include DerTour logo on voucher",
+        value=False,
+        key="v_include_reseller_logo",
+        help="Off by default — tick to add the DerTour logo next to the Momira logo in the voucher header.",
+    )
 
     # Pre-fill from supplier data if fetched
     sup_data = st.session_state.get("voucher_supplier_data") or {}
@@ -1124,6 +1130,7 @@ def render_voucher_creation_flow(client):
         "pax_count": pax_count,
         "contact_name": contact_name,
         "reseller": reseller,
+        "include_reseller_logo": include_reseller_logo,
         "supplier": supplier,
         "supplier_ref": supplier_ref,
         "emergency_phone": emergency_phone,
