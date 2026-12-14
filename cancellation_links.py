@@ -219,7 +219,7 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
     _DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
 
     def _days_to_str(days):
-        return "Immediate" if int(days) == 0 else str(int(days))
+        return "Immediate" if int(days) >= 365 else str(int(days))
 
     def _tier_table(tiers):
         rows = [{_DAYS_COL: _days_to_str(t.get("days", 0)),
@@ -233,7 +233,7 @@ def render_cancellation_link_editor(supplier_id: str, product_type: str, key_suf
             days_val = row.get(_DAYS_COL)
             if days_val is None or (isinstance(days_val, float) and pd.isna(days_val)):
                 continue
-            days = 0 if str(days_val).strip().lower() == "immediate" else _safe_int(days_val, fallback=None)
+            days = 365 if str(days_val).strip().lower() == "immediate" else _safe_int(days_val, fallback=None)
             if days is None:
                 continue
             refund_pct = max(0.0, min(100.0, _safe_float(row.get(_REFUND_COL), fallback=100.0)))

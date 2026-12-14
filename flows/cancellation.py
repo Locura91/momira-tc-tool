@@ -157,12 +157,12 @@ def render_transport_cancellation_bulk_flow(client):
     _DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
 
     def _days_to_str(days):
-        return "Immediate" if int(days) == 0 else str(int(days))
+        return "Immediate" if int(days) >= 365 else str(int(days))
 
     def _str_to_days(val):
         if val is None or (isinstance(val, float) and pd.isna(val)):
             return None
-        return 0 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
+        return 365 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
 
     def _ctb_tier_table(tiers):
         table_rows = [{_DAYS_COL: _days_to_str(t.get("days", 0)),
@@ -197,7 +197,7 @@ def render_transport_cancellation_bulk_flow(client):
         if not tiers:
             return "(system default — 30 days, 100% refund)"
         def _fmt_tier(t):
-            label = "Immediate" if t["days"] == 0 else f"{t['days']}+ days"
+            label = "Immediate" if t["days"] >= 365 else f"{t['days']}+ days"
             return f"{label}: {100.0 - t['fee_percentage']:.0f}% refund"
         return "; ".join(_fmt_tier(t) for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
 
@@ -278,22 +278,12 @@ def render_transport_cancellation_bulk_flow(client):
     # button used to stay enabled through that whole window, so clicking "Apply" while the table
     # had unsaved edits pushed the OLD policy to every selected live Transport while the screen
     # displayed the new, not-yet-saved numbers right above it. Disabled until the table is saved.
-    ctb_has_immediate = any(t.get("days") == 0 for t in (st.session_state.ctb_new_tiers or []))
-    ctb_immediate_override = False
-    if ctb_has_immediate:
-        st.warning("⚠️ **Immediate tier (0 days) + a day-based tier** may cause TC to return "
-                   "'conflicting cancellation policies'. This happens because TC sees the two rules "
-                   "as overlapping. **Alternative**: express 'always 25% fee + full refund with 30 "
-                   "days' notice' as a single row — days=30, 75% refund — instead of a separate "
-                   "Immediate row. If you want to try sending Immediate anyway, tick the box below.")
-        ctb_immediate_override = st.checkbox("Try applying with Immediate tier anyway (may fail in TC)",
-                                             key="ctb_immediate_override")
     ctb_table_being_edited = bool(st.session_state.get("_editing_table_ctb_new_policy"))
     if ctb_table_being_edited:
         st.error("🚫 The New Policy table above has unsaved edits — click its own Save button "
                  "first, or this button would apply the OLD numbers while the screen shows new ones.")
     if st.button(f"🚀 Update {len(selected_ids)} Transport(s)", key="ctb_confirm", type="primary",
-                 disabled=ctb_table_being_edited or (ctb_has_immediate and not ctb_immediate_override)):
+                 disabled=ctb_table_being_edited):
         to_apply = [proposals_by_id[pid] for pid in selected_ids]
         with st.spinner("Updating..."):
             results = cancellation_bulk_transport.apply_proposals(client, supplier_id, to_apply)
@@ -416,12 +406,12 @@ def render_generic_cancellation_bulk_flow(client, product_type):
     _CB_DAYS_OPTIONS = ["Immediate"] + [str(i) for i in range(1, 121)]
 
     def _cb_days_to_str(days):
-        return "Immediate" if int(days) == 0 else str(int(days))
+        return "Immediate" if int(days) >= 365 else str(int(days))
 
     def _cb_str_to_days(val):
         if val is None or (isinstance(val, float) and pd.isna(val)):
             return None
-        return 0 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
+        return 365 if str(val).strip().lower() == "immediate" else _safe_int(val, fallback=None)
 
     def _cb_tier_table(tiers):
         table_rows = [{_CB_DAYS_COL: _cb_days_to_str(t.get("days", 0)),
@@ -456,7 +446,7 @@ def render_generic_cancellation_bulk_flow(client, product_type):
         if not tiers:
             return "(system default — 30 days, 100% refund)"
         def _fmt_tier(t):
-            label = "Immediate" if t["days"] == 0 else f"{t['days']}+ days"
+            label = "Immediate" if t["days"] >= 365 else f"{t['days']}+ days"
             return f"{label}: {100.0 - t['fee_percentage']:.0f}% refund"
         return "; ".join(_fmt_tier(t) for t in sorted(tiers, key=lambda t: t["days"], reverse=True))
 
@@ -545,17 +535,12 @@ def render_generic_cancellation_bulk_flow(client, product_type):
                   "each one's Voucher remarks")
     st.warning(f"⚠️ This will PUT (update) {len(selected_ids)} {product_type}(s) — {field_note}. "
               f"Everything else on each record is left exactly as it is.")
-    cb_has_immediate = any(t.get("days") == 0 for t in (st.session_state.cb_new_tiers or []))
-    if cb_has_immediate:
-        st.error("🚫 The policy contains an **Immediate** tier (0 days). Travel Compositor's API "
-                 "does not currently accept this via API — it must be set **manually inside TC**. "
-                 "Remove the Immediate row from the table above before applying.")
     cb_table_being_edited = bool(st.session_state.get("_editing_table_cb_new_policy"))
     if cb_table_being_edited:
         st.error("🚫 The New Policy table above has unsaved edits — click its own Save button "
                  "first, or this button would apply the OLD numbers while the screen shows new ones.")
     if st.button(f"🚀 Update {len(selected_ids)} {product_type}(s)", key="cb_confirm", type="primary",
-                 disabled=cb_table_being_edited or cb_has_immediate):
+                 disabled=cb_table_being_edited):
         to_apply = [proposals_by_id[pid] for pid in selected_ids]
         with st.spinner("Updating..."):
             results = cancellation_bulk.apply_proposals(client, supplier_id, product_type, to_apply)
