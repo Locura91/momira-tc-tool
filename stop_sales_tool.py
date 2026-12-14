@@ -497,15 +497,18 @@ def _render_eh_run_now(client) -> None:
                 plans.append({"tour_code": reading["tour_code"], "error": reading["error"],
                                "modality_results": []})
                 continue
-            new_ranges = reading.get("new_ranges") or []
+            # check_tour returns "ranges" (from eh_availability), not "new_ranges"
+            new_ranges = reading.get("ranges") or []
+            skipped_near = reading.get("skipped_near_term") or []
             if not new_ranges:
                 plans.append({"tour_code": reading["tour_code"], "new_ranges": [],
-                               "modality_results": []})
+                               "skipped_near_term": skipped_near, "modality_results": []})
                 continue
             mod_results = run_eh_stop_sales.apply_tour(
                 client, supplier_id, tour_cfg, new_ranges, dry_run=True
             )
             plans.append({"tour_code": reading["tour_code"], "new_ranges": new_ranges,
+                           "skipped_near_term": skipped_near,
                            "modality_results": mod_results, "reading": reading})
 
         bar.empty()
@@ -524,9 +527,16 @@ def _render_eh_run_now(client) -> None:
             st.error(f"**{tour_code}** — error: {plan['error']}")
             continue
         new_ranges = plan.get("new_ranges") or []
+        skipped_near = plan.get("skipped_near_term") or []
         mod_results = plan.get("modality_results") or []
         if not new_ranges:
-            st.warning(f"**{tour_code}** — reader found 0 blocked dates on the calendar")
+            msg = f"**{tour_code}** — reader found 0 blocked dates on the calendar"
+            if skipped_near:
+                def _fmt_r(rs): return ", ".join(
+                    r["start"] if r["start"] == r["end"] else f"{r['start']}..{r['end']}"
+                    for r in rs)
+                msg += f" *(skipped {len(skipped_near)} range(s) inside release window: {_fmt_r(skipped_near)})*"
+            st.warning(msg)
             try:
                 import historia_availability as _ha
                 import os as _os
