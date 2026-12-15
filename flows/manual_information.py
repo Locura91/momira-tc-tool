@@ -323,12 +323,9 @@ def render_manual_information_flow(client):
             c1, c2 = st.columns(2)
             with c1:
                 item_data["price"] = st.number_input("Price", min_value=0.0, step=1.0, key="mi_s_svc_price")
-                item_data["currency"] = st.text_input("Currency (optional - defaults to the transfer's own)",
-                                                       key="mi_s_svc_currency", placeholder="EUR")
             with c2:
                 item_data["max_quantity"] = st.number_input("Maximum quantity", min_value=1, step=1,
                                                              value=1, key="mi_s_svc_max")
-                item_data["on_request"] = st.checkbox("On request", value=False, key="mi_s_svc_on_request")
 
         codes = None
         if bulk_notes.needs_manual_codes(product_type):
