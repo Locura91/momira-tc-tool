@@ -757,9 +757,25 @@ def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
     described = []
     for local_i, route in enumerate(routes):
         dep, arr = route_places(route)
-        brackets = ", ".join(
-            f"{o.get('min_pax')}-{o.get('max_pax')} pax ({o.get('name') or o.get('code') or '?'})"
-            for o in route["options"]) or "no brackets recorded"
+        if route.get("kind") == KIND_TRANSFER:
+            # Transfers have one bracket per occupancy (occ1, occ2, …, occ9) which are just
+            # individual seat counts, not meaningful modalities. Listing them all confuses the
+            # AI into thinking they are product variants it must match individually. Show only
+            # the overall pax range so the AI focuses on matching the route name and reporting
+            # the document's own price tiers.
+            opts = route["options"]
+            non_default = [o for o in opts if o.get("code") != DEFAULT_BRACKET_CODE]
+            if non_default:
+                lo = min(o.get("min_pax", 1) for o in non_default)
+                hi = max(o.get("max_pax", 1) for o in non_default)
+                brackets = f"{lo}-{hi} pax (per-occupancy pricing)"
+            else:
+                d = next((o for o in opts if o.get("code") == DEFAULT_BRACKET_CODE), None)
+                brackets = (f"{d['min_pax']}-{d['max_pax']} pax" if d else "no brackets recorded")
+        else:
+            brackets = ", ".join(
+                f"{o.get('min_pax')}-{o.get('max_pax')} pax ({o.get('name') or o.get('code') or '?'})"
+                for o in route["options"]) or "no brackets recorded"
         described.append(
             f"{local_i}. {dep} to {arr} | class: {route.get('name') or '(unnamed)'} | "
             f"brackets: {brackets} | currency now: {route.get('currency') or '?'} | "
