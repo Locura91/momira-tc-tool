@@ -2054,30 +2054,22 @@ def build_proposals(routes: List[Dict[str, Any]],
             else:
                 status = "unchanged"
 
+        _all_new_zero = (changes and all(
+            abs(c.get("new") or 0) < 0.005
+            and abs(c.get("child_new") or 0) < 0.005
+            and abs(c.get("infant_new") or 0) < 0.005
+            for c in changes))
+        if _all_new_zero:
+            status = "blocked_all_zero"
+
         proposals.append({
             "index": i, "route": route, "finding": finding, "changes": changes,
             "unchanged": unchanged, "missing": missing, "status": status,
             "currency_changed": currency_changed,
             "unreadable_options": unreadable,
-            # CONFIRMED REAL RULE (product owner, 2026-09-11) - see flat_price_modalities' own
-            # docstring. Computed regardless of status: a route can be flagged whether this round
-            # is proposing changes to it or not, since the concern is about the CURRENT read, not
-            # this document.
             "flat_price_codes": flat_price_modalities(route),
-            # CONFIRMED REAL REQUEST (product owner, 2026-09-11) - see
-            # supplement_calculation_examples' own docstring. Computed from the SAME changes list
-            # shown on screen, so the example always matches what's actually about to be applied,
-            # even after a hand-edit to a "new price" field re-runs this.
             "supplement_examples": supplement_calculation_examples(route, changes),
-            # CONFIRMED ABSOLUTE RULE (product owner, 2026-09-11) - see the zero-supplement block
-            # above. Non-empty means this route CANNOT be published until resolved (a wrong read,
-            # a wrong base designation, or a clarification typed into the AI text field), however
-            # many valid changes it also contains.
             "zero_supplement_errors": zero_supplement_errors,
-            # Only genuine changes are pre-ticked, and never a route that's blocked for any
-            # reason - an accept-all button must not sweep up a route the document never
-            # mentioned, one we couldn't fully read, one with no base designation, or one with a
-            # zero-supplement error.
             "accepted": status == "changed",
         })
     return proposals
@@ -2156,6 +2148,10 @@ def build_ticket_proposals(routes: List[Dict[str, Any]],
             status = "not_in_document"
         else:
             status = "unchanged"
+        _all_new_zero = (changes and all(
+            abs(c.get("new") or 0) < 0.005 for c in changes))
+        if _all_new_zero:
+            status = "blocked_all_zero"
         proposals.append({
             "index": i, "route": route, "finding": finding, "changes": changes,
             "unchanged": unchanged, "missing": missing, "status": status,

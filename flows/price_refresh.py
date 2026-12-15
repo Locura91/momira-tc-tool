@@ -478,6 +478,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
     # re-run once the API hiccup clears.
     needs_base = [p for p in proposals if p["status"] == "blocked_needs_base_designation"]
     zero_supplement = [p for p in proposals if p["status"] == "blocked_zero_supplement"]
+    all_zero = [p for p in proposals if p["status"] == "blocked_all_zero"]
 
     st.subheader("2 — Check the new prices")
     _summary_parts = [f"{len(changed)} route(s) would change", f"{len(unchanged)} already match the document"]
@@ -489,6 +490,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
         _summary_parts.append(f"{len(needs_base)} need a base modality designated")
     if zero_supplement:
         _summary_parts.append(f"{len(zero_supplement)} blocked on a zero supplement")
+    if all_zero:
+        _summary_parts.append(f"{len(all_zero)} blocked — all prices read as zero")
     st.caption(" · ".join(_summary_parts))
     _scope = st.session_state.get("pr_scope")
     if _scope:
@@ -563,6 +566,15 @@ def render_price_refresh_flow(client, preselected_kind=None):
                            f"**{err.get('name') or err.get('code')}**{period}: would be "
                            f"{err.get('would_be_price')} {route.get('currency') or ''} — exactly "
                            f"the vehicle/base price")
+
+    if all_zero:
+        st.error(
+            f"⛔ **{len(all_zero)} route(s) have all prices reading as 0** — the document "
+            f"does not contain usable prices for these routes. They cannot be applied. "
+            f"Use the per-route AI hint to clarify, or check the document."
+        )
+        for p in all_zero:
+            st.markdown(f"- **{p['route'].get('name') or '(unnamed route)'}**{_id_suffix(p['route'])}")
 
     # CONFIRMED REAL RULE (product owner, 2026-09-11): "if a transport has 2 or more modalities,
     # there will be always base price and multiple price supplements. It does not make sense to
@@ -1438,6 +1450,7 @@ def render_ticket_price_refresh_flow(client):
     absent = [p for p in proposals if p["status"] == "not_in_document"]
     blocked = [p for p in proposals if p["status"] == "blocked_unreadable"]
     unsupported = [p for p in proposals if p["status"] == "unsupported_price_type"]
+    all_zero_t = [p for p in proposals if p["status"] == "blocked_all_zero"]
 
     st.subheader("2 — Check the new prices & operational end date")
     _tsummary = [f"{len(changed)} Modality(ies) would change", f"{len(unchanged)} already match the document"]
@@ -1447,6 +1460,8 @@ def render_ticket_price_refresh_flow(client):
         _tsummary.append(f"{len(blocked)} could not be read")
     if unsupported:
         _tsummary.append(f"{len(unsupported)} not supported yet (SERVICE pricing)")
+    if all_zero_t:
+        _tsummary.append(f"{len(all_zero_t)} blocked — all prices read as zero")
     st.caption(" · ".join(_tsummary))
 
     # CONFIRMED PRODUCT-OWNER REQUEST (2026-11-09): ticket price refresh must DUPLICATE the
@@ -1502,6 +1517,14 @@ def render_ticket_price_refresh_flow(client):
                 f"Compositor** and have been left untouched. Re-run the price refresh and they "
                 f"should load.")
         for p in blocked:
+            st.markdown(f"- **{p['route'].get('name') or '(unnamed)'}**")
+
+    if all_zero_t:
+        st.error(
+            f"⛔ **{len(all_zero_t)} Modality(ies) have all prices reading as 0** — the document "
+            f"does not contain usable prices for these. They cannot be applied."
+        )
+        for p in all_zero_t:
             st.markdown(f"- **{p['route'].get('name') or '(unnamed)'}**")
 
     if unsupported:
