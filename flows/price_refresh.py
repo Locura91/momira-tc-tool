@@ -221,6 +221,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
         _cities = set()
         for _r in _preloaded:
             _rname = (_r.get("name") or "")
+            _found_sep = False
             for _sep in ["→", " - ", " – ", " — "]:
                 if _sep in _rname:
                     for _part in _rname.split(_sep):
@@ -228,7 +229,13 @@ def render_price_refresh_flow(client, preselected_kind=None):
                         _city = _TRANSPORT_PREFIX.sub("", _city).strip()
                         if _city:
                             _cities.add(_city)
+                    _found_sep = True
                     break
+            if not _found_sep:
+                for _loc_field in ("departure_code", "arrival_code"):
+                    _loc = (_r.get(_loc_field) or "").replace("meet_", "").strip()
+                    if _loc:
+                        _cities.add(_loc)
         _sorted_cities = sorted(_cities)
         if _sorted_cities:
             _selected = st.multiselect(
@@ -420,7 +427,11 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     _before = len(filtered)
                     _city_lower = [c.lower() for c in _city_sel]
                     filtered = [r for r in filtered
-                                if any(c in (r.get("name") or "").lower() for c in _city_lower)]
+                                if any(c in " ".join([
+                                    (r.get("name") or ""),
+                                    (r.get("departure_code") or "").replace("meet_", ""),
+                                    (r.get("arrival_code") or "").replace("meet_", ""),
+                                ]).lower() for c in _city_lower)]
                     if filtered:
                         st.info(f"\U0001f3af Filtered to **{len(filtered)}** of {_before} "
                                 f"route(s) matching: {', '.join(_city_sel)}")
