@@ -723,6 +723,9 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     unique_codes = list(dict.fromkeys(raw_codes))
     for opt_code in unique_codes:
         resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
+        print(f"[diag-fetch] option {opt_code} of {source.get('id')}: type={type(resp).__name__}, "
+              f"is_error={isinstance(resp, dict) and 'error' in resp}, "
+              f"keys={sorted(resp.keys())[:8] if isinstance(resp, dict) else f'len={len(resp)}' if isinstance(resp, list) else repr(resp)[:100]}")
         # TC sometimes returns a list instead of a dict for single-option GET — handle
         # both shapes, same as flows/duplicate_transport.py's _fetch_source_and_options.
         if isinstance(resp, list):
@@ -816,8 +819,12 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
         # is still at active=False with no modalities.
         transport_matcher.remember_transport_id(supplier_id, new_dep_name, new_arr_name, new_id)
         detail = ("every occupancy bracket failed to publish" if duplicated_options
-                  else f"couldn't fetch any of the {len(unique_codes)} source option(s)")
+                  else f"couldn't fetch any of the {len(unique_codes)} source option(s) — codes: {unique_codes}")
         return {"status": "partial", "name": label, "new_id": new_id, "route": route_label,
+                "source_raw_dump": source_raw_dump,
+                "source_parent": {k: source.get(k) for k in
+                                  ("pricePerPax", "vehiclePrice", "baseAdultPrice", "currency",
+                                   "optionCodes", "id")},
                 "detail": f"{detail} - the transport was left "
                           "inactive in Travel Compositor (add at least one bracket manually, "
                           "then activate it there)"}
