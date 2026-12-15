@@ -747,6 +747,7 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
                 "minPassengers": 1,
                 "maxPassengers": 9,
                 "prices": [],
+                "cabinClassType": "ECONOMY",
                 "baggageAllowance": "1",
                 "baggageAllowanceType": "PC",
                 "inventories": [{"inventoryDate": {"start": source.get("startDate") or ""}, "quantity": 0}],
