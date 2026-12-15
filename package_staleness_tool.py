@@ -442,7 +442,7 @@ def render_package_staleness_tool():
                 f"margin-bottom:6px;display:flex;align-items:center;gap:12px;'>"
                 f"<span style='font-size:1.2em'>{emoji}</span>"
                 f"<span style='flex:1'><strong>{row['title']}</strong>"
-                f" <a href='https://online.travelcompositor.com/idea/{row['pkg_id']}' "
+                f" <a href='{_momira_url(row[\"pkg_id\"], row[\"title\"])}' "
                 f"target='_blank' style='color:#555;font-size:0.85em;text-decoration:none'>"
                 f"ID {row['pkg_id']} ↗</a></span>"
                 f"<span style='color:#333;font-size:0.9em;white-space:nowrap'>"
