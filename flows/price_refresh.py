@@ -1048,6 +1048,12 @@ def render_price_refresh_flow(client, preselected_kind=None):
     has_work = accepted or date_fixes
 
     # --- Bulk AI instruction tool ---
+    _bulk_msg = st.session_state.pop("pr_bulk_ai_msg", None)
+    if _bulk_msg:
+        if _bulk_msg[0] == "ok":
+            st.success(_bulk_msg[1])
+        else:
+            st.error(_bulk_msg[1])
     if accepted:
         with st.expander("🤖 Bulk AI adjustment (apply one instruction to all proposals)", expanded=False):
             bulk_instr = st.text_input(
@@ -1102,21 +1108,38 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     try:
                         import json as _json
                         _sys = (
-                            "You modify travel price proposals based on a human instruction. "
-                            "You receive a list of proposals, each with price changes (adult 'new', "
-                            "'child_new', 'infant_new'). Apply the instruction to ALL proposals and "
-                            "return the full list with updated values. Only change the values the "
-                            "instruction refers to; leave everything else as-is. "
+                            "You are a price-adjustment assistant. You receive a JSON list of travel "
+                            "transfer proposals, each containing price brackets with fields:\n"
+                            "- 'new': adult price per person\n"
+                            "- 'child_new': child price per person\n"
+                            "- 'infant_new': infant price per person\n\n"
+                            "Apply the human's instruction to EVERY proposal and EVERY bracket. "
+                            "When the instruction says 'set X to Y', replace that field with Y in "
+                            "every bracket. When it says 'increase by Z%', multiply by (1 + Z/100). "
+                            "Return the COMPLETE list with ALL fields — changed and unchanged. "
                             "Round all prices to 2 decimal places."
                         )
                         _user = (
-                            f"Instruction: {bulk_instr.strip()}\n\n"
-                            f"Current proposals:\n{_json.dumps(_changes_summary, indent=2)}"
+                            f"INSTRUCTION: {bulk_instr.strip()}\n\n"
+                            f"PROPOSALS:\n{_json.dumps(_changes_summary, indent=2)}"
                         )
                         result = _call_claude(_sys, _user, "claude-sonnet-5", max_tokens=8192,
                                               input_schema=_schema)
-                        _updated = {r["index"]: {c["code"]: c for c in r["changes"]}
-                                    for r in result.get("proposals", [])}
+                        raw_proposals = result.get("proposals") or []
+                        if isinstance(raw_proposals, str):
+                            try:
+                                raw_proposals = _json.loads(raw_proposals)
+                            except (ValueError, TypeError):
+                                raw_proposals = []
+                        _updated = {}
+                        for r in raw_proposals:
+                            changes_list = r.get("changes") or []
+                            if isinstance(changes_list, str):
+                                try:
+                                    changes_list = _json.loads(changes_list)
+                                except (ValueError, TypeError):
+                                    changes_list = []
+                            _updated[r["index"]] = {c["code"]: c for c in changes_list}
                         _count = 0
                         for p in accepted:
                             idx = p["index"]
@@ -1127,17 +1150,20 @@ def render_price_refresh_flow(client, preselected_kind=None):
                                         if abs(upd["new"] - c["new"]) >= 0.005:
                                             c["new"] = round(upd["new"], 2)
                                             _count += 1
-                                        if abs(upd.get("child_new", c.get("child_new", 0)) - c.get("child_new", 0)) >= 0.005:
+                                        if abs(upd.get("child_new", 0) - c.get("child_new", 0)) >= 0.005:
                                             c["child_new"] = round(upd["child_new"], 2)
                                             _count += 1
-                                        if abs(upd.get("infant_new", c.get("infant_new", 0)) - c.get("infant_new", 0)) >= 0.005:
+                                        if abs(upd.get("infant_new", 0) - c.get("infant_new", 0)) >= 0.005:
                                             c["infant_new"] = round(upd["infant_new"], 2)
                                             _count += 1
-                        st.success(f"Bulk instruction applied — {_count} value(s) changed across "
-                                   f"{len(accepted)} proposal(s).")
+                        st.session_state["pr_bulk_ai_msg"] = (
+                            "ok", f"✅ Bulk instruction applied — {_count} value(s) changed across "
+                                  f"{len(accepted)} proposal(s).")
                         st.rerun()
                     except Exception as e:
-                        st.error(f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+                        st.session_state["pr_bulk_ai_msg"] = (
+                            "err", f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+                        st.rerun()
 
     _higher_only_accepted = [p for p in accepted
                              if any(c["new"] > c["old"] for c in p.get("changes", []))]
@@ -1687,6 +1713,12 @@ def render_ticket_price_refresh_flow(client):
                f"for supplier {supplier_id}. Existing modalities stay untouched.")
 
     # --- Bulk AI instruction tool (tickets) ---
+    _bulk_msg_t = st.session_state.pop("tpr_bulk_ai_msg", None)
+    if _bulk_msg_t:
+        if _bulk_msg_t[0] == "ok":
+            st.success(_bulk_msg_t[1])
+        else:
+            st.error(_bulk_msg_t[1])
     if accepted:
         with st.expander("🤖 Bulk AI adjustment (apply one instruction to all proposals)", expanded=False):
             bulk_instr_t = st.text_input(
@@ -1737,20 +1769,33 @@ def render_ticket_price_refresh_flow(client):
                     try:
                         import json as _json
                         _sys_t = (
-                            "You modify travel price proposals based on a human instruction. "
-                            "You receive a list of proposals with price changes ('new' = proposed price). "
-                            "Apply the instruction to ALL proposals and return the full list with "
-                            "updated values. Only change what the instruction refers to; leave "
-                            "everything else as-is. Round all prices to 2 decimal places."
+                            "You are a price-adjustment assistant. You receive a JSON list of travel "
+                            "ticket proposals with price brackets. The 'new' field is the proposed price. "
+                            "Apply the human's instruction to EVERY proposal and EVERY bracket. "
+                            "Return the COMPLETE list with ALL fields — changed and unchanged. "
+                            "Round all prices to 2 decimal places."
                         )
                         _user_t = (
-                            f"Instruction: {bulk_instr_t.strip()}\n\n"
-                            f"Current proposals:\n{_json.dumps(_changes_summary_t, indent=2)}"
+                            f"INSTRUCTION: {bulk_instr_t.strip()}\n\n"
+                            f"PROPOSALS:\n{_json.dumps(_changes_summary_t, indent=2)}"
                         )
                         result_t = _call_claude(_sys_t, _user_t, "claude-sonnet-5", max_tokens=8192,
                                                 input_schema=_schema_t)
-                        _updated_t = {r["index"]: {c["code"]: c for c in r["changes"]}
-                                      for r in result_t.get("proposals", [])}
+                        raw_proposals_t = result_t.get("proposals") or []
+                        if isinstance(raw_proposals_t, str):
+                            try:
+                                raw_proposals_t = _json.loads(raw_proposals_t)
+                            except (ValueError, TypeError):
+                                raw_proposals_t = []
+                        _updated_t = {}
+                        for r in raw_proposals_t:
+                            changes_list = r.get("changes") or []
+                            if isinstance(changes_list, str):
+                                try:
+                                    changes_list = _json.loads(changes_list)
+                                except (ValueError, TypeError):
+                                    changes_list = []
+                            _updated_t[r["index"]] = {c["code"]: c for c in changes_list}
                         _count_t = 0
                         for p in accepted:
                             idx = p["index"]
@@ -1760,11 +1805,14 @@ def render_ticket_price_refresh_flow(client):
                                     if upd and abs(upd["new"] - c["new"]) >= 0.005:
                                         c["new"] = round(upd["new"], 2)
                                         _count_t += 1
-                        st.success(f"Bulk instruction applied — {_count_t} value(s) changed across "
-                                   f"{len(accepted)} proposal(s).")
+                        st.session_state["tpr_bulk_ai_msg"] = (
+                            "ok", f"✅ Bulk instruction applied — {_count_t} value(s) changed across "
+                                  f"{len(accepted)} proposal(s).")
                         st.rerun()
                     except Exception as e:
-                        st.error(f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+                        st.session_state["tpr_bulk_ai_msg"] = (
+                            "err", f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+                        st.rerun()
 
     if st.button(f"\U0001f680 Create {len(accepted)} new Modality(ies)", type="primary",
                  disabled=not accepted, key="tpr_apply"):
