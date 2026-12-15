@@ -744,13 +744,18 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
             fallback_opt = {
                 "code": opt_code,
                 "active": True,
-                "minPassengers": 1,
-                "maxPassengers": 9,
-                "prices": [],
                 "cabinClassType": "ECONOMY",
                 "baggageAllowance": "1",
                 "baggageAllowanceType": "PC",
-                "inventories": [{"inventoryDate": {"start": source.get("startDate") or ""}, "quantity": 0}],
+                "minPassengers": 1,
+                "maxPassengers": 9,
+                "onRequest": False,
+                "prices": [],
+                "inventories": [{"inventoryDate": {
+                    "start": source.get("startDate") or "2026-01-01",
+                    "end": source.get("endDate") or "2049-12-31",
+                }, "quantity": 0}],
+                "stopSales": [],
                 "translations": {"EN": {"name": opt_code}},
             }
             opts_from_resp = [fallback_opt]
