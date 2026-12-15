@@ -336,6 +336,14 @@ def render_price_refresh_flow(client, preselected_kind=None):
             except OSError:
                 pass
         if findings is not None:
+            with st.expander("🔍 Debug: raw AI findings (click to expand)"):
+                for idx, f in sorted(findings.items()):
+                    rname = routes[idx].get("name", "?") if idx < len(routes) else "?"
+                    st.text(f"[{idx}] {rname}: found={f.get('found')} "
+                            f"matched_row={f.get('matched_row')!r} "
+                            f"brackets={f.get('brackets')} "
+                            f"confidence={f.get('confidence')} "
+                            f"note={f.get('note')!r}")
             st.session_state.pr_routes = routes
             st.session_state.pr_proposals = _stamp_proposal_widget_tokens(
                 price_refresh.build_proposals(routes, findings, scoped_brackets=scope))
