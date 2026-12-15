@@ -18,7 +18,7 @@ import streamlit as st
 
 from fts_transfer_matrix import classify_fts_matrix_file, classify_fts_consolidated_xlsx
 from document_reader import extract_raw_text
-from ai_extractor import friendly_error_message
+from ai_extractor import friendly_error_message, _call_claude
 import price_refresh
 from ui_components import is_active_supplier, momira_active_suppliers
 
@@ -1046,6 +1046,99 @@ def render_price_refresh_flow(client, preselected_kind=None):
         st.warning(f"This changes prices on **{len(accepted)} live {kind.lower()}(s)** for supplier "
                    f"{supplier_id}. Nothing else is touched.")
     has_work = accepted or date_fixes
+
+    # --- Bulk AI instruction tool ---
+    if accepted:
+        with st.expander("🤖 Bulk AI adjustment (apply one instruction to all proposals)", expanded=False):
+            bulk_instr = st.text_input(
+                "Instruction for all accepted proposals",
+                key="pr_bulk_ai_instruction",
+                placeholder="e.g. set all infant prices to 14 USD, or increase all child prices by 5%")
+            if st.button("Apply instruction to all proposals", key="pr_bulk_ai_apply",
+                         disabled=not (bulk_instr or "").strip()):
+                _changes_summary = []
+                for p in accepted:
+                    route = p["route"]
+                    _changes_summary.append({
+                        "index": p["index"],
+                        "route_name": route.get("name", route.get("route_name", "")),
+                        "changes": [
+                            {"code": c["code"], "min_pax": c["min_pax"], "max_pax": c["max_pax"],
+                             "new": c["new"], "child_new": c.get("child_new", 0),
+                             "infant_new": c.get("infant_new", 0)}
+                            for c in p.get("changes", [])
+                        ]
+                    })
+                _schema = {
+                    "type": "object",
+                    "properties": {
+                        "proposals": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "index": {"type": "integer"},
+                                    "changes": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "code": {"type": "string"},
+                                                "new": {"type": "number"},
+                                                "child_new": {"type": "number"},
+                                                "infant_new": {"type": "number"}
+                                            },
+                                            "required": ["code", "new", "child_new", "infant_new"]
+                                        }
+                                    }
+                                },
+                                "required": ["index", "changes"]
+                            }
+                        }
+                    },
+                    "required": ["proposals"]
+                }
+                with st.spinner("Applying bulk instruction..."):
+                    try:
+                        import json as _json
+                        _sys = (
+                            "You modify travel price proposals based on a human instruction. "
+                            "You receive a list of proposals, each with price changes (adult 'new', "
+                            "'child_new', 'infant_new'). Apply the instruction to ALL proposals and "
+                            "return the full list with updated values. Only change the values the "
+                            "instruction refers to; leave everything else as-is. "
+                            "Round all prices to 2 decimal places."
+                        )
+                        _user = (
+                            f"Instruction: {bulk_instr.strip()}\n\n"
+                            f"Current proposals:\n{_json.dumps(_changes_summary, indent=2)}"
+                        )
+                        result = _call_claude(_sys, _user, "claude-sonnet-5", max_tokens=8192,
+                                              input_schema=_schema)
+                        _updated = {r["index"]: {c["code"]: c for c in r["changes"]}
+                                    for r in result.get("proposals", [])}
+                        _count = 0
+                        for p in accepted:
+                            idx = p["index"]
+                            if idx in _updated:
+                                for c in p.get("changes", []):
+                                    upd = _updated[idx].get(c["code"])
+                                    if upd:
+                                        if abs(upd["new"] - c["new"]) >= 0.005:
+                                            c["new"] = round(upd["new"], 2)
+                                            _count += 1
+                                        if abs(upd.get("child_new", c.get("child_new", 0)) - c.get("child_new", 0)) >= 0.005:
+                                            c["child_new"] = round(upd["child_new"], 2)
+                                            _count += 1
+                                        if abs(upd.get("infant_new", c.get("infant_new", 0)) - c.get("infant_new", 0)) >= 0.005:
+                                            c["infant_new"] = round(upd["infant_new"], 2)
+                                            _count += 1
+                        st.success(f"Bulk instruction applied — {_count} value(s) changed across "
+                                   f"{len(accepted)} proposal(s).")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+
     _higher_only_accepted = [p for p in accepted
                              if any(c["new"] > c["old"] for c in p.get("changes", []))]
     _n_higher = len(_higher_only_accepted)
@@ -1592,6 +1685,87 @@ def render_ticket_price_refresh_flow(client):
     _itin_note = f" · **{len(_itin_to_apply)} itinerary update(s)**" if _itin_to_apply else ""
     st.warning(f"This will **create {len(accepted)} NEW Modality(ies)**{_date_note}{_itin_note} with updated prices "
                f"for supplier {supplier_id}. Existing modalities stay untouched.")
+
+    # --- Bulk AI instruction tool (tickets) ---
+    if accepted:
+        with st.expander("🤖 Bulk AI adjustment (apply one instruction to all proposals)", expanded=False):
+            bulk_instr_t = st.text_input(
+                "Instruction for all accepted proposals",
+                key="tpr_bulk_ai_instruction",
+                placeholder="e.g. set all single prices to double price + 50 EUR")
+            if st.button("Apply instruction to all proposals", key="tpr_bulk_ai_apply",
+                         disabled=not (bulk_instr_t or "").strip()):
+                _changes_summary_t = []
+                for p in accepted:
+                    _changes_summary_t.append({
+                        "index": p["index"],
+                        "name": p.get("route", {}).get("name", ""),
+                        "changes": [
+                            {"code": c["code"], "min_pax": c["min_pax"], "max_pax": c["max_pax"],
+                             "new": c["new"]}
+                            for c in p.get("changes", [])
+                        ]
+                    })
+                _schema_t = {
+                    "type": "object",
+                    "properties": {
+                        "proposals": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "index": {"type": "integer"},
+                                    "changes": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "code": {"type": "string"},
+                                                "new": {"type": "number"}
+                                            },
+                                            "required": ["code", "new"]
+                                        }
+                                    }
+                                },
+                                "required": ["index", "changes"]
+                            }
+                        }
+                    },
+                    "required": ["proposals"]
+                }
+                with st.spinner("Applying bulk instruction..."):
+                    try:
+                        import json as _json
+                        _sys_t = (
+                            "You modify travel price proposals based on a human instruction. "
+                            "You receive a list of proposals with price changes ('new' = proposed price). "
+                            "Apply the instruction to ALL proposals and return the full list with "
+                            "updated values. Only change what the instruction refers to; leave "
+                            "everything else as-is. Round all prices to 2 decimal places."
+                        )
+                        _user_t = (
+                            f"Instruction: {bulk_instr_t.strip()}\n\n"
+                            f"Current proposals:\n{_json.dumps(_changes_summary_t, indent=2)}"
+                        )
+                        result_t = _call_claude(_sys_t, _user_t, "claude-sonnet-5", max_tokens=8192,
+                                                input_schema=_schema_t)
+                        _updated_t = {r["index"]: {c["code"]: c for c in r["changes"]}
+                                      for r in result_t.get("proposals", [])}
+                        _count_t = 0
+                        for p in accepted:
+                            idx = p["index"]
+                            if idx in _updated_t:
+                                for c in p.get("changes", []):
+                                    upd = _updated_t[idx].get(c["code"])
+                                    if upd and abs(upd["new"] - c["new"]) >= 0.005:
+                                        c["new"] = round(upd["new"], 2)
+                                        _count_t += 1
+                        st.success(f"Bulk instruction applied — {_count_t} value(s) changed across "
+                                   f"{len(accepted)} proposal(s).")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Couldn't apply bulk instruction: {friendly_error_message(e)}")
+
     if st.button(f"\U0001f680 Create {len(accepted)} new Modality(ies)", type="primary",
                  disabled=not accepted, key="tpr_apply"):
         bar = st.progress(0.0, text="Creating…")
