@@ -1481,7 +1481,8 @@ def options_are_alternatives(options: List[Dict[str, Any]]) -> bool:
     Disjoint brackets (a live 2-6 alongside a live 7-9) are tiers of one product and keep the
     overlap fallback - that is what lets a rate sheet whose tier boundaries differ from the live
     ones still price correctly, which every other supplier's document already relies on."""
-    usable = [o for o in (options or []) if not o.get("fetch_failed")]
+    usable = [o for o in (options or [])
+              if not o.get("fetch_failed") and o.get("code") != DEFAULT_BRACKET_CODE]
     for i, a in enumerate(usable):
         for b in usable[i + 1:]:
             if a.get("min_pax", 0) <= b.get("max_pax", 0) and b.get("min_pax", 0) <= a.get("max_pax", 0):
@@ -1796,6 +1797,8 @@ def build_proposals(routes: List[Dict[str, Any]],
             # _rebuild_transfer_prices) — direct override prices per occupancy.
             changes, unchanged, missing = [], 0, 0
             for option in usable_options:
+                if option.get("code") == DEFAULT_BRACKET_CODE:
+                    continue
                 if only_option_code is not None and option.get("code") != only_option_code:
                     continue
                 if scope is not None and (option.get("min_pax"), option.get("max_pax")) not in scope:
