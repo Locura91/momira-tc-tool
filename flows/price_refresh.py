@@ -1166,25 +1166,21 @@ def render_price_refresh_flow(client, preselected_kind=None):
                         _count = 0
                         for p in accepted:
                             idx = p["index"]
-                            _wt = p.get("widget_token", "g0")
                             if idx in _updated:
                                 for c in p.get("changes", []):
                                     upd = _updated[idx].get(c["code"])
                                     if upd:
-                                        _sd = c.get("start_date") or ""
-                                        _ed = c.get("end_date") or ""
                                         if abs(upd["new"] - c["new"]) >= 0.005:
                                             c["new"] = round(upd["new"], 2)
-                                            st.session_state[f"pr_price_{idx}_{c['code']}_{_sd}_{_ed}_{_wt}"] = c["new"]
                                             _count += 1
                                         if abs(upd.get("child_new", 0) - c.get("child_new", 0)) >= 0.005:
                                             c["child_new"] = round(upd["child_new"], 2)
-                                            st.session_state[f"pr_child_{idx}_{c['code']}_{_sd}_{_ed}_{_wt}"] = c["child_new"]
                                             _count += 1
                                         if abs(upd.get("infant_new", 0) - c.get("infant_new", 0)) >= 0.005:
                                             c["infant_new"] = round(upd["infant_new"], 2)
-                                            st.session_state[f"pr_infant_{idx}_{c['code']}_{_sd}_{_ed}_{_wt}"] = c["infant_new"]
                                             _count += 1
+                        st.session_state.pr_proposals = _stamp_proposal_widget_tokens(
+                            st.session_state.pr_proposals)
                         st.session_state["pr_bulk_ai_msg"] = (
                             "ok", f"✅ Bulk instruction applied — {_count} value(s) changed across "
                                   f"{len(accepted)} proposal(s).")
@@ -1845,6 +1841,8 @@ def render_ticket_price_refresh_flow(client):
                                     if upd and abs(upd["new"] - c["new"]) >= 0.005:
                                         c["new"] = round(upd["new"], 2)
                                         _count_t += 1
+                        st.session_state.tpr_proposals = _stamp_proposal_widget_tokens(
+                            st.session_state.tpr_proposals)
                         st.session_state["tpr_bulk_ai_msg"] = (
                             "ok", f"✅ Bulk instruction applied — {_count_t} value(s) changed across "
                                   f"{len(accepted)} proposal(s).")
