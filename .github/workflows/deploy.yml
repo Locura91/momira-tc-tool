@@ -52,17 +52,6 @@ jobs:
             /opt/momira-env/bin/python /opt/momira-tc-tool/nginx_fix.py
             nginx -t && systemctl reload nginx || echo "nginx reload failed"
             systemctl restart momira-tc.service
-            # One-shot diagnostic for transfer AI matching (temporary)
-            # Find the Python that works on this server
-            PYBIN=/opt/momira-env/bin/python
-            if [ -n "$PYBIN" ]; then
-              cd /opt/momira-tc-tool && $PYBIN diagnose_matching.py > /tmp/diagnose_matching.log 2>&1 || true
-              echo "=== DIAGNOSTIC OUTPUT ==="
-              cat /tmp/diagnose_matching.log || true
-              echo "=== END DIAGNOSTIC ==="
-            else
-              echo "=== No Python found ==="
-            fi
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
             PYTHON=/opt/momira-tc-tool/venv/bin/python
             EH_JOB="0 3 * * * cd /opt/momira-tc-tool && $PYTHON run_eh_stop_sales.py --apply >> /var/log/momira-eh-stop-sales.log 2>&1"
