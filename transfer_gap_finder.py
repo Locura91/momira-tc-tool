@@ -723,9 +723,6 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     unique_codes = list(dict.fromkeys(raw_codes))
     for opt_code in unique_codes:
         resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
-        print(f"[diag-fetch] option {opt_code} of {source.get('id')}: type={type(resp).__name__}, "
-              f"is_error={isinstance(resp, dict) and 'error' in resp}, "
-              f"keys={sorted(resp.keys())[:8] if isinstance(resp, dict) else f'len={len(resp)}' if isinstance(resp, list) else repr(resp)[:100]}")
         # TC sometimes returns a list instead of a dict for single-option GET — handle
         # both shapes, same as flows/duplicate_transport.py's _fetch_source_and_options.
         if isinstance(resp, list):
@@ -735,10 +732,6 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
         else:
             opts_from_resp = []
         if not opts_from_resp:
-            err_detail = ""
-            if isinstance(resp, dict) and "error" in resp:
-                err_detail = f" (HTTP {resp.get('error')}: {str(resp.get('message', ''))[:200]})"
-            print(f"[diag-fetch] SKIP option {opt_code} of {source.get('id')}: no valid option in response{err_detail}")
             # Fallback: build a complete option so the duplicate still gets its modality
             # created. No supplements (prices=[]) — the human can add them in TC afterward.
             fallback_opt = {
@@ -759,19 +752,11 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
                 "translations": {"EN": {"name": opt_code}},
             }
             opts_from_resp = [fallback_opt]
-            print(f"[diag-fetch] using fallback option for {opt_code} (no supplements, min=1, max=9)")
         for opt in opts_from_resp:
-            prices = opt.get("prices") or []
-            per_pax = bool(source.get("pricePerPax", True))
-            supp_field = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
-            supplements = [p.get(supp_field) for p in prices]
-            print(f"[diag-read] source option code={opt_code} prices_count={len(prices)} supplements={supplements} pricePerPax={per_pax}")
-            # Full raw dump of every price entry so we can see WHICH field holds the supplement
-            # (adultPriceSupplement vs adultRTPriceSupplement vs a dated entry, etc.).
             source_raw_dump.append({
                 "code": opt_code,
                 "option_keys": sorted(opt.keys()),
-                "prices": prices,
+                "prices": opt.get("prices") or [],
             })
             source_options.append(opt)
         # A single occupancy bracket failing to fetch is not fatal to the whole gap - matches
@@ -813,11 +798,8 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
     supp_field = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
     for opt in duplicated_options:
         src_supps = [p.get(supp_field) for p in (opt.get("prices") or [])]
-        print(f"[diag-create-opt] Creating option code={opt.get('code')} under {new_id}, payload keys={sorted(opt.keys())}")
         opt_result = client.create_transport_option(supplier_id, new_id, opt)
-        print(f"[diag-create-opt] Result type={type(opt_result).__name__}, is_error={isinstance(opt_result, dict) and 'error' in opt_result}")
         if isinstance(opt_result, dict) and "error" in opt_result:
-            print(f"[diag-create-opt] FAILED: {opt_result.get('error')}: {str(opt_result.get('message', ''))[:300]}")
             failed_options.append((opt.get("code"), opt_result))
             continue
         created_codes.append(opt.get("code"))
