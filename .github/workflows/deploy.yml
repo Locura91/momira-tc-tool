@@ -22,7 +22,8 @@ jobs:
           envs: APP_PASSWORD,AVIATIONSTACK_API_KEY
           script: |
             cd /opt/momira-tc-tool
-            git pull
+            git fetch origin
+            git reset --hard origin/main
             /opt/momira-tc-tool/venv/bin/pip install -q -r /opt/momira-tc-tool/requirements.txt
             /opt/momira-tc-tool/venv/bin/playwright install chromium --with-deps
             touch .env
