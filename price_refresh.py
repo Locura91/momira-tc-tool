@@ -790,16 +790,18 @@ def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
         _log.info("  ROUTE: %s", _d)
     data = ai_extractor._call_claude(PRICE_LOOKUP_SYSTEM_PROMPT, user_content, model,
                                      max_tokens=8192, input_schema=PRICE_LOOKUP_TOOL_SCHEMA) or {}
-    _log.info("AI raw response keys=%s, routes=%d items, raw_type=%s",
-              list(data.keys()), len(data.get("routes") or []),
-              type(data.get("routes")).__name__)
-    for _item in (data.get("routes") or []):
-        if isinstance(_item, dict):
-            _log.info("  AI route: index=%s found=%s matched_row=%r brackets=%s note=%r",
-                      _item.get("index"), _item.get("found"), _item.get("matched_row"),
-                      _item.get("brackets"), _item.get("note"))
-        else:
-            _log.info("  AI route (unexpected type %s): %r", type(_item).__name__, str(_item)[:200])
+    raw_routes = data.get("routes") or []
+    if isinstance(raw_routes, str):
+        import json as _json
+        try:
+            parsed = _json.loads(raw_routes)
+            if isinstance(parsed, dict) and "routes" in parsed:
+                raw_routes = parsed["routes"]
+            elif isinstance(parsed, list):
+                raw_routes = parsed
+        except (ValueError, TypeError):
+            raw_routes = []
+        data["routes"] = raw_routes
     findings = {}
     for item in (data.get("routes") or []):
         if not isinstance(item, dict):
@@ -1314,6 +1316,15 @@ def lookup_ticket_prices(routes: List[Dict[str, Any]], raw_text: str,
                     f"\n\n--- DOCUMENT ---\n{raw_text}")
     data = ai_extractor._call_claude(TICKET_PRICE_LOOKUP_SYSTEM_PROMPT, user_content, model,
                                      max_tokens=8192, input_schema=PRICE_LOOKUP_TOOL_SCHEMA) or {}
+    _raw_t = data.get("routes") or []
+    if isinstance(_raw_t, str):
+        import json as _json
+        try:
+            _p = _json.loads(_raw_t)
+            _raw_t = _p.get("routes", _p) if isinstance(_p, dict) else (_p if isinstance(_p, list) else [])
+        except (ValueError, TypeError):
+            _raw_t = []
+        data["routes"] = _raw_t
     by_code_index = {}
     for item in (data.get("routes") or []):
         if not isinstance(item, dict):
