@@ -719,9 +719,19 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
 
     source_options = []
     source_raw_dump = []
-    for opt_code in (source.get("optionCodes") or []):
-        opt = client.get_transport_option(supplier_id, source.get("id"), opt_code)
-        if isinstance(opt, dict) and "error" not in opt:
+    raw_codes = source.get("optionCodes") or []
+    unique_codes = list(dict.fromkeys(raw_codes))
+    for opt_code in unique_codes:
+        resp = client.get_transport_option(supplier_id, source.get("id"), opt_code)
+        # TC sometimes returns a list instead of a dict for single-option GET — handle
+        # both shapes, same as flows/duplicate_transport.py's _fetch_source_and_options.
+        if isinstance(resp, list):
+            opts_from_resp = [item for item in resp if isinstance(item, dict) and "error" not in item]
+        elif isinstance(resp, dict) and "error" not in resp:
+            opts_from_resp = [resp]
+        else:
+            opts_from_resp = []
+        for opt in opts_from_resp:
             prices = opt.get("prices") or []
             per_pax = bool(source.get("pricePerPax", True))
             supp_field = "adultPriceSupplement" if per_pax else "vehiclePriceSupplement"
@@ -800,12 +810,15 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
             return {"status": "created_unlinked", "name": label, "new_id": new_id, "route": route_label,
                     "detail": f"couldn't link occupancy bracket(s) to the parent: "
                               f"{link_result.get('message', link_result)}"}
-    elif duplicated_options:
-        # Every occupancy bracket failed to publish - the parent is still sitting at
-        # active=False (correctly - it genuinely has no modalities yet).
+    elif duplicated_options or unique_codes:
+        # Either every option failed to publish, or the source had optionCodes but none
+        # could be fetched (TC returned a format we couldn't parse). Either way, the parent
+        # is still at active=False with no modalities.
         transport_matcher.remember_transport_id(supplier_id, new_dep_name, new_arr_name, new_id)
+        detail = ("every occupancy bracket failed to publish" if duplicated_options
+                  else f"couldn't fetch any of the {len(unique_codes)} source option(s)")
         return {"status": "partial", "name": label, "new_id": new_id, "route": route_label,
-                "detail": "every occupancy bracket failed to publish - the transport was left "
+                "detail": f"{detail} - the transport was left "
                           "inactive in Travel Compositor (add at least one bracket manually, "
                           "then activate it there)"}
 
