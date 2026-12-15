@@ -24,14 +24,8 @@ jobs:
             cd /opt/momira-tc-tool
             git fetch origin
             git reset --hard origin/main
-            if [ -f /opt/momira-tc-tool/venv/bin/pip ]; then
-              /opt/momira-tc-tool/venv/bin/pip install -q -r /opt/momira-tc-tool/requirements.txt
-            elif command -v pip3 &>/dev/null; then
-              pip3 install -q -r /opt/momira-tc-tool/requirements.txt
-            fi
-            if [ -f /opt/momira-tc-tool/venv/bin/playwright ]; then
-              /opt/momira-tc-tool/venv/bin/playwright install chromium --with-deps
-            fi
+            /opt/momira-env/bin/pip install -q -r /opt/momira-tc-tool/requirements.txt
+            /opt/momira-env/bin/playwright install chromium --with-deps 2>/dev/null || true
             touch .env
             if [ -n "$APP_PASSWORD" ]; then
               grep -v '^APP_PASSWORD=' .env > .env.tmp || true
@@ -55,20 +49,12 @@ jobs:
             # Remove broken conf.d snippet from previous deploys
             rm -f /etc/nginx/conf.d/momira-vouchers.conf
             # Inject /v/ location into existing nginx config using the fix script
-            /opt/momira-tc-tool/venv/bin/python /opt/momira-tc-tool/nginx_fix.py
+            /opt/momira-env/bin/python /opt/momira-tc-tool/nginx_fix.py
             nginx -t && systemctl reload nginx || echo "nginx reload failed"
             systemctl restart momira-tc.service
             # One-shot diagnostic for transfer AI matching (temporary)
             # Find the Python that works on this server
-            PYBIN=$(which python3 2>/dev/null || which python 2>/dev/null || echo "")
-            if [ -f /opt/momira-tc-tool/venv/bin/python3 ]; then PYBIN=/opt/momira-tc-tool/venv/bin/python3; fi
-            if [ -f /opt/momira-tc-tool/venv/bin/python ]; then PYBIN=/opt/momira-tc-tool/venv/bin/python; fi
-            # Check what python paths exist
-            echo "=== PYTHON DISCOVERY ==="
-            ls -la /opt/momira-tc-tool/venv/bin/python* 2>&1 || echo "No venv python found"
-            which python3 python 2>&1 || echo "No system python found"
-            cat /etc/systemd/system/momira-tc.service 2>/dev/null || echo "No service file found"
-            echo "=== END DISCOVERY ==="
+            PYBIN=/opt/momira-env/bin/python
             if [ -n "$PYBIN" ]; then
               cd /opt/momira-tc-tool && $PYBIN diagnose_matching.py > /tmp/diagnose_matching.log 2>&1 || true
               echo "=== DIAGNOSTIC OUTPUT ==="
