@@ -739,6 +739,17 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
             if isinstance(resp, dict) and "error" in resp:
                 err_detail = f" (HTTP {resp.get('error')}: {str(resp.get('message', ''))[:200]})"
             print(f"[diag-fetch] SKIP option {opt_code} of {source.get('id')}: no valid option in response{err_detail}")
+            # Fallback: build a minimal option so the duplicate still gets its modality
+            # created. No supplements (prices=[]) — the human can add them in TC afterward.
+            fallback_opt = {
+                "code": opt_code,
+                "active": True,
+                "minPassengers": 1,
+                "maxPassengers": 9,
+                "prices": [],
+            }
+            opts_from_resp = [fallback_opt]
+            print(f"[diag-fetch] using fallback option for {opt_code} (no supplements, min=1, max=9)")
         for opt in opts_from_resp:
             prices = opt.get("prices") or []
             per_pax = bool(source.get("pricePerPax", True))
