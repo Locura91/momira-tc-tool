@@ -32,7 +32,7 @@ are recognized as the same place) PLUS vehicleType, since a supplier commonly se
 one vehicle class on the same route (e.g. Sedan AND Hiace, Cairo Airport -> Cairo City) and
 those are genuinely separate products, not duplicates of each other.
 """
-MODULE_BUILD = "2026-12-15-transfer-price-fix"
+MODULE_BUILD = "2026-12-15-opt-fallback-v2"
 
 from typing import Any, Dict, List, Optional
 
@@ -842,10 +842,11 @@ def create_duplicate_transport(client, supplier_id: str, source: Dict[str, Any])
         # is still at active=False with no modalities.
         transport_matcher.remember_transport_id(supplier_id, new_dep_name, new_arr_name, new_id)
         fail_msgs = [f"{code}: {err.get('message', err)}" for code, err in failed_options] if failed_options else []
-        detail = ("every occupancy bracket failed to publish" if duplicated_options
-                  else f"couldn't fetch any of the {len(unique_codes)} source option(s) — codes: {unique_codes}")
+        detail = (f"every occupancy bracket failed to publish (had {len(duplicated_options)} option(s))" if duplicated_options
+                  else f"couldn't fetch any of the {len(unique_codes)} source option(s) — codes: {unique_codes} — src_opts={len(source_options)} dup_opts={len(duplicated_options)}")
         if fail_msgs:
-            detail += " — errors: " + "; ".join(str(m)[:150] for m in fail_msgs[:3])
+            detail += " — TC errors: " + "; ".join(str(m)[:150] for m in fail_msgs[:3])
+        detail += f" [v={MODULE_BUILD}]"
         return {"status": "partial", "name": label, "new_id": new_id, "route": route_label,
                 "source_raw_dump": source_raw_dump,
                 "source_parent": {k: source.get(k) for k in
