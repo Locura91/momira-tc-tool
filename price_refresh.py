@@ -790,12 +790,16 @@ def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
         _log.info("  ROUTE: %s", _d)
     data = ai_extractor._call_claude(PRICE_LOOKUP_SYSTEM_PROMPT, user_content, model,
                                      max_tokens=8192, input_schema=PRICE_LOOKUP_TOOL_SCHEMA) or {}
-    _log.info("AI raw response keys=%s, routes=%d", list(data.keys()),
-              len(data.get("routes") or []))
+    _log.info("AI raw response keys=%s, routes=%d items, raw_type=%s",
+              list(data.keys()), len(data.get("routes") or []),
+              type(data.get("routes")).__name__)
     for _item in (data.get("routes") or []):
-        _log.info("  AI route: index=%s found=%s matched_row=%r brackets=%s note=%r",
-                  _item.get("index"), _item.get("found"), _item.get("matched_row"),
-                  _item.get("brackets"), _item.get("note"))
+        if isinstance(_item, dict):
+            _log.info("  AI route: index=%s found=%s matched_row=%r brackets=%s note=%r",
+                      _item.get("index"), _item.get("found"), _item.get("matched_row"),
+                      _item.get("brackets"), _item.get("note"))
+        else:
+            _log.info("  AI route (unexpected type %s): %r", type(_item).__name__, str(_item)[:200])
     findings = {}
     for item in (data.get("routes") or []):
         if not isinstance(item, dict):

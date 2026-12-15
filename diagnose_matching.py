@@ -63,6 +63,9 @@ print(f"Routes: {len(test_routes)}")
 print(f"Doc length: {len(test_doc)} chars")
 print()
 
+import logging
+logging.basicConfig(level=logging.INFO, format='%(name)s: %(message)s')
+
 try:
     findings = price_refresh.lookup_prices(test_routes, test_doc, model="claude-sonnet-5")
     print("FINDINGS:")
