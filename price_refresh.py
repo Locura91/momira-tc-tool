@@ -481,24 +481,35 @@ def _transfer_brackets(record: Dict[str, Any]) -> List[Dict[str, Any]]:
     base = _num(record.get("basePrice"))
     min_occ = int(_num(record.get("minOccupancy"), 1)) or 1
     max_occ = int(_num(record.get("maxOccupancy"), 1)) or 1
-    brackets = [{"code": DEFAULT_BRACKET_CODE, "min_pax": min_occ, "max_pax": max_occ,
-                 "unit_price": round(base, 2),
-                 "unit_price_child": 0.0, "unit_price_infant": 0.0,
-                 "name": "default rate", "raw": None}]
+    max_occ = max(min_occ, min(max_occ, 9))
+    explicit = {}
     for entry in (record.get("pricesByOccupancy") or []):
         if not isinstance(entry, dict):
             continue
         occ = int(_num(entry.get("occupancy"), 0))
         if occ <= 0:
             continue
-        adult = _money_amount(entry.get("basePrice"))
-        child = _money_amount(entry.get("childPrice"))
-        infant = _money_amount(entry.get("infantPrice"))
-        brackets.append({"code": f"occ{occ}", "min_pax": occ, "max_pax": occ,
-                         "unit_price": round(adult, 2),
-                         "unit_price_child": round(child, 2),
-                         "unit_price_infant": round(infant, 2),
-                         "name": f"{occ} pax", "raw": dict(entry)})
+        explicit[occ] = entry
+    brackets = [{"code": DEFAULT_BRACKET_CODE, "min_pax": min_occ, "max_pax": max_occ,
+                 "unit_price": round(base, 2),
+                 "unit_price_child": 0.0, "unit_price_infant": 0.0,
+                 "name": "default rate", "raw": None}]
+    for occ in range(min_occ, max_occ + 1):
+        entry = explicit.get(occ)
+        if entry:
+            adult = _money_amount(entry.get("basePrice"))
+            child = _money_amount(entry.get("childPrice"))
+            infant = _money_amount(entry.get("infantPrice"))
+            brackets.append({"code": f"occ{occ}", "min_pax": occ, "max_pax": occ,
+                             "unit_price": round(adult, 2),
+                             "unit_price_child": round(child, 2),
+                             "unit_price_infant": round(infant, 2),
+                             "name": f"{occ} pax", "raw": dict(entry)})
+        else:
+            brackets.append({"code": f"occ{occ}", "min_pax": occ, "max_pax": occ,
+                             "unit_price": round(base, 2),
+                             "unit_price_child": 0.0, "unit_price_infant": 0.0,
+                             "name": f"{occ} pax", "raw": None})
     return sorted(brackets, key=lambda b: (b["min_pax"], b["max_pax"]))
 
 
