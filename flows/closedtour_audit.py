@@ -18,7 +18,7 @@ import streamlit as st
 from flows.flow_ui_helpers import load_momira_suppliers as _load_momira_suppliers
 from list_response_utils import normalize_list_response
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 _KEY = "cta_"
 _WRAPPER_KEYS = ("closedTour", "closedTours", "items", "data", "results", "content")

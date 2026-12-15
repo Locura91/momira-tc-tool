@@ -42,7 +42,7 @@ import package_rollover_rules as prr
 import package_service_compare as psc
 from travelcompositor_api import TravelCompositorAPI
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 _PHASE_KEY = "pkr_phase"
 

@@ -24,7 +24,7 @@ PER-TYPE DIFFERENCES, all confined to PRODUCT_SPECS:
 import copy
 from typing import Any, Callable, Dict, List, Optional
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 
 def _record_of(item: Dict[str, Any]) -> Dict[str, Any]:

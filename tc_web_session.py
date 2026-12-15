@@ -19,7 +19,7 @@ import requests
 from bs4 import BeautifulSoup
 from typing import Optional
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 _BASE = "https://momira.travel"
 _LOGIN_URL = f"{_BASE}/login.xhtml"

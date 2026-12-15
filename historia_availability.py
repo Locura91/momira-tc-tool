@@ -42,7 +42,7 @@ import sys as _sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 TOOL_VERSION = "2026-12-09-historia-api-reader"
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 DIAGNOSTIC_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "historia_diagnostics")
 

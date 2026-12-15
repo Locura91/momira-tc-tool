@@ -12,7 +12,7 @@ This module provides a RouteMatcher class parameterized by product type, with:
 transfer_matcher.py and transport_matcher.py are thin wrappers that instantiate
 this with the right product_type string and re-export the same public API.
 """
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 import os
 import json

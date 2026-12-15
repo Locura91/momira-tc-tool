@@ -11,7 +11,7 @@ Ticket → render_ticket_price_refresh_flow (flows/price_refresh.py)
 ClosedTour → dedicated ClosedTour price audit (below, since no refresh flow exists yet)
 """
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 import streamlit as st
 import price_refresh

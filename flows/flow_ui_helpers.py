@@ -6,7 +6,7 @@ stay in sync without copy-pasting.
 import streamlit as st
 from ui_components import momira_active_suppliers
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 
 def load_momira_suppliers(client):

@@ -7,7 +7,7 @@ then the rest of the flow is handed off to the existing per-product flow module.
 """
 import streamlit as st
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 
 def render_image_bulk_flow(client):

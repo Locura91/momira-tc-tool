@@ -15,7 +15,7 @@ Usage: wired into app.py via FLEXIBLE_SCHEDULE_AUDIT_CHOICE menu entry.
 """
 import streamlit as st
 
-MODULE_BUILD = "2026-12-09-vehicle-supplement-fix"
+MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 # Candidate field names for "Flexible schedule" — TC's published schema does not
 # document this field, so we probe all known variants. Update once confirmed from
