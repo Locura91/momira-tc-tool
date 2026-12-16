@@ -293,100 +293,103 @@ def _generate_invoice_pdf(
 
 
 # ---------------------------------------------------------------------------
-# Streamlit UI
+# Streamlit UI — all labels in English (tool language), PDF content in chosen lang
 # ---------------------------------------------------------------------------
 def render_invoice_creation_flow(client=None):
     """Main entry point called from app.py."""
     st.header("🧾 Invoice Creation")
 
-    lang = st.radio("Language / Sprache", ["Deutsch", "English"],
+    # --- Step 1: TC booking or manual? ---
+    st.subheader("Step 1 — Do you have a TC booking number?")
+    col_bnr, col_load = st.columns([3, 1])
+    with col_bnr:
+        bnr = st.text_input("TC Booking number", key="inv_bnr",
+                             placeholder="BNR-123456 (leave empty for manual invoice)")
+    with col_load:
+        st.write("")  # spacer for alignment
+        load_clicked = st.button("🔍 Load booking", key="inv_load_bnr")
+
+    if load_clicked and bnr.strip():
+        _load_tc_booking(bnr.strip(), client)
+
+    has_tc_data = st.session_state.get("inv_tc_loaded", False)
+    is_manual = not bnr.strip() and not has_tc_data
+
+    if is_manual:
+        st.info("No booking number entered — manual invoice mode.")
+
+    st.divider()
+
+    # --- PDF language (content language, not UI) ---
+    lang = st.radio("Invoice language (PDF content)", ["English", "Deutsch"],
                     horizontal=True, key="inv_lang")
-    lang_code = "de" if lang == "Deutsch" else "en"
+    lang_code = "en" if lang == "English" else "de"
 
     st.divider()
 
     # --- Recipient ---
-    st.subheader(_t("recipient", lang_code))
+    st.subheader("Step 2 — Invoice recipient")
     col1, col2 = st.columns(2)
     with col1:
         rec_name = st.text_input("Name", key="inv_rec_name",
                                  placeholder="Familie Max Mustermann")
-        rec_street = st.text_input(
-            "Street" if lang_code == "en" else "Straße", key="inv_rec_street",
-            placeholder="Musterstr. 1")
+        rec_street = st.text_input("Street", key="inv_rec_street",
+                                   placeholder="Musterstr. 1")
     with col2:
-        rec_zip_city = st.text_input(
-            "ZIP / City" if lang_code == "en" else "PLZ / Ort", key="inv_rec_zip",
-            placeholder="12345 Musterstadt")
-        rec_country = st.text_input(
-            "Country" if lang_code == "en" else "Land", key="inv_rec_country",
-            placeholder="Deutschland")
+        rec_zip_city = st.text_input("ZIP / City", key="inv_rec_zip",
+                                     placeholder="12345 Musterstadt")
+        rec_country = st.text_input("Country", key="inv_rec_country",
+                                    placeholder="Deutschland")
 
     st.divider()
 
     # --- Invoice meta ---
-    st.subheader("Invoice details" if lang_code == "en" else "Rechnungsdetails")
+    st.subheader("Step 3 — Invoice details")
     col1, col2, col3 = st.columns(3)
     with col1:
-        inv_number = st.text_input(
-            _t("invoice_number", lang_code), key="inv_number",
-            placeholder=f"{date.today().strftime('%Y-%m-%d')}/001")
+        inv_number = st.text_input("Invoice number", key="inv_number",
+                                   placeholder=f"{date.today().strftime('%Y-%m-%d')}/001")
     with col2:
-        inv_date = st.date_input(_t("invoice_date", lang_code),
-                                 value=date.today(), key="inv_date")
+        inv_date = st.date_input("Invoice date", value=date.today(), key="inv_date")
     with col3:
-        cust_number = st.text_input(_t("customer_number", lang_code),
-                                    key="inv_cust_num", placeholder="optional")
+        cust_number = st.text_input("Customer number", key="inv_cust_num",
+                                    placeholder="optional")
 
-    svc_title = st.text_input(
-        _t("service_description", lang_code), key="inv_svc_title",
-        placeholder="Pauschalreise nach Thailand" if lang_code == "de"
-        else "Package tour to Thailand")
+    svc_title = st.text_input("Service description (title on invoice)", key="inv_svc_title",
+                              placeholder="Package tour to Thailand")
 
     st.divider()
-
-    # --- Mode selection ---
-    mode = st.radio(
-        "Input mode" if lang_code == "en" else "Eingabemodus",
-        ["Manual" if lang_code == "en" else "Manuell",
-         "TC Booking" if lang_code == "en" else "TC Buchung"],
-        horizontal=True, key="inv_mode")
-
-    is_manual = "manu" in mode.lower()
 
     # --- Line items ---
     if "inv_items" not in st.session_state:
         st.session_state.inv_items = [{"description": "", "subtitle": "", "total": 0.0}]
 
-    if is_manual:
-        _render_manual_items(lang_code)
-    else:
-        _render_tc_items(lang_code, client)
+    st.subheader("Step 4 — Line items")
+    if has_tc_data:
+        st.caption("Loaded from TC booking — you can still edit all fields below.")
+    _render_manual_items()
 
     st.divider()
 
     # --- Remarks ---
-    remarks = st.text_area(
-        _t("remarks", lang_code), key="inv_remarks",
-        placeholder="Kite-Gepäck ist auf allen Flügen & Transfers inklusive!"
-        if lang_code == "de" else "Special luggage included on all flights & transfers!")
+    remarks = st.text_area("Remarks (optional)", key="inv_remarks",
+                           placeholder="Special luggage included on all flights & transfers")
 
     # --- Preview total ---
     items = st.session_state.inv_items
     grand_total = sum(float(it.get("total", 0)) for it in items if it.get("description"))
-    st.metric(_t("invoice_total", lang_code), _fmt_eur(grand_total, lang_code))
+    st.metric("Invoice total", _fmt_eur(grand_total, lang_code))
 
     # --- Generate button ---
     st.divider()
     can_generate = (rec_name.strip() and inv_number.strip() and svc_title.strip()
                     and any(it.get("description") for it in items))
 
-    if st.button("📄 Generate PDF" if lang_code == "en" else "📄 PDF erstellen",
-                 type="primary", disabled=not can_generate):
+    if st.button("📄 Generate PDF", type="primary", disabled=not can_generate):
         recipient_lines = [l for l in [rec_name, rec_street, rec_zip_city, rec_country] if l.strip()]
         valid_items = [it for it in items if it.get("description")]
 
-        with st.spinner("Generating PDF..." if lang_code == "en" else "PDF wird erstellt..."):
+        with st.spinner("Generating PDF..."):
             pdf_bytes = _generate_invoice_pdf(
                 lang=lang_code,
                 recipient_lines=recipient_lines,
@@ -399,21 +402,19 @@ def render_invoice_creation_flow(client=None):
             )
 
         safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', inv_number.strip())
-        filename = f"Rechnung_{safe_name}.pdf" if lang_code == "de" else f"Invoice_{safe_name}.pdf"
+        filename = f"Invoice_{safe_name}.pdf" if lang_code == "en" else f"Rechnung_{safe_name}.pdf"
 
-        st.success(f"✅ {'PDF created!' if lang_code == 'en' else 'PDF erstellt!'}")
+        st.success("PDF created!")
         st.download_button(
-            label=f"⬇️ Download {filename}",
+            label=f"Download {filename}",
             data=pdf_bytes,
             file_name=filename,
             mime="application/pdf",
         )
 
 
-def _render_manual_items(lang_code: str):
-    """Render editable line items for manual invoice."""
-    st.subheader("Line items" if lang_code == "en" else "Positionen")
-
+def _render_manual_items():
+    """Render editable line items."""
     items = st.session_state.inv_items
     to_remove = None
 
@@ -421,26 +422,26 @@ def _render_manual_items(lang_code: str):
         cols = st.columns([5, 3, 2, 1])
         with cols[0]:
             desc = st.text_input(
-                f"{_t('service', lang_code)} {i+1}", value=item.get("description", ""),
+                f"Service {i+1}", value=item.get("description", ""),
                 key=f"inv_item_desc_{i}",
                 placeholder="Old Pike Cottages 12.–13.10.2026")
             items[i]["description"] = desc
         with cols[1]:
             sub = st.text_input(
-                "Details" if i == 0 else "Details ",
+                f"Details {i+1}",
                 value=item.get("subtitle", ""),
                 key=f"inv_item_sub_{i}",
-                placeholder="optional" if lang_code == "en" else "optional")
+                placeholder="optional")
             items[i]["subtitle"] = sub
         with cols[2]:
             total = st.number_input(
-                _t("total_price", lang_code) if i == 0 else f"{_t('total_price', lang_code)} ",
+                f"Total {i+1}",
                 value=float(item.get("total", 0)),
                 min_value=0.0, step=0.01, format="%.2f",
                 key=f"inv_item_total_{i}")
             items[i]["total"] = total
         with cols[3]:
-            st.write("")  # spacer
+            st.write("")
             if len(items) > 1 and st.button("🗑️", key=f"inv_item_del_{i}"):
                 to_remove = i
 
@@ -448,59 +449,43 @@ def _render_manual_items(lang_code: str):
         items.pop(to_remove)
         st.rerun()
 
-    if st.button("➕ Add position" if lang_code == "en" else "➕ Position hinzufügen",
-                 key="inv_add_item"):
+    if st.button("➕ Add position", key="inv_add_item"):
         items.append({"description": "", "subtitle": "", "total": 0.0})
         st.rerun()
 
 
-def _render_tc_items(lang_code: str, client):
-    """Load services from a TC booking and let user edit them."""
-    st.subheader("TC Booking" if lang_code == "en" else "TC Buchung")
+def _load_tc_booking(bnr: str, client):
+    """Load services from a TC booking into session state."""
+    if client is None:
+        st.error("No TC API connection.")
+        return
 
-    bnr = st.text_input(
-        "Booking number (BNR)" if lang_code == "en" else "Buchungsnummer (BNR)",
-        key="inv_bnr", placeholder="BNR-123456")
+    ref = bnr.upper().replace("BNR-", "").replace("BNR", "").strip()
+    if not ref:
+        return
 
-    if st.button("🔍 Load booking" if lang_code == "en" else "🔍 Buchung laden",
-                 key="inv_load_bnr"):
-        if not bnr.strip():
-            st.warning("Please enter a booking number." if lang_code == "en"
-                       else "Bitte Buchungsnummer eingeben.")
-            return
-        if client is None:
-            st.error("No TC API connection." if lang_code == "en"
-                     else "Keine TC API Verbindung.")
+    with st.spinner("Loading booking from Travel Compositor..."):
+        try:
+            booking = client.get_booking("momiratravel", ref)
+        except Exception as e:
+            st.error(f"API error: {e}")
             return
 
-        ref = bnr.strip().upper().replace("BNR-", "").replace("BNR", "")
-        with st.spinner("Loading..." if lang_code == "en" else "Laden..."):
-            try:
-                booking = client.get_booking("momiratravel", ref)
-            except Exception as e:
-                st.error(f"API error: {e}")
-                return
+    if not booking or (isinstance(booking, dict) and "error" in booking):
+        st.error(f"Booking not found: {ref}")
+        return
 
-        if not booking or (isinstance(booking, dict) and "error" in booking):
-            st.error(f"Booking not found: {ref}")
-            return
-
-        items = _extract_booking_services(booking, lang_code)
-        if items:
-            st.session_state.inv_items = items
-            st.success(f"{'Loaded' if lang_code == 'en' else 'Geladen'}: {len(items)} "
-                       f"{'services' if lang_code == 'en' else 'Leistungen'}")
-            st.rerun()
-        else:
-            st.warning("No services found in booking." if lang_code == "en"
-                       else "Keine Leistungen in der Buchung gefunden.")
-
-    # Always show editable items (either loaded or empty)
-    if st.session_state.inv_items and any(it.get("description") for it in st.session_state.inv_items):
-        _render_manual_items(lang_code)
+    items = _extract_booking_services(booking)
+    if items:
+        st.session_state.inv_items = items
+        st.session_state.inv_tc_loaded = True
+        st.success(f"Loaded {len(items)} services from booking {ref}")
+        st.rerun()
+    else:
+        st.warning("No services found in this booking.")
 
 
-def _extract_booking_services(booking: dict, lang_code: str) -> List[Dict[str, Any]]:
+def _extract_booking_services(booking: dict) -> List[Dict[str, Any]]:
     """Extract services from a TC BookedTripVO into invoice line items."""
     items = []
     services = booking.get("services") or []

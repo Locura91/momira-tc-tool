@@ -1212,7 +1212,7 @@ TOOL_FLIGHTMONITOR = "✈️ Flight Change Monitor"
 # people stop reading. See hotel_automap.py for why this can't be automated away.
 TOOL_HOTEL_AUTOMAP = "🔗 Hotels awaiting automap"
 TOOL_CLOSEDTOUR_AUDIT = "🔍 ClosedTour Audit"
-TOOL_VOUCHER = "🎫 Voucher / Invoice"
+TOOL_VOUCHER = "🎫 Voucher / Invoice Creation"
 
 # A Step 1 destination that is not a product type. It sits in the same list because that is
 # where a person looks when they have something to record about a supplier, even though
@@ -1561,7 +1561,11 @@ if st.session_state.active_tool == TOOL_HOTEL_AUTOMAP:
     st.stop()
 
 if st.session_state.active_tool == TOOL_VOUCHER:
-    tab_voucher, tab_invoice = st.tabs(["🎫 Voucher", "🧾 Invoice / Rechnung"])
+    st.markdown("""<style>
+    .stTabs [data-baseweb="tab-list"] button {font-size: 1.15rem; padding: 0.7rem 2rem;}
+    .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {font-weight: 700;}
+    </style>""", unsafe_allow_html=True)
+    tab_voucher, tab_invoice = st.tabs(["🎫  Voucher Creation", "🧾  Invoice Creation"])
     with tab_voucher:
         render_voucher_creation_flow(client)
     with tab_invoice:
