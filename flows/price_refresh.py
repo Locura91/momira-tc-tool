@@ -27,6 +27,10 @@ from app_helpers import (
     render_transport_manual_adjustment_flow, render_transport_price_consistency_flow,
 )
 
+# Safety threshold: a price drop beyond this fraction is likely an AI misread.
+# These are excluded from bulk-accept buttons and need individual confirmation.
+CRITICAL_DROP_PCT = 0.20
+
 _TRANSPORT_TYPE_OPTIONS = [
     ("CAR", "Car"), ("VAN", "Van"), ("BUS", "Bus"), ("FERRY", "Ferry"),
     ("TRAIN", "Train"), ("PLANE", "Plane"), ("COMBINED", "Combined"),
@@ -606,6 +610,18 @@ def render_price_refresh_flow(client, preselected_kind=None):
     def _has_cheaper_price(p):
         return any(c["new"] < c["old"] for c in p.get("changes", []))
 
+    # Safety threshold: a price drop >20% is likely an AI misread, not a real
+    # price change.  These are excluded from bulk-accept buttons and need
+    # individual confirmation.
+    def _has_critical_drop(p):
+        """True when any change is >CRITICAL_DROP_PCT cheaper than the live price."""
+        for c in p.get("changes", []):
+            if c["old"] > 0 and c["new"] < c["old"]:
+                drop = (c["old"] - c["new"]) / c["old"]
+                if drop > CRITICAL_DROP_PCT:
+                    return True
+        return False
+
     if changed:
         st.markdown(f"### 🔴 {len(changed)} route(s) — price difference found")
 
@@ -613,7 +629,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
     with acol1:
         if st.button("✅ Accept all", key="pr_accept_all", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed"
+                want = p["status"] == "changed" and not _has_critical_drop(p)
                 p["accepted"] = want
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
@@ -621,7 +637,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
     with acol2:
         if st.button("✅ Accept higher only", key="pr_accept_higher", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed" and not _has_cheaper_price(p)
+                want = p["status"] == "changed" and not _has_cheaper_price(p) and not _has_critical_drop(p)
                 p["accepted"] = want
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
@@ -726,9 +742,16 @@ def render_price_refresh_flow(client, preselected_kind=None):
                                    f":green[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}  ·  "
                                    f"*matches the live price*")
                     elif c["new"] < c["old"]:
-                        st.markdown(f"{c['min_pax']}–{c['max_pax']} pax{_period_label}: {c['old']} → "
-                                   f":orange[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}{_new_period_label}  ·  "
-                                   f"⚠️ *cheaper — requires individual acceptance*")
+                        _drop_pct = ((c["old"] - c["new"]) / c["old"] * 100) if c["old"] > 0 else 0
+                        _is_critical = _drop_pct > CRITICAL_DROP_PCT * 100
+                        if _is_critical:
+                            st.markdown(f"{c['min_pax']}–{c['max_pax']} pax{_period_label}: {c['old']} → "
+                                       f":red[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}{_new_period_label}  ·  "
+                                       f"🚨 **-{_drop_pct:.0f}% — likely AI misread, skipped by bulk accept**")
+                        else:
+                            st.markdown(f"{c['min_pax']}–{c['max_pax']} pax{_period_label}: {c['old']} → "
+                                       f":orange[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}{_new_period_label}  ·  "
+                                       f"⚠️ *cheaper — requires individual acceptance*")
                     else:
                         st.markdown(f"{c['min_pax']}–{c['max_pax']} pax{_period_label}: {c['old']} → "
                                    f":red[**{c['new']}**] {_ccy} *{_basis}*{_kind_label}{_new_period_label}")
@@ -1533,11 +1556,18 @@ def render_ticket_price_refresh_flow(client):
                 st.markdown(f"- **{route.get('name') or '(unnamed)'}** — priceType "
                            f"`{route.get('price_type') or '?'}`")
 
+    def _has_critical_drop_ticket(p):
+        for c in p.get("changes", []):
+            if c["old"] > 0 and c["new"] < c["old"]:
+                if (c["old"] - c["new"]) / c["old"] > CRITICAL_DROP_PCT:
+                    return True
+        return False
+
     acol1, acol2 = st.columns([1, 4])
     with acol1:
         if st.button("✅ Accept all", key="tpr_accept_all", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed"
+                want = p["status"] == "changed" and not _has_critical_drop_ticket(p)
                 p["accepted"] = want
                 ck = f"tpr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
@@ -1576,7 +1606,12 @@ def render_ticket_price_refresh_flow(client):
                         st.markdown(f"{_pax_label}: {c['old']} → :green[**{c['new']}**] {_ccy}  ·  "
                                    f"*matches the live price*")
                     else:
-                        st.markdown(f"{_pax_label}: {c['old']} → :red[**{c['new']}**] {_ccy}")
+                        _drop_pct_t = ((c["old"] - c["new"]) / c["old"] * 100) if c["old"] > 0 and c["new"] < c["old"] else 0
+                        if _drop_pct_t > CRITICAL_DROP_PCT * 100:
+                            st.markdown(f"{_pax_label}: {c['old']} → :red[**{c['new']}**] {_ccy}  ·  "
+                                       f"🚨 **-{_drop_pct_t:.0f}% — likely AI misread, skipped by bulk accept**")
+                        else:
+                            st.markdown(f"{_pax_label}: {c['old']} → :red[**{c['new']}**] {_ccy}")
                     if c.get("child_new") is not None:
                         st.caption(f"child ({_pax_label}): "
                                   f"{c.get('child_old') if c.get('child_old') is not None else '?'} → "
