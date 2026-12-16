@@ -228,11 +228,11 @@ def _generate_invoice_pdf(
     # --- Service title ---
     pdf.set_font("Helvetica", "B", 10)
     pdf.cell(0, 5, f"{_t('service_description', lang)}: {service_title}")
-    pdf.ln(3)
-    # underline
+    pdf.ln(7)
+    # underline — below the text with spacing
     pdf.set_draw_color(0, 0, 0)
     pdf.line(15, pdf.get_y(), 195, pdf.get_y())
-    pdf.ln(5)
+    pdf.ln(6)
 
     # --- Line items table ---
     pdf.set_font("Helvetica", "B", 9)
@@ -256,8 +256,16 @@ def _generate_invoice_pdf(
         total = float(item.get("total", 0))
         grand_total += total
 
+        # Separator line between positions (not before the first)
+        if i > 1:
+            pdf.set_draw_color(220, 220, 220)
+            pdf.line(15 + col_pos, pdf.get_y(), 195, pdf.get_y())
+            pdf.ln(4)
+
+        pdf.set_font("Helvetica", "B", 9)
         pdf.cell(col_pos, 5.5, str(i), border=0)
         pdf.cell(col_service + col_total, 5.5, desc, border=0)
+        pdf.set_font("Helvetica", "", 9)
         pdf.ln(5.5)
         if sub:
             pdf.set_font("Helvetica", "", 8)
@@ -287,20 +295,21 @@ def _generate_invoice_pdf(
                     pdf.multi_cell(col_service + col_total - 2, 4, line, border=0)
             pdf.ln(3)
             pdf.set_font("Helvetica", "", 9)
-    pdf.ln(6)
+        pdf.ln(4)
+    pdf.ln(4)
 
     # --- Total ---
     pdf.set_draw_color(0, 0, 0)
     pdf.line(15, pdf.get_y(), 195, pdf.get_y())
-    pdf.ln(4)
-    pdf.set_font("Helvetica", "B", 11)
+    pdf.ln(6)
+    pdf.set_font("Helvetica", "B", 12)
     total_label = f"{_t('invoice_total', lang)}:"
     total_str = _fmt_eur(grand_total, lang)
-    pdf.cell(col_pos + col_service, 7, total_label, border=0)
-    pdf.cell(col_total, 7, total_str, border=0, align="R")
-    pdf.ln(3)
+    pdf.cell(col_pos + col_service, 8, total_label, border=0)
+    pdf.cell(col_total, 8, total_str, border=0, align="R")
+    pdf.ln(10)
     pdf.set_draw_color(0, 0, 0)
-    pdf.line(15, pdf.get_y() + 1, 195, pdf.get_y() + 1)
+    pdf.line(15, pdf.get_y(), 195, pdf.get_y())
     pdf.ln(10)
 
     # --- Remarks ---
@@ -412,7 +421,7 @@ def render_invoice_creation_flow(client=None):
     can_generate = (rec_name.strip() and inv_number.strip() and svc_title.strip()
                     and any(it.get("description") for it in items))
 
-    if st.button("📄 Generate PDF", type="primary", disabled=not can_generate):
+    if st.button("👁️ Preview PDF", type="primary", disabled=not can_generate):
         recipient_lines = [l for l in [rec_name, rec_street, rec_zip_city, rec_country] if l.strip()]
         valid_items = [it for it in items if it.get("description")]
 
@@ -428,12 +437,30 @@ def render_invoice_creation_flow(client=None):
                 remarks=remarks.strip(),
             )
 
-        safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', inv_number.strip())
-        filename = f"Invoice_{safe_name}.pdf" if lang_code == "en" else f"Rechnung_{safe_name}.pdf"
+        st.session_state.inv_pdf_bytes = pdf_bytes
+        st.session_state.inv_pdf_lang = lang_code
+        st.session_state.inv_pdf_number = inv_number.strip()
+        st.rerun()
 
-        st.success("PDF created!")
+    # --- PDF preview + download ---
+    if "inv_pdf_bytes" in st.session_state:
+        pdf_bytes = st.session_state.inv_pdf_bytes
+        lang_pdf = st.session_state.get("inv_pdf_lang", "en")
+        inv_num = st.session_state.get("inv_pdf_number", "invoice")
+        safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', inv_num)
+        filename = f"Invoice_{safe_name}.pdf" if lang_pdf == "en" else f"Rechnung_{safe_name}.pdf"
+
+        import base64
+        b64 = base64.b64encode(pdf_bytes).decode()
+        pdf_display = (
+            f'<iframe src="data:application/pdf;base64,{b64}" '
+            f'width="100%" height="800" type="application/pdf"></iframe>'
+        )
+        st.markdown("### PDF Preview")
+        st.markdown(pdf_display, unsafe_allow_html=True)
+
         st.download_button(
-            label=f"Download {filename}",
+            label=f"⬇️ Download {filename}",
             data=pdf_bytes,
             file_name=filename,
             mime="application/pdf",
@@ -474,9 +501,10 @@ def _empty_item() -> dict:
         "arrival": "",
         "transport_date": None,
         "hotel_name": "",
+        "hotel_room": "",
         "check_in": None,
         "check_out": None,
-        "meal_type": "",
+        "meal_type": "Room only",
         "transfer_company": "",
         "transfer_date": None,
         "transfer_route": "",
@@ -538,9 +566,18 @@ def _render_manual_items():
                     key=f"inv_tdate_{i}", format="DD.MM.YYYY")
 
             elif stype == "Hotel":
-                items[i]["hotel_name"] = st.text_input(
-                    "Hotel name", value=item.get("hotel_name", ""),
-                    key=f"inv_hotel_{i}", placeholder="e.g. Old Pike Cottages")
+                c1, c2 = st.columns(2)
+                with c1:
+                    items[i]["hotel_name"] = st.text_input(
+                        "Hotel name", value=item.get("hotel_name", ""),
+                        key=f"inv_hotel_{i}", placeholder="e.g. Safir Hotel Cairo")
+                with c2:
+                    items[i]["hotel_room"] = st.text_input(
+                        "Room type", value=item.get("hotel_room", ""),
+                        key=f"inv_room_{i}", placeholder="e.g. 03 Standard Double Rooms")
+                _MEAL_OPTIONS = ["Room only", "Breakfast", "Half board", "Full board", "All-inclusive"]
+                cur_meal = item.get("meal_type", "Room only")
+                meal_idx = _MEAL_OPTIONS.index(cur_meal) if cur_meal in _MEAL_OPTIONS else 0
                 c1, c2, c3 = st.columns(3)
                 with c1:
                     items[i]["check_in"] = st.date_input(
@@ -551,9 +588,9 @@ def _render_manual_items():
                         "Check-out", value=item.get("check_out"),
                         key=f"inv_cout_{i}", format="DD.MM.YYYY")
                 with c3:
-                    items[i]["meal_type"] = st.text_input(
-                        "Meal plan", value=item.get("meal_type", ""),
-                        key=f"inv_meal_{i}", placeholder="e.g. Breakfast included")
+                    items[i]["meal_type"] = st.selectbox(
+                        "Meal plan", _MEAL_OPTIONS, index=meal_idx,
+                        key=f"inv_meal_{i}")
 
             elif stype == "Transfer":
                 c1, c2 = st.columns(2)
@@ -658,17 +695,21 @@ def _build_item_text(item: dict):
 
     elif stype == "Hotel":
         name = item.get("hotel_name", "")
+        room = item.get("hotel_room", "")
         ci = item.get("check_in")
         co = item.get("check_out")
         meal = item.get("meal_type", "")
-        item["description"] = name or "Hotel"
+        desc_parts = [p for p in [name, room] if p]
+        if meal and meal != "Room only":
+            desc_parts.append(meal)
+        item["description"] = " - ".join(desc_parts) if desc_parts else "Hotel"
         parts = []
         if ci and co:
             ci_s = _fmt_date(ci) if isinstance(ci, date) else str(ci)
             co_s = _fmt_date(co) if isinstance(co, date) else str(co)
             parts.append(f"{ci_s} - {co_s}")
-        if meal:
-            parts.append(meal)
+        if meal and meal != "Room only":
+            parts.append(f"with {meal}")
         item["subtitle"] = " · ".join(parts)
 
     elif stype == "Transfer":
