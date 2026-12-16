@@ -259,6 +259,28 @@ def _generate_invoice_pdf(
             pdf.cell(col_service, 4.5, sub, border=0)
             pdf.ln(5)
             pdf.set_font("Helvetica", "", 9)
+        # Package Tour itinerary — multi-line block
+        itinerary = item.get("itinerary", "").strip()
+        if itinerary:
+            pdf.set_font("Helvetica", "", 8)
+            pdf.ln(2)
+            for line in itinerary.split("\n"):
+                line = line.rstrip()
+                x_indent = 15 + col_pos
+                if not line:
+                    pdf.ln(2)
+                    continue
+                # Day headers (lines with | or all-caps date) get bold
+                if "|" in line or (line == line.upper() and len(line) > 5):
+                    pdf.set_font("Helvetica", "B", 8)
+                    pdf.set_x(x_indent)
+                    pdf.multi_cell(col_service + col_total - 2, 4.5, line, border=0)
+                    pdf.set_font("Helvetica", "", 8)
+                else:
+                    pdf.set_x(x_indent)
+                    pdf.multi_cell(col_service + col_total - 2, 4, line, border=0)
+            pdf.ln(3)
+            pdf.set_font("Helvetica", "", 9)
     pdf.ln(6)
 
     # --- Total ---
@@ -419,6 +441,7 @@ SERVICE_TYPES = [
     "Transfer",
     "Excursion / Ticket",
     "Closed Tour",
+    "Package Tour",
     "Additional Service",
 ]
 
@@ -428,6 +451,7 @@ _SERVICE_TYPE_ICONS = {
     "Transfer": "🚐",
     "Excursion / Ticket": "🎟️",
     "Closed Tour": "🗺️",
+    "Package Tour": "📋",
     "Additional Service": "📦",
 }
 
@@ -455,6 +479,7 @@ def _empty_item() -> dict:
         "tour_date_from": None,
         "tour_date_to": None,
         "extra_details": "",
+        "itinerary": "",
     }
 
 
@@ -567,6 +592,25 @@ def _render_manual_items():
                     "Details (optional)", value=item.get("extra_details", ""),
                     key=f"inv_tourdetails_{i}", placeholder="e.g. English guide, standard hotels")
 
+            elif stype == "Package Tour":
+                items[i]["description"] = st.text_input(
+                    "Package name", value=item.get("description", ""),
+                    key=f"inv_item_desc_{i}", placeholder="e.g. Egypt Classic 7D/6N")
+                c1, c2 = st.columns(2)
+                with c1:
+                    items[i]["tour_date_from"] = st.date_input(
+                        "From", value=item.get("tour_date_from"),
+                        key=f"inv_pkgfrom_{i}", format="DD.MM.YYYY")
+                with c2:
+                    items[i]["tour_date_to"] = st.date_input(
+                        "To", value=item.get("tour_date_to"),
+                        key=f"inv_pkgto_{i}", format="DD.MM.YYYY")
+                items[i]["itinerary"] = st.text_area(
+                    "Itinerary (paste full text — line breaks preserved)",
+                    value=item.get("itinerary", ""),
+                    key=f"inv_itinerary_{i}", height=300,
+                    placeholder="MONDAY 28 DECEMBER 2026 | ARRIVAL\n17:55 Arrive at Cairo International Airport\n...")
+
             elif stype == "Additional Service":
                 items[i]["description"] = st.text_input(
                     "Service name", value=item.get("description", ""),
@@ -657,6 +701,16 @@ def _build_item_text(item: dict):
             parts.append(f"{df_s} - {dt_s}")
         if details:
             parts.append(details)
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Package Tour":
+        df = item.get("tour_date_from")
+        dt = item.get("tour_date_to")
+        parts = []
+        if df and dt:
+            df_s = _fmt_date(df) if isinstance(df, date) else str(df)
+            dt_s = _fmt_date(dt) if isinstance(dt, date) else str(dt)
+            parts.append(f"{df_s} - {dt_s}")
         item["subtitle"] = " · ".join(parts)
 
     elif stype == "Additional Service":
