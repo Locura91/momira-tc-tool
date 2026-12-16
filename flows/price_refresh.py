@@ -622,14 +622,26 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     return True
         return False
 
+    # Count routes with critical price drops (>20% cheaper)
+    _critical_routes = [p for p in changed if _has_critical_drop(p)]
+
     if changed:
         st.markdown(f"### 🔴 {len(changed)} route(s) — price difference found")
+
+    if _critical_routes:
+        _names = ", ".join(f"**{p['route'].get('name') or p['route'].get('id')}**"
+                           for p in _critical_routes)
+        st.error(
+            f"🚨 **{len(_critical_routes)} route(s) with >20% price drop** — "
+            f"likely AI misread, please double-check before accepting!\n\n"
+            f"Affected: {_names}"
+        )
 
     acol1, acol2, acol3 = st.columns(3)
     with acol1:
         if st.button("✅ Accept all", key="pr_accept_all", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed" and not _has_critical_drop(p)
+                want = p["status"] == "changed"
                 p["accepted"] = want
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
@@ -637,7 +649,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
     with acol2:
         if st.button("✅ Accept higher only", key="pr_accept_higher", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed" and not _has_cheaper_price(p) and not _has_critical_drop(p)
+                want = p["status"] == "changed" and not _has_cheaper_price(p)
                 p["accepted"] = want
                 ck = f"pr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
@@ -1563,11 +1575,21 @@ def render_ticket_price_refresh_flow(client):
                     return True
         return False
 
+    _critical_tickets = [p for p in changed if _has_critical_drop_ticket(p)]
+    if _critical_tickets:
+        _tnames = ", ".join(f"**{p['route'].get('name') or '(unnamed)'}**"
+                            for p in _critical_tickets)
+        st.error(
+            f"🚨 **{len(_critical_tickets)} modality(ies) with >20% price drop** — "
+            f"likely AI misread, please double-check before accepting!\n\n"
+            f"Affected: {_tnames}"
+        )
+
     acol1, acol2 = st.columns([1, 4])
     with acol1:
         if st.button("✅ Accept all", key="tpr_accept_all", use_container_width=True):
             for p in proposals:
-                want = p["status"] == "changed" and not _has_critical_drop_ticket(p)
+                want = p["status"] == "changed"
                 p["accepted"] = want
                 ck = f"tpr_ok_{p['index']}_{p.get('widget_token', 'g0')}"
                 st.session_state[ck] = want
