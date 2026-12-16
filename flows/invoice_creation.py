@@ -53,6 +53,8 @@ _T = {
         "invoice_total": "Rechnungsbetrag",
         "thanks": "Vielen Dank für Ihr Vertrauen.",
         "regards": "Mit freundlichen Grüßen",
+        "enjoy": "Mit freundlichen Grüßen,",
+        "your_team": "Dein Momira Travel Team",
         "payment_terms": "Zahlungsbedingungen",
         "payment_text": "Bitte überweisen Sie den Rechnungsbetrag innerhalb von 30 Tagen ohne Abzug auf folgendes Konto:",
         "account_holder": "Kontoinhaber",
@@ -80,6 +82,8 @@ _T = {
         "invoice_total": "Invoice total",
         "thanks": "Thank you for your trust.",
         "regards": "Kind regards",
+        "enjoy": "Enjoy your holiday,",
+        "your_team": "Your Momira Travel Team",
         "payment_terms": "Payment terms",
         "payment_text": "Please transfer the invoice amount within 30 days without deduction to the following account:",
         "account_holder": "Account holder",
@@ -168,7 +172,7 @@ def _generate_invoice_pdf(
             self.ln(10)
 
         def footer(self):
-            self.set_y(-40)
+            self.set_y(-43)
             self.set_draw_color(0, 0, 0)
             self.line(15, self.get_y(), 195, self.get_y())
             self.ln(3)
@@ -179,7 +183,6 @@ def _generate_invoice_pdf(
             self.multi_cell(0, 3.5, _t("payment_text", lang))
             self.ln(2)
             self.set_font("Helvetica", "", 7.5)
-            x = self.get_x()
             self.cell(30, 3.5, f"{_t('account_holder', lang)}:")
             self.cell(0, 3.5, COMPANY["name"])
             self.ln(3.5)
@@ -188,8 +191,13 @@ def _generate_invoice_pdf(
             self.ln(3.5)
             self.cell(30, 3.5, "BIC:")
             self.cell(0, 3.5, COMPANY["bic"])
+            # Page number
+            self.set_y(-8)
+            self.set_font("Helvetica", "", 7)
+            self.cell(0, 4, f"Page {self.page_no()}/{{nb}}", align="C")
 
     pdf = InvoicePDF()
+    pdf.alias_nb_pages()
     pdf.add_page()
 
     y_start = pdf.get_y()
@@ -305,11 +313,10 @@ def _generate_invoice_pdf(
 
     # --- Closing ---
     pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 5, _t("thanks", lang))
+    pdf.ln(3)
+    pdf.cell(0, 5, _t("enjoy", lang))
     pdf.ln(7)
-    pdf.cell(0, 5, _t("regards", lang))
-    pdf.ln(7)
-    pdf.cell(0, 5, COMPANY["name"])
+    pdf.cell(0, 5, _t("your_team", lang))
 
     return bytes(pdf.output())
 
