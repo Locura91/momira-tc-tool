@@ -2430,6 +2430,11 @@ def _rebuild_transfer_prices(route: Dict[str, Any],
         entry = dict(bracket.get("raw") or {})
         entry["occupancy"] = occupancy
         entry["basePrice"] = _money(price, entry.get("basePrice"))
+        # Carry the parent transfer's priceByPax onto every occupancy entry —
+        # TC defaults missing priceByPax to True, so a per-vehicle transfer
+        # (priceByPax=False) would silently flip new entries to per-pax pricing.
+        if "priceByPax" in payload:
+            entry["priceByPax"] = payload["priceByPax"]
         # Only write a childPrice / infantPrice field when we have one to carry - leaving the
         # field absent lets TC fall back to no child rate, matching the shape of a fresh entry.
         if child_price > 0.005:
