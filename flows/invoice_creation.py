@@ -311,7 +311,7 @@ def _generate_invoice_pdf(
     pdf.ln(7)
     pdf.cell(0, 5, COMPANY["name"])
 
-    return pdf.output()
+    return bytes(pdf.output())
 
 
 # ---------------------------------------------------------------------------
