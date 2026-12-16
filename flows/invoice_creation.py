@@ -241,8 +241,7 @@ def _generate_invoice_pdf(
     col_total = 40
     # Header row
     pdf.cell(col_pos, 6, _t("pos", lang), border=0)
-    pdf.cell(col_service, 6, _t("service", lang), border=0)
-    pdf.cell(col_total, 6, _t("total_price", lang), border=0, align="R")
+    pdf.cell(col_service + col_total, 6, _t("service", lang), border=0)
     pdf.ln(7)
     pdf.set_draw_color(180, 180, 180)
     pdf.line(15, pdf.get_y(), 195, pdf.get_y())
@@ -258,8 +257,7 @@ def _generate_invoice_pdf(
         grand_total += total
 
         pdf.cell(col_pos, 5.5, str(i), border=0)
-        pdf.cell(col_service, 5.5, desc, border=0)
-        pdf.cell(col_total, 5.5, _fmt_eur(total, lang), border=0, align="R")
+        pdf.cell(col_service + col_total, 5.5, desc, border=0)
         pdf.ln(5.5)
         if sub:
             pdf.set_font("Helvetica", "", 8)
