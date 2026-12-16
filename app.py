@@ -1438,8 +1438,9 @@ if st.session_state.active_tool is None:
         (TOOL_VOUCHER, "tool_btn_voucher",
          "Generate a printable voucher for a marketplace booking.",
          "Enter a booking reference, review the pre-filled details, and download or share "
-         "a clean voucher PDF — no prices shown.",
-         "Transfers · Transports · Tickets"),
+         "a clean voucher PDF — no prices shown. Flight vouchers include PNR, baggage, "
+         "passenger list, and a Manage My Booking link.",
+         "Transfers · Flights · Transports · Tickets"),
     ]
 
     for _row_cards in [_TOOL_CARDS[i:i+3] for i in range(0, len(_TOOL_CARDS), 3)]:
@@ -1494,6 +1495,22 @@ if st.session_state.active_tool is None:
             st.rerun()
         st.caption("Paste in a booking reference (BNR-XXXX) and check its flight(s) against live "
                   "flight data. v1 test phase — manual lookup only, no cron job yet.")
+
+    with st.expander("🗄️ Archive — one-time tools & past utilities"):
+        st.caption("Tools built for a specific one-time task (data cleanup, audit, migration). "
+                  "Kept here for reference — not needed in the daily workflow.")
+        if st.button(FLEXIBLE_SCHEDULE_AUDIT_CHOICE, key="archive_btn_fsa", use_container_width=True):
+            st.session_state.active_tool = TOOL_UPDATE
+            st.session_state.product_type = BULK_ACTIONS_CHOICE
+            st.session_state.bulk_action = FLEXIBLE_SCHEDULE_AUDIT_CHOICE
+            st.rerun()
+        st.caption("List all transports that have \"Flexible schedule\" ticked — these need to be unticked.")
+        if st.button(TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE, key="archive_btn_tsmc", use_container_width=True):
+            st.session_state.active_tool = TOOL_UPDATE
+            st.session_state.product_type = BULK_ACTIONS_CHOICE
+            st.session_state.bulk_action = TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE
+            st.rerun()
+        st.caption("Find all transport segments with a non-empty Model field (e.g. \"Private\") and clear it.")
     st.stop()
 
 # ---- Outreach tool: hand straight off, it has no product-type step ----
@@ -1634,16 +1651,6 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         st.rerun()
     st.caption("Scan a supplier's live products and flag what looks wrong — expiring "
                "prices, missing prices, wrong end dates. Transport · Ticket · Transfer.")
-
-    if st.button(FLEXIBLE_SCHEDULE_AUDIT_CHOICE, key="bulk_choice_fsa", use_container_width=True):
-        st.session_state.bulk_action = FLEXIBLE_SCHEDULE_AUDIT_CHOICE
-        st.rerun()
-    st.caption("List all transports that have \"Flexible schedule\" ticked — these need to be unticked.")
-
-    if st.button(TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE, key="bulk_choice_tsmc", use_container_width=True):
-        st.session_state.bulk_action = TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE
-        st.rerun()
-    st.caption("Find all transport segments with a non-empty Model field (e.g. \"Private\") and clear it.")
 
     st.stop()
 
