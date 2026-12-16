@@ -362,7 +362,7 @@ def render_invoice_creation_flow(client=None):
 
     # --- Line items ---
     if "inv_items" not in st.session_state:
-        st.session_state.inv_items = [{"description": "", "subtitle": "", "total": 0.0}]
+        st.session_state.inv_items = [_empty_item()]
 
     st.subheader("Step 4 — Line items")
     if has_tc_data:
@@ -413,45 +413,255 @@ def render_invoice_creation_flow(client=None):
         )
 
 
+SERVICE_TYPES = [
+    "Transport (Flight)",
+    "Hotel",
+    "Transfer",
+    "Excursion / Ticket",
+    "Closed Tour",
+    "Additional Service",
+]
+
+_SERVICE_TYPE_ICONS = {
+    "Transport (Flight)": "✈️",
+    "Hotel": "🏨",
+    "Transfer": "🚐",
+    "Excursion / Ticket": "🎟️",
+    "Closed Tour": "🗺️",
+    "Additional Service": "📦",
+}
+
+
+def _empty_item() -> dict:
+    return {
+        "service_type": SERVICE_TYPES[0],
+        "description": "",
+        "subtitle": "",
+        "total": 0.0,
+        # type-specific fields
+        "airline": "",
+        "flight_number": "",
+        "departure": "",
+        "arrival": "",
+        "transport_date": None,
+        "hotel_name": "",
+        "check_in": None,
+        "check_out": None,
+        "meal_type": "",
+        "transfer_company": "",
+        "transfer_date": None,
+        "transfer_route": "",
+        "tour_name": "",
+        "tour_date_from": None,
+        "tour_date_to": None,
+        "extra_details": "",
+    }
+
+
 def _render_manual_items():
-    """Render editable line items."""
+    """Render editable line items with service type selector and type-specific fields."""
     items = st.session_state.inv_items
     to_remove = None
 
     for i, item in enumerate(items):
-        cols = st.columns([5, 3, 2, 1])
-        with cols[0]:
-            desc = st.text_input(
-                f"Service {i+1}", value=item.get("description", ""),
-                key=f"inv_item_desc_{i}",
-                placeholder="Old Pike Cottages 12.–13.10.2026")
-            items[i]["description"] = desc
-        with cols[1]:
-            sub = st.text_input(
-                f"Details {i+1}",
-                value=item.get("subtitle", ""),
-                key=f"inv_item_sub_{i}",
-                placeholder="optional")
-            items[i]["subtitle"] = sub
-        with cols[2]:
-            total = st.number_input(
-                f"Total {i+1}",
-                value=float(item.get("total", 0)),
-                min_value=0.0, step=0.01, format="%.2f",
-                key=f"inv_item_total_{i}")
-            items[i]["total"] = total
-        with cols[3]:
-            st.write("")
-            if len(items) > 1 and st.button("🗑️", key=f"inv_item_del_{i}"):
-                to_remove = i
+        icon = _SERVICE_TYPE_ICONS.get(item.get("service_type", ""), "📋")
+        with st.expander(f"{icon}  Position {i+1} — {item.get('service_type', 'Select type')}", expanded=True):
+            # Row 1: service type + total + delete
+            c_type, c_total, c_del = st.columns([4, 2, 1])
+            with c_type:
+                cur_type = item.get("service_type", SERVICE_TYPES[0])
+                idx = SERVICE_TYPES.index(cur_type) if cur_type in SERVICE_TYPES else 0
+                stype = st.selectbox(
+                    "Service type", SERVICE_TYPES, index=idx,
+                    key=f"inv_stype_{i}")
+                items[i]["service_type"] = stype
+            with c_total:
+                total = st.number_input(
+                    "Total (EUR)", value=float(item.get("total", 0)),
+                    min_value=0.0, step=0.01, format="%.2f",
+                    key=f"inv_item_total_{i}")
+                items[i]["total"] = total
+            with c_del:
+                st.write("")
+                if len(items) > 1 and st.button("🗑️ Remove", key=f"inv_item_del_{i}"):
+                    to_remove = i
+
+            # Type-specific fields
+            if stype == "Transport (Flight)":
+                c1, c2 = st.columns(2)
+                with c1:
+                    items[i]["airline"] = st.text_input(
+                        "Airline", value=item.get("airline", ""),
+                        key=f"inv_airline_{i}", placeholder="e.g. Turkish Airlines")
+                    items[i]["departure"] = st.text_input(
+                        "From (airport/city)", value=item.get("departure", ""),
+                        key=f"inv_dep_{i}", placeholder="e.g. Stuttgart (STR)")
+                with c2:
+                    items[i]["flight_number"] = st.text_input(
+                        "Flight number (optional)", value=item.get("flight_number", ""),
+                        key=f"inv_flightno_{i}", placeholder="e.g. TK 1734")
+                    items[i]["arrival"] = st.text_input(
+                        "To (airport/city)", value=item.get("arrival", ""),
+                        key=f"inv_arr_{i}", placeholder="e.g. Bangkok (BKK)")
+                items[i]["transport_date"] = st.date_input(
+                    "Flight date", value=item.get("transport_date"),
+                    key=f"inv_tdate_{i}", format="DD.MM.YYYY")
+
+            elif stype == "Hotel":
+                items[i]["hotel_name"] = st.text_input(
+                    "Hotel name", value=item.get("hotel_name", ""),
+                    key=f"inv_hotel_{i}", placeholder="e.g. Old Pike Cottages")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    items[i]["check_in"] = st.date_input(
+                        "Check-in", value=item.get("check_in"),
+                        key=f"inv_cin_{i}", format="DD.MM.YYYY")
+                with c2:
+                    items[i]["check_out"] = st.date_input(
+                        "Check-out", value=item.get("check_out"),
+                        key=f"inv_cout_{i}", format="DD.MM.YYYY")
+                with c3:
+                    items[i]["meal_type"] = st.text_input(
+                        "Meal plan", value=item.get("meal_type", ""),
+                        key=f"inv_meal_{i}", placeholder="e.g. Breakfast included")
+
+            elif stype == "Transfer":
+                c1, c2 = st.columns(2)
+                with c1:
+                    items[i]["transfer_company"] = st.text_input(
+                        "Transfer company", value=item.get("transfer_company", ""),
+                        key=f"inv_tcomp_{i}", placeholder="e.g. Bangkok Transfers Co.")
+                    items[i]["transfer_route"] = st.text_input(
+                        "Route", value=item.get("transfer_route", ""),
+                        key=f"inv_troute_{i}", placeholder="e.g. Airport → Hotel")
+                with c2:
+                    items[i]["transfer_date"] = st.date_input(
+                        "Transfer date", value=item.get("transfer_date"),
+                        key=f"inv_trdate_{i}", format="DD.MM.YYYY")
+
+            elif stype == "Excursion / Ticket":
+                items[i]["description"] = st.text_input(
+                    "Excursion / Ticket name", value=item.get("description", ""),
+                    key=f"inv_item_desc_{i}", placeholder="e.g. Elephant Hills 2D/1N")
+                items[i]["transport_date"] = st.date_input(
+                    "Date", value=item.get("transport_date"),
+                    key=f"inv_exdate_{i}", format="DD.MM.YYYY")
+                items[i]["extra_details"] = st.text_input(
+                    "Details (optional)", value=item.get("extra_details", ""),
+                    key=f"inv_exdetails_{i}", placeholder="e.g. Including lunch & kayaking")
+
+            elif stype == "Closed Tour":
+                items[i]["tour_name"] = st.text_input(
+                    "Tour name", value=item.get("tour_name", ""),
+                    key=f"inv_tour_{i}", placeholder="e.g. Golden Triangle 5D/4N")
+                c1, c2 = st.columns(2)
+                with c1:
+                    items[i]["tour_date_from"] = st.date_input(
+                        "From", value=item.get("tour_date_from"),
+                        key=f"inv_tfrom_{i}", format="DD.MM.YYYY")
+                with c2:
+                    items[i]["tour_date_to"] = st.date_input(
+                        "To", value=item.get("tour_date_to"),
+                        key=f"inv_tto_{i}", format="DD.MM.YYYY")
+                items[i]["extra_details"] = st.text_input(
+                    "Details (optional)", value=item.get("extra_details", ""),
+                    key=f"inv_tourdetails_{i}", placeholder="e.g. English guide, standard hotels")
+
+            elif stype == "Additional Service":
+                items[i]["description"] = st.text_input(
+                    "Service name", value=item.get("description", ""),
+                    key=f"inv_item_desc_{i}", placeholder="e.g. Travel insurance")
+                items[i]["extra_details"] = st.text_input(
+                    "Details (optional)", value=item.get("extra_details", ""),
+                    key=f"inv_adddetails_{i}", placeholder="e.g. Valid for entire trip duration")
+
+            # Auto-build description + subtitle from type-specific fields
+            _build_item_text(items[i])
 
     if to_remove is not None:
         items.pop(to_remove)
         st.rerun()
 
     if st.button("➕ Add position", key="inv_add_item"):
-        items.append({"description": "", "subtitle": "", "total": 0.0})
+        items.append(_empty_item())
         st.rerun()
+
+
+def _build_item_text(item: dict):
+    """Auto-compose description and subtitle from the type-specific fields."""
+    stype = item.get("service_type", "")
+
+    if stype == "Transport (Flight)":
+        dep = item.get("departure", "")
+        arr = item.get("arrival", "")
+        airline = item.get("airline", "")
+        fno = item.get("flight_number", "")
+        d = item.get("transport_date")
+        item["description"] = f"Flight: {dep} - {arr}" if dep and arr else airline or "Flight"
+        parts = []
+        if airline:
+            parts.append(airline)
+        if fno:
+            parts.append(fno)
+        if d:
+            parts.append(_fmt_date(d) if isinstance(d, date) else str(d))
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Hotel":
+        name = item.get("hotel_name", "")
+        ci = item.get("check_in")
+        co = item.get("check_out")
+        meal = item.get("meal_type", "")
+        item["description"] = name or "Hotel"
+        parts = []
+        if ci and co:
+            ci_s = _fmt_date(ci) if isinstance(ci, date) else str(ci)
+            co_s = _fmt_date(co) if isinstance(co, date) else str(co)
+            parts.append(f"{ci_s} - {co_s}")
+        if meal:
+            parts.append(meal)
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Transfer":
+        company = item.get("transfer_company", "")
+        route = item.get("transfer_route", "")
+        d = item.get("transfer_date")
+        item["description"] = f"Transfer: {route}" if route else company or "Transfer"
+        parts = []
+        if company and route:
+            parts.append(company)
+        if d:
+            parts.append(_fmt_date(d) if isinstance(d, date) else str(d))
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Excursion / Ticket":
+        d = item.get("transport_date")
+        details = item.get("extra_details", "")
+        parts = []
+        if d:
+            parts.append(_fmt_date(d) if isinstance(d, date) else str(d))
+        if details:
+            parts.append(details)
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Closed Tour":
+        name = item.get("tour_name", "")
+        df = item.get("tour_date_from")
+        dt = item.get("tour_date_to")
+        details = item.get("extra_details", "")
+        item["description"] = name or "Closed Tour"
+        parts = []
+        if df and dt:
+            df_s = _fmt_date(df) if isinstance(df, date) else str(df)
+            dt_s = _fmt_date(dt) if isinstance(dt, date) else str(dt)
+            parts.append(f"{df_s} - {dt_s}")
+        if details:
+            parts.append(details)
+        item["subtitle"] = " · ".join(parts)
+
+    elif stype == "Additional Service":
+        details = item.get("extra_details", "")
+        item["subtitle"] = details
 
 
 def _load_tc_booking(bnr: str, client):

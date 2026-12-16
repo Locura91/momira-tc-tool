@@ -1562,8 +1562,15 @@ if st.session_state.active_tool == TOOL_HOTEL_AUTOMAP:
 
 if st.session_state.active_tool == TOOL_VOUCHER:
     st.markdown("""<style>
-    .stTabs [data-baseweb="tab-list"] button {font-size: 1.15rem; padding: 0.7rem 2rem;}
-    .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {font-weight: 700;}
+    .stTabs [data-baseweb="tab-list"] {gap: 0.5rem;}
+    .stTabs [data-baseweb="tab-list"] button {
+        font-size: 1.5rem; padding: 1rem 2.5rem; border-radius: 10px 10px 0 0;
+        border: 2px solid #ddd; border-bottom: none; background: #f8f8f8;
+    }
+    .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {
+        font-weight: 800; background: white; border-color: #ff6b35;
+        border-bottom: 3px solid white; color: #ff6b35;
+    }
     </style>""", unsafe_allow_html=True)
     tab_voucher, tab_invoice = st.tabs(["🎫  Voucher Creation", "🧾  Invoice Creation"])
     with tab_voucher:
