@@ -1,0 +1,929 @@
+[
+  {
+    "rank": 1,
+    "name": "Singapore Airlines",
+    "iata": "SQ",
+    "logo_url": "https://logo.clearbit.com/singaporeair.com",
+    "website": "https://www.singaporeair.com/",
+    "manage_booking_url": "https://www.singaporeair.com/en_UK/plan-and-book/your-booking/managebooking/",
+    "baggage_url": "https://www.singaporeair.com/en_UK/us/travel-info/baggage/"
+  },
+  {
+    "rank": 2,
+    "name": "Qatar Airways",
+    "iata": "QR",
+    "logo_url": "https://logo.clearbit.com/qatarairways.com",
+    "website": "https://www.qatarairways.com/",
+    "manage_booking_url": "https://www.qatarairways.com/en/manage-booking.html",
+    "baggage_url": "https://www.qatarairways.com/en/baggage.html"
+  },
+  {
+    "rank": 3,
+    "name": "Cathay Pacific Airways",
+    "iata": "CX",
+    "logo_url": "https://logo.clearbit.com/cathaypacific.com",
+    "website": "https://www.cathaypacific.com/",
+    "manage_booking_url": "https://www.cathaypacific.com/mb/",
+    "baggage_url": "https://www.cathaypacific.com/cx/en_US/baggage.html"
+  },
+  {
+    "rank": 4,
+    "name": "ANA All Nippon Airways",
+    "iata": "NH",
+    "logo_url": "https://logo.clearbit.com/ana.co.jp",
+    "website": "https://www.ana.co.jp/",
+    "manage_booking_url": "https://www.ana.co.jp/en/es/help/",
+    "baggage_url": "https://www.ana.co.jp/en/es/travel-information/baggage-information/"
+  },
+  {
+    "rank": 5,
+    "name": "Turkish Airlines",
+    "iata": "TK",
+    "logo_url": "https://logo.clearbit.com/turkishairlines.com",
+    "website": "https://www.turkishairlines.com/",
+    "manage_booking_url": "https://www.turkishairlines.com/en-int/flights/manage-booking/",
+    "baggage_url": "https://www.turkishairlines.com/en-int/any-questions/baggage-information/"
+  },
+  {
+    "rank": 6,
+    "name": "Emirates",
+    "iata": "EK",
+    "logo_url": "https://logo.clearbit.com/emirates.com",
+    "website": "https://www.emirates.com/",
+    "manage_booking_url": "https://www.emirates.com/es/english/manage-booking/",
+    "baggage_url": "https://www.emirates.com/es/english/before-you-fly/baggage/"
+  },
+  {
+    "rank": 7,
+    "name": "Air France",
+    "iata": "AF",
+    "logo_url": "https://logo.clearbit.com/airfrance.com",
+    "website": "https://www.airfrance.com/",
+    "manage_booking_url": "https://wwws.airfrance.es/en/trip",
+    "baggage_url": "https://wwws.airfrance.es/en/information/bagages"
+  },
+  {
+    "rank": 8,
+    "name": "Hainan Airlines",
+    "iata": "HU",
+    "logo_url": "https://logo.clearbit.com/hainanairlines.com",
+    "website": "https://www.hainanairlines.com/",
+    "manage_booking_url": "https://www.hainanairlines.com/MY/GB/Bookings",
+    "baggage_url": "https://www.hainanairlines.com/HUPortal/dyn/portal/DisplayPage?COUNTRY_SITE=US&SITE=CBHZCBHZ&LANGUAGE=US&PAGE=BAGG"
+  },
+  {
+    "rank": 9,
+    "name": "Japan Airlines",
+    "iata": "JL",
+    "logo_url": "https://logo.clearbit.com/jal.co.jp",
+    "website": "https://www.jal.co.jp/",
+    "manage_booking_url": "https://www.jal.co.jp/en-us/my-booking.html",
+    "baggage_url": "https://www.jal.co.jp/jp/en/inter/baggage/"
+  },
+  {
+    "rank": 10,
+    "name": "Korean Air",
+    "iata": "KE",
+    "logo_url": "https://logo.clearbit.com/koreanair.com",
+    "website": "https://www.koreanair.com/",
+    "manage_booking_url": "https://www.koreanair.com/contents/booking/book-and-manage",
+    "baggage_url": "https://www.koreanair.com/contents/plan-your-travel/baggage"
+  },
+  {
+    "rank": 11,
+    "name": "EVA Air",
+    "iata": "BR",
+    "logo_url": "https://logo.clearbit.com/evaair.com",
+    "website": "https://www.evaair.com/",
+    "manage_booking_url": "https://booking.evaair.com/flyeva/eva/b2c/manage-your-trip/log_in.aspx",
+    "baggage_url": "https://www.evaair.com/en-global/fly-prepare/baggage/"
+  },
+  {
+    "rank": 12,
+    "name": "Qantas Airways",
+    "iata": "QF",
+    "logo_url": "https://logo.clearbit.com/qantas.com",
+    "website": "https://www.qantas.com/",
+    "manage_booking_url": "https://www.qantas.com/en-es/manage-booking",
+    "baggage_url": "https://www.qantas.com/en-es/baggage"
+  },
+  {
+    "rank": 13,
+    "name": "STARLUX Airlines",
+    "iata": "JX",
+    "logo_url": "https://logo.clearbit.com/starlux-airlines.com",
+    "website": "https://www.starlux-airlines.com/",
+    "manage_booking_url": "https://www.starlux-airlines.com/en-JP/booking/manage-my-trip/manage-my-trip",
+    "baggage_url": "https://www.starlux-airlines.com/en-US/prepare-for-travel/baggage-information/general-baggage"
+  },
+  {
+    "rank": 14,
+    "name": "Lufthansa",
+    "iata": "LH",
+    "logo_url": "https://logo.clearbit.com/lufthansa.com",
+    "website": "https://www.lufthansa.com/",
+    "manage_booking_url": "https://www.lufthansa.com/ch/en/book-and-manage/booking-services/manage-my-bookings",
+    "baggage_url": "https://www.lufthansa.com/de/en/baggage-overview"
+  },
+  {
+    "rank": 15,
+    "name": "Saudia",
+    "iata": "SV",
+    "logo_url": "https://logo.clearbit.com/saudia.com",
+    "website": "https://www.saudia.com/",
+    "manage_booking_url": "https://www.saudia.com/managing-your-booking",
+    "baggage_url": "https://www.saudia.com/before-flying/baggage/baggage-allowances"
+  },
+  {
+    "rank": 16,
+    "name": "Iberia",
+    "iata": "IB",
+    "logo_url": "https://logo.clearbit.com/iberia.com",
+    "website": "https://www.iberia.com/",
+    "manage_booking_url": "https://www.iberia.com/es/manage-my-booking/",
+    "baggage_url": "https://www.iberia.com/es/luggage/"
+  },
+  {
+    "rank": 17,
+    "name": "Air Canada",
+    "iata": "AC",
+    "logo_url": "https://logo.clearbit.com/aircanada.com",
+    "website": "https://www.aircanada.com/",
+    "manage_booking_url": "https://www.aircanada.com/ca/en/aco/home/book/manage-bookings.html",
+    "baggage_url": "https://www.aircanada.com/ca/en/aco/home/plan/baggage.html"
+  },
+  {
+    "rank": 18,
+    "name": "Virgin Atlantic",
+    "iata": "VS",
+    "logo_url": "https://logo.clearbit.com/virginatlantic.com",
+    "website": "https://www.virginatlantic.com/",
+    "manage_booking_url": "https://www.virginatlantic.com/mybooking",
+    "baggage_url": "https://flywith.virginatlantic.com/gb/en/prepare-to-fly/baggage.html"
+  },
+  {
+    "rank": 19,
+    "name": "Swiss International Air Lines",
+    "iata": "LX",
+    "logo_url": "https://logo.clearbit.com/swiss.com",
+    "website": "https://www.swiss.com/",
+    "manage_booking_url": "https://www.swiss.com/ch/en/book-and-manage/booking-services/manage-my-bookings",
+    "baggage_url": "https://www.swiss.com/ch/en/prepare/baggage"
+  },
+  {
+    "rank": 20,
+    "name": "Thai Airways",
+    "iata": "TG",
+    "logo_url": "https://logo.clearbit.com/thaiairways.com",
+    "website": "https://www.thaiairways.com/",
+    "manage_booking_url": "https://www.thaiairways.com/en_TH/manage/my_booking.page",
+    "baggage_url": "https://www.thaiairways.com/en_TH/before_you_fly/baggage/baggage_allowance.page"
+  },
+  {
+    "rank": 21,
+    "name": "Malaysia Airlines",
+    "iata": "MH",
+    "logo_url": "https://logo.clearbit.com/malaysiaairlines.com",
+    "website": "https://www.malaysiaairlines.com/",
+    "manage_booking_url": "https://www.malaysiaairlines.com/hq/en/plan-trip/booking-and-services.html",
+    "baggage_url": "https://www.malaysiaairlines.com/hq/en/plan-trip/baggage.html"
+  },
+  {
+    "rank": 22,
+    "name": "Etihad Airways",
+    "iata": "EY",
+    "logo_url": "https://logo.clearbit.com/etihad.com",
+    "website": "https://www.etihad.com/",
+    "manage_booking_url": "https://www.etihad.com/en-es/manage",
+    "baggage_url": "https://www.etihad.com/en-es/fly-etihad/baggage"
+  },
+  {
+    "rank": 23,
+    "name": "British Airways",
+    "iata": "BA",
+    "logo_url": "https://logo.clearbit.com/britishairways.com",
+    "website": "https://www.britishairways.com/",
+    "manage_booking_url": "https://www.britishairways.com/travel/managebooking/public/en_us",
+    "baggage_url": "https://www.britishairways.com/content/information/baggage-essentials"
+  },
+  {
+    "rank": 24,
+    "name": "KLM Royal Dutch Airlines",
+    "iata": "KL",
+    "logo_url": "https://logo.clearbit.com/klm.com",
+    "website": "https://www.klm.com/",
+    "manage_booking_url": "https://www.klm.com/trip",
+    "baggage_url": "https://www.klm.com/information/baggage"
+  },
+  {
+    "rank": 25,
+    "name": "Delta Air Lines",
+    "iata": "DL",
+    "logo_url": "https://logo.clearbit.com/delta.com",
+    "website": "https://www.delta.com/",
+    "manage_booking_url": "https://www.delta.com/my-trips/search",
+    "baggage_url": "https://www.delta.com/us/en/baggage/overview"
+  },
+  {
+    "rank": 26,
+    "name": "AirAsia",
+    "iata": "AK",
+    "logo_url": "https://logo.clearbit.com/airasia.com",
+    "website": "https://www.airasia.com/",
+    "manage_booking_url": "https://www.airasia.com/account/",
+    "baggage_url": "https://support.airasia.com/s/article/Baggage-en"
+  },
+  {
+    "rank": 27,
+    "name": "Austrian Airlines",
+    "iata": "OS",
+    "logo_url": "https://logo.clearbit.com/austrian.com",
+    "website": "https://www.austrian.com/",
+    "manage_booking_url": "https://www.austrian.com/xx/en/book/overview-manage",
+    "baggage_url": "https://www.austrian.com/xx/en/baggage"
+  },
+  {
+    "rank": 28,
+    "name": "Scoot",
+    "iata": "TR",
+    "logo_url": "https://logo.clearbit.com/flyscoot.com",
+    "website": "https://www.flyscoot.com/",
+    "manage_booking_url": "https://www.flyscoot.com/en/manage-my-booking",
+    "baggage_url": "https://www.flyscoot.com/en/plan/booking-your-flight/baggage"
+  },
+  {
+    "rank": 29,
+    "name": "Bangkok Airways",
+    "iata": "PG",
+    "logo_url": "https://logo.clearbit.com/bangkokair.com",
+    "website": "https://www.bangkokair.com/",
+    "manage_booking_url": "https://www.bangkokair.com/manage-booking",
+    "baggage_url": "https://www.bangkokair.com/baggage-allowance"
+  },
+  {
+    "rank": 30,
+    "name": "China Airlines",
+    "iata": "CI",
+    "logo_url": "https://logo.clearbit.com/china-airlines.com",
+    "website": "https://www.china-airlines.com/",
+    "manage_booking_url": "https://booking.china-airlines.com/ManageBookingPortal/Login",
+    "baggage_url": "https://www.china-airlines.com/sea/en/fly/prepare-for-the-fly/baggage/baggage-rules"
+  },
+  {
+    "rank": 31,
+    "name": "China Southern Airlines",
+    "iata": "CZ",
+    "logo_url": "https://logo.clearbit.com/csair.com",
+    "website": "https://www.csair.com/",
+    "manage_booking_url": "https://oversea.csair.com/tka/us/en/my/order/",
+    "baggage_url": "https://www.csair.com/en/tourguide/luggage_service/"
+  },
+  {
+    "rank": 32,
+    "name": "Air New Zealand",
+    "iata": "NZ",
+    "logo_url": "https://logo.clearbit.com/airnewzealand.com",
+    "website": "https://www.airnewzealand.com/",
+    "manage_booking_url": "https://www.airnewzealand.com/en-nz/my-trip/manage-bookings",
+    "baggage_url": "https://www.airnewzealand.com/baggage"
+  },
+  {
+    "rank": 33,
+    "name": "Finnair",
+    "iata": "AY",
+    "logo_url": "https://logo.clearbit.com/finnair.com",
+    "website": "https://www.finnair.com/",
+    "manage_booking_url": "https://www.finnair.com/es-en/manage",
+    "baggage_url": "https://www.finnair.com/es-en/baggage-on-finnair-flights"
+  },
+  {
+    "rank": 34,
+    "name": "Porter Airlines",
+    "iata": "PD",
+    "logo_url": "https://logo.clearbit.com/flyporter.com",
+    "website": "https://www.flyporter.com/",
+    "manage_booking_url": "https://www.flyporter.com/en/manage-my-bookings",
+    "baggage_url": "https://www.flyporter.com/en-ca/travel-information/baggage"
+  },
+  {
+    "rank": 35,
+    "name": "Air Astana",
+    "iata": "KC",
+    "logo_url": "https://logo.clearbit.com/airastana.com",
+    "website": "https://airastana.com/",
+    "manage_booking_url": "https://airastana.com/global-en/mmb/landing-page",
+    "baggage_url": "https://airastana.com/global-en/information/baggage-information"
+  },
+  {
+    "rank": 36,
+    "name": "Ethiopian Airlines",
+    "iata": "ET",
+    "logo_url": "https://logo.clearbit.com/ethiopianairlines.com",
+    "website": "https://www.ethiopianairlines.com/",
+    "manage_booking_url": "https://www.ethiopianairlines.com/es/en/book/manage/manage-booking",
+    "baggage_url": "https://www.ethiopianairlines.com/es/en/information/baggage-information"
+  },
+  {
+    "rank": 37,
+    "name": "Virgin Australia",
+    "iata": "VA",
+    "logo_url": "https://logo.clearbit.com/virginaustralia.com",
+    "website": "https://www.virginaustralia.com/",
+    "manage_booking_url": "https://www.virginaustralia.com/au/en/bookings/manage-booking/",
+    "baggage_url": "https://www.virginaustralia.com/au/en/travel-info/baggage/"
+  },
+  {
+    "rank": 38,
+    "name": "Fiji Airways",
+    "iata": "FJ",
+    "logo_url": "https://logo.clearbit.com/fijiairways.com",
+    "website": "https://www.fijiairways.com/",
+    "manage_booking_url": "https://www.fijiairways.com/en-fj/manage",
+    "baggage_url": "https://www.fijiairways.com/en-fj/manage/baggage-allowances"
+  },
+  {
+    "rank": 39,
+    "name": "Vueling Airlines",
+    "iata": "VY",
+    "logo_url": "https://logo.clearbit.com/vueling.com",
+    "website": "https://www.vueling.com/",
+    "manage_booking_url": "https://www.vueling.com/en/manage-your-booking",
+    "baggage_url": "https://www.vueling.com/en/vueling-services/prepare-your-trip/luggage"
+  },
+  {
+    "rank": 40,
+    "name": "Aegean Airlines",
+    "iata": "A3",
+    "logo_url": "https://logo.clearbit.com/aegeanair.com",
+    "website": "https://www.aegeanair.com/",
+    "manage_booking_url": "https://en.aegeanair.com/plan/my-booking/",
+    "baggage_url": "https://en.aegeanair.com/travel-info/travelling-with-aegean/baggage/"
+  },
+  {
+    "rank": 41,
+    "name": "Azerbaijan Airlines",
+    "iata": "J2",
+    "logo_url": "https://logo.clearbit.com/azal.az",
+    "website": "https://www.azal.az/",
+    "manage_booking_url": "https://www.azal.az/en/#booking",
+    "baggage_url": "https://www.azal.az/en/information/baggage/"
+  },
+  {
+    "rank": 42,
+    "name": "LATAM",
+    "iata": "LA",
+    "logo_url": "https://logo.clearbit.com/latamairlines.com",
+    "website": "https://www.latamairlines.com/",
+    "manage_booking_url": "https://www.latamairlines.com/es/en/my-trips",
+    "baggage_url": "https://www.latamairlines.com/es/en/experience/prepare-your-trip/baggage"
+  },
+  {
+    "rank": 43,
+    "name": "Eurowings",
+    "iata": "EW",
+    "logo_url": "https://logo.clearbit.com/eurowings.com",
+    "website": "https://www.eurowings.com/",
+    "manage_booking_url": "https://www.eurowings.com/en/my-trip/checkin.html",
+    "baggage_url": "https://www.eurowings.com/en/information/baggage.html"
+  },
+  {
+    "rank": 44,
+    "name": "LOT Polish Airlines",
+    "iata": "LO",
+    "logo_url": "https://logo.clearbit.com/lot.com",
+    "website": "https://www.lot.com/",
+    "manage_booking_url": "https://www.lot.com/pl/en/my-reservation",
+    "baggage_url": "https://www.lot.com/pl/en/journey/baggage"
+  },
+  {
+    "rank": 45,
+    "name": "United Airlines",
+    "iata": "UA",
+    "logo_url": "https://logo.clearbit.com/united.com",
+    "website": "https://www.united.com/",
+    "manage_booking_url": "https://www.united.com/en/us/manageres/mytrips",
+    "baggage_url": "https://www.united.com/en/us/fly/baggage.html"
+  },
+  {
+    "rank": 46,
+    "name": "Egyptair",
+    "iata": "MS",
+    "logo_url": "https://logo.clearbit.com/egyptair.com",
+    "website": "https://www.egyptair.com/",
+    "manage_booking_url": "https://www.egyptair.com/en/fly/Pages/my-booking.aspx",
+    "baggage_url": "https://www.egyptair.com/en/fly/baggage/Pages/default.aspx"
+  },
+  {
+    "rank": 47,
+    "name": "Iberia Express",
+    "iata": "I2",
+    "logo_url": "https://logo.clearbit.com/iberiaexpress.com",
+    "website": "https://www.iberiaexpress.com/",
+    "manage_booking_url": "https://www.iberiaexpress.com/en/manage-my-booking",
+    "baggage_url": "https://www.iberiaexpress.com/en/general-info/passenger-information/baggage"
+  },
+  {
+    "rank": 48,
+    "name": "Volotea",
+    "iata": "V7",
+    "logo_url": "https://logo.clearbit.com/volotea.com",
+    "website": "https://www.volotea.com/",
+    "manage_booking_url": "https://www.volotea.com/en/your-bookings/",
+    "baggage_url": "https://www.volotea.com/en/baggage/"
+  },
+  {
+    "rank": 49,
+    "name": "ITA Airways",
+    "iata": "AZ",
+    "logo_url": "https://logo.clearbit.com/ita-airways.com",
+    "website": "https://www.ita-airways.com/",
+    "manage_booking_url": "https://www.ita-airways.com/en_en/fly-ita/check-in-and-manage-booking/manage-booking.html",
+    "baggage_url": "https://www.ita-airways.com/en_en/fly-ita/baggage.html"
+  },
+  {
+    "rank": 50,
+    "name": "Transavia France",
+    "iata": "TO",
+    "logo_url": "https://logo.clearbit.com/transavia.com",
+    "website": "https://www.transavia.com/",
+    "manage_booking_url": "https://www.transavia.com/en-EU/my-transavia/booking/login/",
+    "baggage_url": "https://www.transavia.com/en-EU/service/baggage/"
+  },
+  {
+    "rank": 51,
+    "name": "Alaska Airlines",
+    "iata": "AS",
+    "logo_url": "https://logo.clearbit.com/alaskaair.com",
+    "website": "https://www.alaskaair.com/",
+    "manage_booking_url": "https://www.alaskaair.com/booking/reservation-lookup",
+    "baggage_url": "https://www.alaskaair.com/content/travel-info/baggage/overview"
+  },
+  {
+    "rank": 52,
+    "name": "Air Mauritius",
+    "iata": "MK",
+    "logo_url": "https://logo.clearbit.com/airmauritius.com",
+    "website": "https://www.airmauritius.com/",
+    "manage_booking_url": "https://www.airmauritius.com/manage/manage-booking",
+    "baggage_url": "https://www.airmauritius.com/baggage"
+  },
+  {
+    "rank": 53,
+    "name": "Hong Kong Airlines",
+    "iata": "HX",
+    "logo_url": "https://logo.clearbit.com/hongkongairlines.com",
+    "website": "https://www.hongkongairlines.com/",
+    "manage_booking_url": "https://www.hongkongairlines.com/en_HK/booking/manage",
+    "baggage_url": "https://www.hongkongairlines.com/en_HK/fly-with-us/baggage/hand-carry"
+  },
+  {
+    "rank": 54,
+    "name": "JetBlue Airways",
+    "iata": "B6",
+    "logo_url": "https://logo.clearbit.com/jetblue.com",
+    "website": "https://www.jetblue.com/",
+    "manage_booking_url": "https://www.jetblue.com/manage-trips",
+    "baggage_url": "https://www.jetblue.com/at-the-airport/baggage-information"
+  },
+  {
+    "rank": 55,
+    "name": "Vietnam Airlines",
+    "iata": "VN",
+    "logo_url": "https://logo.clearbit.com/vietnamairlines.com",
+    "website": "https://www.vietnamairlines.com/",
+    "manage_booking_url": "https://www.vietnamairlines.com/en/manage-booking",
+    "baggage_url": "https://www.vietnamairlines.com/en/travel-information/baggage"
+  },
+  {
+    "rank": 56,
+    "name": "flynas",
+    "iata": "XY",
+    "logo_url": "https://logo.clearbit.com/flynas.com",
+    "website": "https://www.flynas.com/",
+    "manage_booking_url": "https://www.flynas.com/en/manage-my-booking",
+    "baggage_url": "https://www.flynas.com/en/plan-my-trip/baggage"
+  },
+  {
+    "rank": 57,
+    "name": "Air India",
+    "iata": "AI",
+    "logo_url": "https://logo.clearbit.com/airindia.com",
+    "website": "https://www.airindia.com/",
+    "manage_booking_url": "https://www.airindia.com/in/en/manage.html",
+    "baggage_url": "https://www.airindia.com/in/en/travel-information/baggage-guidelines.html"
+  },
+  {
+    "rank": 58,
+    "name": "Royal Air Maroc",
+    "iata": "AT",
+    "logo_url": "https://logo.clearbit.com/royalairmaroc.com",
+    "website": "https://www.royalairmaroc.com/",
+    "manage_booking_url": "https://www.royalairmaroc.com/int-en/manage-booking",
+    "baggage_url": "https://www.royalairmaroc.com/int-en/information/baggage"
+  },
+  {
+    "rank": 59,
+    "name": "Air Transat",
+    "iata": "TS",
+    "logo_url": "https://logo.clearbit.com/airtransat.com",
+    "website": "https://www.airtransat.com/",
+    "manage_booking_url": "https://www.airtransat.com/en-CA/manage-my-booking",
+    "baggage_url": "https://www.airtransat.com/en-CA/travel-information/baggage"
+  },
+  {
+    "rank": 60,
+    "name": "Oman Air",
+    "iata": "WY",
+    "logo_url": "https://logo.clearbit.com/omanair.com",
+    "website": "https://www.omanair.com/",
+    "manage_booking_url": "https://www.omanair.com/en/manage-booking",
+    "baggage_url": "https://www.omanair.com/en/baggage-policy"
+  },
+  {
+    "rank": 61,
+    "name": "IndiGo",
+    "iata": "6E",
+    "logo_url": "https://logo.clearbit.com/goindigo.in",
+    "website": "https://www.goindigo.in/",
+    "manage_booking_url": "https://www.goindigo.in/edit-booking.html",
+    "baggage_url": "https://www.goindigo.in/baggage.html"
+  },
+  {
+    "rank": 62,
+    "name": "RwandAir",
+    "iata": "WB",
+    "logo_url": "https://logo.clearbit.com/rwandair.com",
+    "website": "https://www.rwandair.com/",
+    "manage_booking_url": "https://www.rwandair.com/manage-booking/",
+    "baggage_url": "https://www.rwandair.com/information/prepare-to-fly/baggage/"
+  },
+  {
+    "rank": 63,
+    "name": "Allegiant Air",
+    "iata": "G4",
+    "logo_url": "https://logo.clearbit.com/allegiantair.com",
+    "website": "https://www.allegiantair.com/",
+    "manage_booking_url": "https://www.allegiantair.com/manage-travel",
+    "baggage_url": "https://www.allegiantair.com/baggage-1"
+  },
+  {
+    "rank": 64,
+    "name": "Ryanair",
+    "iata": "FR",
+    "logo_url": "https://logo.clearbit.com/ryanair.com",
+    "website": "https://www.ryanair.com/",
+    "manage_booking_url": "https://www.ryanair.com/gb/en/trip/manage",
+    "baggage_url": "https://help.ryanair.com/hc/en-gb/categories/12489112419089-Bag-Rules"
+  },
+  {
+    "rank": 65,
+    "name": "American Airlines",
+    "iata": "AA",
+    "logo_url": "https://logo.clearbit.com/aa.com",
+    "website": "https://www.aa.com/",
+    "manage_booking_url": "https://www.aa.com/reservation/view/find-your-reservation",
+    "baggage_url": "https://www.aa.com/i18n/travel-info/baggage/baggage.jsp"
+  },
+  {
+    "rank": 66,
+    "name": "Garuda Indonesia",
+    "iata": "GA",
+    "logo_url": "https://logo.clearbit.com/garuda-indonesia.com",
+    "website": "https://www.garuda-indonesia.com/",
+    "manage_booking_url": "https://www.garuda-indonesia.com/id/en/manage-my-booking",
+    "baggage_url": "https://www.garuda-indonesia.com/id/en/garuda-indonesia-experience/on-ground/baggage"
+  },
+  {
+    "rank": 67,
+    "name": "Jet2.com",
+    "iata": "LS",
+    "logo_url": "https://logo.clearbit.com/jet2.com",
+    "website": "https://www.jet2.com/",
+    "manage_booking_url": "https://www.jet2.com/manage-my-booking",
+    "baggage_url": "https://www.jet2.com/en/faqs?topic=baggage-and-sports-equipment"
+  },
+  {
+    "rank": 68,
+    "name": "easyJet",
+    "iata": "U2",
+    "logo_url": "https://logo.clearbit.com/easyjet.com",
+    "website": "https://www.easyjet.com/",
+    "manage_booking_url": "https://www.easyjet.com/en/managebookings",
+    "baggage_url": "https://www.easyjet.com/en/help/baggage"
+  },
+  {
+    "rank": 69,
+    "name": "Aer Lingus",
+    "iata": "EI",
+    "logo_url": "https://logo.clearbit.com/aerlingus.com",
+    "website": "https://www.aerlingus.com/",
+    "manage_booking_url": "https://www.aerlingus.com/html/trip-management.html",
+    "baggage_url": "https://www.aerlingus.com/prepare/bags/checked-baggage/"
+  },
+  {
+    "rank": 70,
+    "name": "Azul Brazilian Airlines",
+    "iata": "AD",
+    "logo_url": "https://logo.clearbit.com/voeazul.com.br",
+    "website": "https://www.voeazul.com.br/",
+    "manage_booking_url": "https://www.voeazul.com.br/us/en/your-trip/manage-your-booking",
+    "baggage_url": "https://www.voeazul.com.br/us/en/your-trip/prepare-to-fly/baggage"
+  },
+  {
+    "rank": 71,
+    "name": "HK Express",
+    "iata": "UO",
+    "logo_url": "https://logo.clearbit.com/hkexpress.com",
+    "website": "https://www.hkexpress.com/",
+    "manage_booking_url": "https://www.hkexpress.com/en-hk/manage/manage-my-booking/",
+    "baggage_url": "https://www.hkexpress.com/en-hk/plan/our-fees/baggage-guide/"
+  },
+  {
+    "rank": 72,
+    "name": "South African Airways",
+    "iata": "SA",
+    "logo_url": "https://logo.clearbit.com/flysaa.com",
+    "website": "https://www.flysaa.com/",
+    "manage_booking_url": "https://www.flysaa.com/manage-booking",
+    "baggage_url": "https://www.flysaa.com/manage-fly/baggage/checked-baggage"
+  },
+  {
+    "rank": 73,
+    "name": "TAP Air Portugal",
+    "iata": "TP",
+    "logo_url": "https://logo.clearbit.com/flytap.com",
+    "website": "https://www.flytap.com/",
+    "manage_booking_url": "https://www.flytap.com/en-pt/manage-booking",
+    "baggage_url": "https://www.flytap.com/en-pt/baggage"
+  },
+  {
+    "rank": 74,
+    "name": "Breeze Airways",
+    "iata": "MX",
+    "logo_url": "https://logo.clearbit.com/flybreeze.com",
+    "website": "https://www.flybreeze.com/",
+    "manage_booking_url": "https://www.flybreeze.com/trips",
+    "baggage_url": "https://www.flybreeze.com/support?a=Baggage-Policy---id--l50aH4e7R8u_P-X_P-P_AA"
+  },
+  {
+    "rank": 75,
+    "name": "Gulf Air",
+    "iata": "GF",
+    "logo_url": "https://logo.clearbit.com/gulfair.com",
+    "website": "https://www.gulfair.com/",
+    "manage_booking_url": "https://www.gulfair.com/manage-my-booking",
+    "baggage_url": "https://www.gulfair.com/before-you-travel/baggage"
+  },
+  {
+    "rank": 76,
+    "name": "SAS Scandinavian Airlines",
+    "iata": "SK",
+    "logo_url": "https://logo.clearbit.com/flysas.com",
+    "website": "https://www.flysas.com/",
+    "manage_booking_url": "https://www.flysas.com/en/managemybooking/",
+    "baggage_url": "https://www.flysas.com/en/travel-info/baggage/"
+  },
+  {
+    "rank": 77,
+    "name": "Peach Aviation",
+    "iata": "MM",
+    "logo_url": "https://logo.clearbit.com/flypeach.com",
+    "website": "https://www.flypeach.com/",
+    "manage_booking_url": "https://www.flypeach.com/en/lm/ai/manage_booking",
+    "baggage_url": "https://www.flypeach.com/en/lm/ai/airports/baggage"
+  },
+  {
+    "rank": 78,
+    "name": "JetSMART Airlines",
+    "iata": "JA",
+    "logo_url": "https://logo.clearbit.com/jetsmart.com",
+    "website": "https://www.jetsmart.com/",
+    "manage_booking_url": "https://jetsmart.com/cl/en/minisitios/administra-tu-vuelo",
+    "baggage_url": "https://jetsmart.com/cl/en/baggage"
+  },
+  {
+    "rank": 79,
+    "name": "FlyArystan",
+    "iata": "FS",
+    "logo_url": "https://logo.clearbit.com/flyarystan.com",
+    "website": "https://flyarystan.com/",
+    "manage_booking_url": "https://flyarystan.com/en/manage-booking",
+    "baggage_url": "https://flyarystan.com/en/baggage"
+  },
+  {
+    "rank": 80,
+    "name": "flydubai",
+    "iata": "FZ",
+    "logo_url": "https://logo.clearbit.com/flydubai.com",
+    "website": "https://www.flydubai.com/",
+    "manage_booking_url": "https://www.flydubai.com/en/manage/manage-booking",
+    "baggage_url": "https://www.flydubai.com/en/flying-with-us/baggage"
+  },
+  {
+    "rank": 81,
+    "name": "SunExpress",
+    "iata": "XQ",
+    "logo_url": "https://logo.clearbit.com/sunexpress.com",
+    "website": "https://www.sunexpress.com/",
+    "manage_booking_url": "https://www.sunexpress.com/en-gb/manage-booking/",
+    "baggage_url": "https://www.sunexpress.com/en-gb/information/luggage-info/"
+  },
+  {
+    "rank": 82,
+    "name": "Sun Country Airlines",
+    "iata": "SY",
+    "logo_url": "https://logo.clearbit.com/suncountry.com",
+    "website": "https://www.suncountry.com/",
+    "manage_booking_url": "https://www.suncountry.com/manage-trips",
+    "baggage_url": "https://www.suncountry.com/bags-optional-services"
+  },
+  {
+    "rank": 83,
+    "name": "TUI Airways",
+    "iata": "BY",
+    "logo_url": "https://logo.clearbit.com/tui.co.uk",
+    "website": "https://www.tui.co.uk/flight/",
+    "manage_booking_url": "https://www.tui.co.uk/flight/manage-booking",
+    "baggage_url": "https://www.tui.co.uk/flight/luggage"
+  },
+  {
+    "rank": 84,
+    "name": "StarFlyer",
+    "iata": "7G",
+    "logo_url": "https://logo.clearbit.com/starflyer.jp",
+    "website": "https://www.starflyer.jp/",
+    "manage_booking_url": "https://www.starflyer.jp/en/reservation/",
+    "baggage_url": "https://www.starflyer.jp/en/checkin/baggage/"
+  },
+  {
+    "rank": 85,
+    "name": "WestJet",
+    "iata": "WS",
+    "logo_url": "https://logo.clearbit.com/westjet.com",
+    "website": "https://www.westjet.com/",
+    "manage_booking_url": "https://www.westjet.com/en-ca/manage",
+    "baggage_url": "https://www.westjet.com/en-ca/baggage"
+  },
+  {
+    "rank": 86,
+    "name": "Air Dolomiti",
+    "iata": "EN",
+    "logo_url": "https://logo.clearbit.com/airdolomiti.eu",
+    "website": "https://www.airdolomiti.eu/",
+    "manage_booking_url": "https://www.airdolomiti.eu/manage-booking",
+    "baggage_url": "https://www.airdolomiti.eu/baggage"
+  },
+  {
+    "rank": 87,
+    "name": "airBaltic",
+    "iata": "BT",
+    "logo_url": "https://logo.clearbit.com/airbaltic.com",
+    "website": "https://www.airbaltic.com/",
+    "manage_booking_url": "https://www.airbaltic.com/en/manage-booking",
+    "baggage_url": "https://www.airbaltic.com/en/baggage"
+  },
+  {
+    "rank": 88,
+    "name": "Jetstar Airways",
+    "iata": "JQ",
+    "logo_url": "https://logo.clearbit.com/jetstar.com",
+    "website": "https://www.jetstar.com/",
+    "manage_booking_url": "https://www.jetstar.com/au/en/manage-booking",
+    "baggage_url": "https://www.jetstar.com/au/en/help/articles/baggage"
+  },
+  {
+    "rank": 89,
+    "name": "Southwest Airlines",
+    "iata": "WN",
+    "logo_url": "https://logo.clearbit.com/southwest.com",
+    "website": "https://www.southwest.com/",
+    "manage_booking_url": "https://www.southwest.com/air/manage-reservation/",
+    "baggage_url": "https://www.southwest.com/help/baggage"
+  },
+  {
+    "rank": 90,
+    "name": "Kenya Airways",
+    "iata": "KQ",
+    "logo_url": "https://logo.clearbit.com/kenya-airways.com",
+    "website": "https://www.kenya-airways.com/",
+    "manage_booking_url": "https://www.kenya-airways.com/en/book-manage/manage-booking/",
+    "baggage_url": "https://www.kenya-airways.com/en/prepare-to-travel/baggage/"
+  },
+  {
+    "rank": 91,
+    "name": "QantasLink",
+    "iata": "QF",
+    "logo_url": "https://logo.clearbit.com/qantas.com",
+    "website": "https://www.qantas.com/",
+    "manage_booking_url": "https://www.qantas.com/en-es/manage-booking",
+    "baggage_url": "https://www.qantas.com/en-es/baggage"
+  },
+  {
+    "rank": 92,
+    "name": "SKY Airline",
+    "iata": "H2",
+    "logo_url": "https://logo.clearbit.com/skyairline.com",
+    "website": "https://www.skyairline.com/",
+    "manage_booking_url": "https://www.skyairline.com/en/manage-your-trip",
+    "baggage_url": "https://www.skyairline.com/en/baggage"
+  },
+  {
+    "rank": 93,
+    "name": "Royal Brunei Airlines",
+    "iata": "BI",
+    "logo_url": "https://logo.clearbit.com/flyroyalbrunei.com",
+    "website": "https://www.flyroyalbrunei.com/",
+    "manage_booking_url": "https://www.flyroyalbrunei.com/brunei/en/manage/manage-booking/",
+    "baggage_url": "https://www.flyroyalbrunei.com/brunei/en/flying-with-us/baggage/"
+  },
+  {
+    "rank": 94,
+    "name": "Copa Airlines",
+    "iata": "CM",
+    "logo_url": "https://logo.clearbit.com/copaair.com",
+    "website": "https://www.copaair.com/",
+    "manage_booking_url": "https://www.copaair.com/en-gs/manage-your-booking/",
+    "baggage_url": "https://www.copaair.com/en-gs/travel-information/baggage-information/"
+  },
+  {
+    "rank": 95,
+    "name": "Pegasus Airlines",
+    "iata": "PC",
+    "logo_url": "https://logo.clearbit.com/flypgs.com",
+    "website": "https://www.flypgs.com/",
+    "manage_booking_url": "https://www.flypgs.com/en/manage-my-booking",
+    "baggage_url": "https://www.flypgs.com/en/travel-services/flight-services/baggage"
+  },
+  {
+    "rank": 96,
+    "name": "LEVEL",
+    "iata": "LV",
+    "logo_url": "https://logo.clearbit.com/flylevel.com",
+    "website": "https://www.flylevel.com/",
+    "manage_booking_url": "https://www.flylevel.com/en/manage-booking/",
+    "baggage_url": "https://www.flylevel.com/en/why-level/baggage/"
+  },
+  {
+    "rank": 97,
+    "name": "Discover Airlines",
+    "iata": "4Y",
+    "logo_url": "https://logo.clearbit.com/discover-airlines.com",
+    "website": "https://www.discover-airlines.com/",
+    "manage_booking_url": "https://www.discover-airlines.com/en/manage-booking",
+    "baggage_url": "https://www.discover-airlines.com/en/baggage"
+  },
+  {
+    "rank": 98,
+    "name": "Royal Jordanian",
+    "iata": "RJ",
+    "logo_url": "https://logo.clearbit.com/rj.com",
+    "website": "https://www.rj.com/",
+    "manage_booking_url": "https://www.rj.com/en/plan-and-book/manage-booking",
+    "baggage_url": "https://www.rj.com/en/info-and-tips/baggage-information"
+  },
+  {
+    "rank": 99,
+    "name": "Sun PhuQuoc Airways",
+    "iata": "9G",
+    "logo_url": "https://logo.clearbit.com/sunphuquocairways.com",
+    "website": "https://sunphuquocairways.com/",
+    "manage_booking_url": "https://sunphuquocairways.com/",
+    "baggage_url": ""
+  },
+  {
+    "rank": 100,
+    "name": "Air Canada rouge",
+    "iata": "RV",
+    "logo_url": "https://logo.clearbit.com/aircanada.com",
+    "website": "https://www.aircanada.com/",
+    "manage_booking_url": "https://www.aircanada.com/ca/en/aco/home/book/manage-bookings.html",
+    "baggage_url": "https://www.aircanada.com/ca/en/aco/home/plan/baggage.html"
+  },
+  {
+    "rank": 101,
+    "name": "Condor",
+    "iata": "DE",
+    "logo_url": "https://logo.clearbit.com/condor.com",
+    "website": "https://www.condor.com/",
+    "manage_booking_url": "https://www.condor.com/de/meine-buchung.jsp",
+    "baggage_url": "https://www.condor.com/de/flug-vorbereiten/gepaeck.jsp"
+  },
+  {
+    "rank": 104,
+    "name": "TUI fly",
+    "iata": "X3",
+    "logo_url": "https://logo.clearbit.com/tuifly.com",
+    "website": "https://www.tuifly.com/",
+    "manage_booking_url": "https://www.tuifly.com/en/manage-booking",
+    "baggage_url": "https://www.tuifly.com/en/service/baggage"
+  },
+  {
+    "rank": 106,
+    "name": "Corendon Airlines",
+    "iata": "XC",
+    "logo_url": "https://logo.clearbit.com/corendonairlines.com",
+    "website": "https://www.corendonairlines.com/",
+    "manage_booking_url": "https://www.corendonairlines.com/en/manage-booking",
+    "baggage_url": "https://www.corendonairlines.com/en/baggage"
+  }
+]

@@ -15,7 +15,7 @@ import streamlit as st
 from datetime import datetime, time as dt_time
 from typing import Any, Dict, List
 
-MODULE_BUILD = "2026-12-15-transfer-price-fix"
+MODULE_BUILD = "2026-12-16-flight-voucher"
 
 # ---------------------------------------------------------------------------
 # Momira logo as base64 data URI (embedded so voucher HTML is self-contained)
@@ -23,6 +23,40 @@ MODULE_BUILD = "2026-12-15-transfer-price-fix"
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static")
 _LOGO_PATH = os.path.join(_STATIC_DIR, "momira-logo-new.png")
 _DERTOUR_LOGO_PATH = os.path.join(_STATIC_DIR, "dertour-logo.jpg")
+_AIRLINES_PATH = os.path.join(_STATIC_DIR, "airlines.json")
+
+_AIRLINES_CACHE: dict = {}
+
+def _get_airlines() -> dict:
+    """Load airlines.json into a dict keyed by IATA code (lazy, cached)."""
+    if not _AIRLINES_CACHE:
+        try:
+            with open(_AIRLINES_PATH, "r", encoding="utf-8") as f:
+                for entry in json.load(f):
+                    code = (entry.get("iata") or "").upper().strip()
+                    if code:
+                        _AIRLINES_CACHE[code] = entry
+        except Exception:
+            pass
+    return _AIRLINES_CACHE
+
+def _lookup_airline(iata_or_name: str) -> dict:
+    """Find airline by IATA code or partial name match. Returns dict with urls or empty."""
+    airlines = _get_airlines()
+    code = (iata_or_name or "").upper().strip()
+    if code in airlines:
+        return airlines[code]
+    # Try extracting IATA from flight number like "DE2135" or "DE 2135"
+    m = re.match(r'^([A-Z]{2})\s*\d', code)
+    if m and m.group(1) in airlines:
+        return airlines[m.group(1)]
+    # Partial name match
+    needle = (iata_or_name or "").lower().strip()
+    if needle:
+        for a in airlines.values():
+            if needle in (a.get("name") or "").lower():
+                return a
+    return {}
 
 def _logo_data_uri() -> str:
     for path, mime in [(_LOGO_PATH, "image/png"),
@@ -158,7 +192,15 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     results = []
     for svc in booking.get("transportservice") or booking.get("transportService") or []:
         segments = svc.get("segment") or []
+        # Baggage/cabin can sit on the segment or on the service level
+        svc_baggage = svc.get("baggageAllowance") or ""
+        svc_baggage_type = svc.get("baggageAllowanceType") or ""
+        svc_cabin = svc.get("cabinClassType") or svc.get("cabinClass") or ""
+        svc_option_name = svc.get("optionName") or svc.get("option") or ""
         for seg in segments:
+            baggage = seg.get("baggageAllowance") or svc_baggage
+            baggage_type = seg.get("baggageAllowanceType") or svc_baggage_type
+            cabin = seg.get("cabinClassType") or seg.get("cabinClass") or svc_cabin
             results.append({
                 "type": "Transport",
                 "name": svc.get("name") or svc.get("transportName") or "",
@@ -170,6 +212,10 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "arrival_time": seg.get("arrivalTime") or "",
                 "flight_number": seg.get("flightNumber") or seg.get("transportNumber") or "",
                 "airline": seg.get("airline") or seg.get("carrier") or svc.get("supplierName") or "",
+                "baggage_allowance": str(baggage),
+                "baggage_type": str(baggage_type),
+                "cabin_class": str(cabin),
+                "option_name": svc_option_name,
                 "supplier": svc.get("supplierName") or svc.get("supplier") or "",
                 "supplier_ref": svc.get("bookingReference") or svc.get("providerBookingReference") or "",
                 "remarks": svc.get("remarks") or "",
@@ -187,6 +233,10 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "arrival_time": "",
                 "flight_number": "",
                 "airline": "",
+                "baggage_allowance": str(svc_baggage),
+                "baggage_type": str(svc_baggage_type),
+                "cabin_class": str(svc_cabin),
+                "option_name": svc_option_name,
                 "supplier": svc.get("supplierName") or "",
                 "supplier_ref": svc.get("bookingReference") or "",
                 "remarks": svc.get("remarks") or "",
@@ -398,6 +448,7 @@ body {
 }
 .v-type-badge.transfer { background: #ebf3ff; color: #1a56aa !important; }
 .v-type-badge.transport { background: #fff2e5; color: #c05000 !important; }
+.v-type-badge.flight { background: #eef0ff; color: #3730a3 !important; }
 .v-type-badge.ticket { background: #eaf6ea; color: #256b25 !important; }
 
 /* Body */
@@ -636,6 +687,159 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     )
 
 
+def _fmt_baggage(allowance: str, baggage_type: str) -> str:
+    """Format baggage allowance for display, e.g. '1 piece per person' or '23 kg'."""
+    a = (allowance or "").strip()
+    t = (baggage_type or "").upper().strip()
+    if not a or a == "0":
+        return ""
+    if t == "PC":
+        unit = "piece" if a == "1" else "pieces"
+        return f"{a} {unit} per person"
+    elif t == "KG":
+        return f"{a} kg per person"
+    return a
+
+
+def _build_change_cell(label: str, original: str, new_val: str) -> str:
+    """Build a grid cell that shows original value crossed out + new value if changed."""
+    if new_val and new_val.strip() and new_val.strip() != original.strip():
+        return (f'<div class="v-cell"><div class="v-cell-label">{_esc(label)}</div>'
+                f'<div class="v-cell-value">'
+                f'<span style="text-decoration:line-through;color:#999">{_esc(original)}</span> '
+                f'<span style="color:#c05000;font-weight:700">NEW: {_esc(new_val.strip())}</span>'
+                f'</div></div>')
+    return f'<div class="v-cell"><div class="v-cell-label">{_esc(label)}</div><div class="v-cell-value">{_esc(original)}</div></div>'
+
+
+def _build_passenger_table(passengers: List[str]) -> str:
+    """Build an HTML table listing all passengers."""
+    if not passengers:
+        return ""
+    rows = []
+    for i, name in enumerate(passengers, 1):
+        rows.append(f'<tr><td style="padding:4px 10px;font-size:12px;color:#9aaabb;width:30px;text-align:center">{i}</td>'
+                     f'<td style="padding:4px 10px;font-size:12px;font-weight:500;color:#1c2b40">{_esc(name)}</td></tr>')
+    return f"""<div style="margin-bottom:10px">
+  <div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#9aaabb;margin-bottom:4px;padding-left:2px">Passengers</div>
+  <table style="width:100%;border:1px solid #e5eaf0;border-radius:7px;border-collapse:separate;border-spacing:0;overflow:hidden">
+    <tbody>{"".join(rows)}</tbody>
+  </table>
+</div>"""
+
+
+def _build_manage_booking_button(airline_code: str, pnr: str) -> str:
+    """Build a clickable 'Manage My Booking' button linking to the airline's site."""
+    info = _lookup_airline(airline_code)
+    url = info.get("manage_booking_url", "")
+    if not url:
+        return ""
+    airline_name = info.get("name", "the airline")
+    pnr_hint = f" (PNR: {_esc(pnr)})" if pnr else ""
+    return f"""<div style="text-align:center;margin:12px 0 8px">
+  <a href="{_esc(url)}" target="_blank" rel="noopener" style="
+    display:inline-block;padding:10px 28px;
+    background:#1a56aa;color:#fff !important;font-size:13px;font-weight:600;
+    border-radius:6px;text-decoration:none;letter-spacing:0.3px;
+  ">&#9992;&nbsp; Manage My Booking — {_esc(airline_name)}</a>
+  <div style="font-size:10px;color:#6b7280;margin-top:4px">
+    Use your PNR / File Key{pnr_hint} to log in
+  </div>
+</div>"""
+
+
+def _generate_flight_voucher(d: Dict[str, Any]) -> str:
+    """Generate a flight-specific voucher with passenger list, baggage, change tracking, manage-booking link."""
+    logo_uri = _logo_data_uri()
+
+    # Flight details grid with change tracking
+    cells_parts = []
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Date</div><div class="v-cell-value">{_esc(d.get("service_date", ""))}</div></div>')
+    cells_parts.append(_build_change_cell("Airline", d.get("airline", ""), d.get("new_airline", "")))
+    cells_parts.append(_build_change_cell("Flight Number", d.get("flight_number", ""), d.get("new_flight_number", "")))
+
+    # PNR / File Key — prominently displayed
+    pnr = d.get("pnr", "") or d.get("supplier_ref", "")
+    if pnr:
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">PNR / File Key</div>'
+                           f'<div class="v-cell-value" style="font-weight:700;font-size:14px;letter-spacing:0.5px">{_esc(pnr)}</div></div>')
+
+    cells_parts.append(_build_change_cell("Departure Time", d.get("departure_time", ""), d.get("new_departure_time", "")))
+    cells_parts.append(_build_change_cell("Arrival Time", d.get("arrival_time", ""), d.get("new_arrival_time", "")))
+
+    # Cabin class
+    cabin = d.get("cabin_class", "")
+    if cabin:
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Cabin Class</div><div class="v-cell-value">{_esc(cabin)}</div></div>')
+
+    # Baggage
+    baggage_text = d.get("baggage_display", "") or _fmt_baggage(d.get("baggage_allowance", ""), d.get("baggage_type", ""))
+    if baggage_text:
+        cells_parts.append(f'<div class="v-cell full"><div class="v-cell-label">Baggage Included</div>'
+                           f'<div class="v-cell-value" style="font-weight:600">&#128188; {_esc(baggage_text)}</div></div>')
+
+    if d.get("reseller"):
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Reseller</div><div class="v-cell-value">{_esc(d["reseller"])}</div></div>')
+
+    # Pad to even
+    if len(cells_parts) % 2 == 1:
+        cells_parts.append('<div class="v-cell"></div>')
+    cells_html = "\n".join(cells_parts)
+
+    route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
+
+    # Schedule change warning
+    change_warning = ""
+    changes = []
+    if d.get("new_departure_time") and d["new_departure_time"].strip() != d.get("departure_time", "").strip():
+        changes.append(f"Departure: {d['departure_time']} → {d['new_departure_time']}")
+    if d.get("new_arrival_time") and d["new_arrival_time"].strip() != d.get("arrival_time", "").strip():
+        changes.append(f"Arrival: {d['arrival_time']} → {d['new_arrival_time']}")
+    if d.get("new_flight_number") and d["new_flight_number"].strip() != d.get("flight_number", "").strip():
+        changes.append(f"Flight: {d['flight_number']} → {d['new_flight_number']}")
+    if d.get("new_airline") and d["new_airline"].strip() != d.get("airline", "").strip():
+        changes.append(f"Airline: {d['airline']} → {d['new_airline']}")
+    if changes:
+        items = "<br>".join(f"&bull; {_esc(c)}" for c in changes)
+        change_warning = (f'<div style="background:#fff7ed;border:1px solid #fed7aa;border-left:3px solid #c05000;'
+                          f'border-radius:7px;padding:8px 12px;margin-bottom:10px">'
+                          f'<div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#c05000;margin-bottom:3px">'
+                          f'&#9888; Schedule Change</div>'
+                          f'<div style="font-size:12px;color:#92400e;line-height:1.6">{items}</div></div>')
+
+    # Passenger table
+    passengers = d.get("passenger_names") or []
+    passenger_html = _build_passenger_table(passengers)
+
+    # Manage booking button
+    airline_code = d.get("airline_iata", "") or d.get("airline", "")
+    manage_html = _build_manage_booking_button(airline_code, pnr)
+
+    emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
+    remarks_html = _build_remarks(d.get("remarks", ""))
+    desc_html = ""
+    if d.get("description"):
+        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
+    hint_html = '<div class="v-hint">Please be at the airport at least 2 hours before departure for international flights.</div>'
+    reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
+
+    return _wrap_voucher(
+        logo_uri=logo_uri,
+        booking_ref=d.get("booking_ref", ""),
+        booking_date=d.get("booking_date", ""),
+        badge_class="flight",
+        badge_text="Flight Voucher",
+        service_name=d.get("service_name", ""),
+        route_html=route_html,
+        cells_html=cells_html,
+        emergency_html=emergency_html,
+        remarks_html=change_warning + passenger_html + manage_html + hint_html + desc_html + remarks_html,
+        is_marketplace=d.get("is_marketplace", False),
+        supplier_ref=d.get("supplier_ref", ""),
+        reseller_logo_uri=reseller_logo_uri,
+    )
+
+
 def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     logo_uri = _logo_data_uri()
     cells = []
@@ -824,6 +1028,8 @@ def _generate_voucher_html(data: Dict[str, Any]) -> str:
     svc_type = data.get("service_type", "Transfer")
     if svc_type == "Transfer":
         return _generate_transfer_voucher(data)
+    elif svc_type == "Flight":
+        return _generate_flight_voucher(data)
     elif svc_type == "Transport":
         return _generate_transport_voucher(data)
     else:
@@ -862,7 +1068,7 @@ def render_voucher_creation_flow(client):
     st.subheader("Step 1 — Select product type")
     svc_type = st.selectbox(
         "What kind of voucher do you need?",
-        ["Transfer", "Transport", "Excursion / Ticket"],
+        ["Transfer", "Flight", "Transport", "Excursion / Ticket"],
         key="voucher_svc_type",
     )
 
@@ -958,7 +1164,9 @@ def render_voucher_creation_flow(client):
     st.subheader("Step 3 — Voucher details")
 
     # Pre-fill from found services of matching type
-    matching = [s for s in services if s["type"] == svc_type]
+    # Flight vouchers use Transport services from the booking
+    match_type = "Transport" if svc_type == "Flight" else svc_type
+    matching = [s for s in services if s["type"] == match_type]
     prefill = {}
     if len(matching) == 1:
         prefill = matching[0]
@@ -1017,6 +1225,69 @@ def render_voucher_creation_flow(client):
         with col4:
             airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
 
+    elif svc_type == "Flight":
+        st.markdown("##### Flight Details")
+        col1, col2 = st.columns(2)
+        with col1:
+            dep_loc = st.text_input("Departure airport", value=prefill.get("departure_location", ""), key="v_dep")
+        with col2:
+            arr_loc = st.text_input("Arrival airport", value=prefill.get("arrival_location", ""), key="v_arr")
+
+        col3, col4 = st.columns(2)
+        with col3:
+            airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
+        with col4:
+            flight_number = st.text_input("Flight number", value=prefill.get("flight_number", ""), key="v_flight")
+
+        col5, col6 = st.columns(2)
+        with col5:
+            dep_time = st.text_input("Departure time", value=prefill.get("departure_time", ""), key="v_dep_time")
+        with col6:
+            arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
+
+        # PNR / File Key
+        pnr = st.text_input("PNR / File Key (airline booking reference)",
+                             value=prefill.get("supplier_ref", ""), key="v_pnr",
+                             help="The airline reservation code — needed for Manage My Booking")
+
+        # Baggage & cabin
+        st.markdown("##### Baggage & Cabin")
+        col_b1, col_b2, col_b3 = st.columns(3)
+        with col_b1:
+            pre_cabin = prefill.get("cabin_class", "")
+            cabin_opts = ["Economy", "Premium Economy", "Business", "First"]
+            cabin_idx = 0
+            for i, c in enumerate(cabin_opts):
+                if c.upper().replace(" ", "_") == pre_cabin.upper().replace(" ", "_") or c.upper() == pre_cabin.upper():
+                    cabin_idx = i
+                    break
+            cabin_class = st.selectbox("Cabin class", cabin_opts, index=cabin_idx, key="v_cabin")
+        with col_b2:
+            pre_bag = prefill.get("baggage_allowance", "1")
+            baggage_allowance = st.text_input("Baggage allowance", value=pre_bag, key="v_baggage",
+                                               help="Number of pieces or kg")
+        with col_b3:
+            pre_bag_type = prefill.get("baggage_type", "PC")
+            bag_type_opts = ["PC (pieces)", "KG (kilograms)"]
+            bag_idx = 0 if pre_bag_type.upper() != "KG" else 1
+            baggage_type_sel = st.selectbox("Type", bag_type_opts, index=bag_idx, key="v_baggage_type")
+            baggage_type = "PC" if "PC" in baggage_type_sel else "KG"
+
+        # Schedule changes
+        st.markdown("##### Schedule Changes *(leave empty if no change)*")
+        col_n1, col_n2 = st.columns(2)
+        with col_n1:
+            new_dep_time = st.text_input("New departure time", value="", key="v_new_dep_time")
+        with col_n2:
+            new_arr_time = st.text_input("New arrival time", value="", key="v_new_arr_time")
+        col_n3, col_n4 = st.columns(2)
+        with col_n3:
+            new_flight_number = st.text_input("New flight number", value="", key="v_new_flight")
+        with col_n4:
+            new_airline = st.text_input("New airline", value="", key="v_new_airline")
+
+        description = st.text_area("Additional notes", value=prefill.get("description", ""), key="v_desc")
+
     elif svc_type == "Transport":
         col1, col2 = st.columns(2)
         with col1:
@@ -1058,13 +1329,33 @@ def render_voucher_creation_flow(client):
 
     # --- Common bottom fields ---
     st.markdown("---")
-    col_p1, col_p2 = st.columns(2)
-    with col_p1:
-        pax_count = st.number_input("Number of passengers", min_value=0,
-                                     value=pax.get("total_pax", 0), key="v_pax")
-    with col_p2:
-        contact_name = st.text_input("Main guest name",
-                                      value=pax.get("contact_name", ""), key="v_lead")
+
+    # For flights: editable passenger list (all names)
+    passenger_names_list = []
+    if svc_type == "Flight":
+        st.markdown("##### Passengers")
+        raw_passengers = pax.get("passenger_names") or []
+        if not raw_passengers and pax.get("contact_name"):
+            raw_passengers = [pax["contact_name"]]
+        default_pax_text = "\n".join(raw_passengers)
+        pax_text = st.text_area(
+            "All passengers (one per line — first name and surname)",
+            value=default_pax_text, key="v_passengers",
+            help="Each line = one passenger. These names appear on the voucher.",
+            height=max(80, len(raw_passengers) * 28),
+        )
+        passenger_names_list = [n.strip() for n in pax_text.split("\n") if n.strip()]
+        pax_count = len(passenger_names_list)
+        contact_name = passenger_names_list[0] if passenger_names_list else pax.get("contact_name", "")
+        st.caption(f"{pax_count} passenger(s)")
+    else:
+        col_p1, col_p2 = st.columns(2)
+        with col_p1:
+            pax_count = st.number_input("Number of passengers", min_value=0,
+                                         value=pax.get("total_pax", 0), key="v_pax")
+        with col_p2:
+            contact_name = st.text_input("Main guest name",
+                                          value=pax.get("contact_name", ""), key="v_lead")
 
     col_s1, col_s2 = st.columns(2)
     with col_s1:
@@ -1149,6 +1440,26 @@ def render_voucher_creation_flow(client):
             "hub": hub,
             "direction": direction,
         })
+    elif svc_type == "Flight":
+        voucher_data.update({
+            "departure_location": dep_loc,
+            "arrival_location": arr_loc,
+            "departure_time": dep_time,
+            "arrival_time": arr_time,
+            "flight_number": flight_number,
+            "airline": airline,
+            "airline_iata": airline,
+            "pnr": pnr,
+            "cabin_class": cabin_class,
+            "baggage_allowance": baggage_allowance,
+            "baggage_type": baggage_type,
+            "new_departure_time": new_dep_time,
+            "new_arrival_time": new_arr_time,
+            "new_flight_number": new_flight_number,
+            "new_airline": new_airline,
+            "passenger_names": passenger_names_list,
+            "description": description,
+        })
     elif svc_type == "Transport":
         voucher_data.update({
             "departure_location": dep_loc,
@@ -1187,6 +1498,17 @@ def render_voucher_creation_flow(client):
             missing.append("Airport / Station")
         if not pickup_time:
             missing.append("Pickup time")
+    elif svc_type == "Flight":
+        if not dep_loc:
+            missing.append("Departure airport")
+        if not arr_loc:
+            missing.append("Arrival airport")
+        if not airline:
+            missing.append("Airline")
+        if not flight_number:
+            missing.append("Flight number")
+        if not passenger_names_list:
+            missing.append("At least one passenger")
     elif svc_type == "Transport":
         if not dep_loc:
             missing.append("Departure location")
