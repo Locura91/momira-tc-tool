@@ -775,6 +775,7 @@ from flows.transport_segment_model_clear import render_transport_segment_model_c
 
 from flows.price_refresh import render_price_refresh_flow, render_ticket_price_refresh_flow
 from flows.voucher_creation import render_voucher_creation_flow
+from flows.invoice_creation import render_invoice_creation_flow
 
 
 st.set_page_config(page_title="Momira Travel Platform", layout="wide")
@@ -1211,7 +1212,7 @@ TOOL_FLIGHTMONITOR = "✈️ Flight Change Monitor"
 # people stop reading. See hotel_automap.py for why this can't be automated away.
 TOOL_HOTEL_AUTOMAP = "🔗 Hotels awaiting automap"
 TOOL_CLOSEDTOUR_AUDIT = "🔍 ClosedTour Audit"
-TOOL_VOUCHER = "🎫 Voucher Creation"
+TOOL_VOUCHER = "🎫 Voucher / Invoice"
 
 # A Step 1 destination that is not a product type. It sits in the same list because that is
 # where a person looks when they have something to record about a supplier, even though
@@ -1436,11 +1437,11 @@ if st.session_state.active_tool is None:
          "Rollover tool for any package on the list.",
          "Holiday Packages"),
         (TOOL_VOUCHER, "tool_btn_voucher",
-         "Generate a printable voucher for a marketplace booking.",
-         "Enter a booking reference, review the pre-filled details, and download or share "
-         "a clean voucher PDF — no prices shown. Flight vouchers include PNR, baggage, "
-         "passenger list, and a Manage My Booking link.",
-         "Transfers · Flights · Transports · Tickets"),
+         "Create vouchers or invoices for bookings.",
+         "**Voucher**: enter a booking reference, generate a printable voucher (no prices). "
+         "Flight vouchers include PNR, baggage, passenger list, manage-booking link. "
+         "**Invoice**: generate a PDF invoice in German or English — manually or from a TC booking.",
+         "Vouchers · Invoices · Flights"),
     ]
 
     for _row_cards in [_TOOL_CARDS[i:i+3] for i in range(0, len(_TOOL_CARDS), 3)]:
@@ -1560,7 +1561,11 @@ if st.session_state.active_tool == TOOL_HOTEL_AUTOMAP:
     st.stop()
 
 if st.session_state.active_tool == TOOL_VOUCHER:
-    render_voucher_creation_flow(client)
+    tab_voucher, tab_invoice = st.tabs(["🎫 Voucher", "🧾 Invoice / Rechnung"])
+    with tab_voucher:
+        render_voucher_creation_flow(client)
+    with tab_invoice:
+        render_invoice_creation_flow(client)
     st.stop()
 
 # ======================================================================
