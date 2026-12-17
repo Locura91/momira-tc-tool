@@ -1703,12 +1703,12 @@ if st.session_state.active_tool == TOOL_UPDATE:
 
 # ======================================================================
 # UPLOAD — Step 1: which product type?
-# CONFIRMED PRODUCT-OWNER REDESIGN (2026-08-12): "In step 1 we must ask only: Choose one:
-# ClosedTour; Ticket; Hotel; Adding manual Information to a service; Update Service/Information
-# of a service --> Transfer and Transport are not possible to automatically Import/upload."
-# Two changes from before: (1) Transfer/Transport are no longer offered as their own CREATE
-# buttons here at all - a brand-new Transfer/Transport can no longer be created through this
-# tool, only updated (see UPDATE_REFRESH_CHOICE below); (2) the old standalone "Refresh prices"
+# PRODUCT-OWNER REDESIGN (2026-08-12, partially reversed 2026-12-17): Transfer was excluded
+# from the Create menu ("Transfer and Transport are not possible to automatically
+# Import/upload"). Re-enabled for Transfer because bulk rate sheets with 20-30+ routes are a
+# common use case - the multi-transfer batch flow (flows/multi_transfer.py) handles detection
+# and per-route review. Transport remains excluded for now.
+# (2) the old standalone "Refresh prices"
 # button is gone too, folded into that same unified Update/Refresh entry point, which now
 # covers all five product types (not just Transfer/Transport) as the ONE place any kind of
 # update happens, instead of five different half-hidden "Update existing X" options buried
@@ -1737,6 +1737,13 @@ if st.session_state.active_tool == TOOL_UPLOAD and st.session_state.product_type
         st.rerun()
     st.caption("A full accommodation contract: rooms, meal plans, offers, supplements and "
                "rate seasons.")
+
+    if st.button("Transfer", key="pt_choice_transfer", use_container_width=True):
+        st.session_state.product_type = "Transfer"
+        st.rerun()
+    st.caption("Point-to-point vehicle transfer (e.g. airport to hotel). Upload a rate sheet "
+               "with multiple routes — the tool detects each one and lets you review them "
+               "one at a time.")
 
     if st.button(TRANSFER_DUPLICATE_AND_CREATE_CHOICE, key="pt_choice_transfer_duplicate_and_create", use_container_width=True):
         st.session_state.product_type = TRANSFER_DUPLICATE_AND_CREATE_CHOICE
@@ -1825,6 +1832,11 @@ if st.session_state.product_type == INVENTORY_AUDIT_CHOICE:
 
 if st.session_state.product_type == DUPLICATE_TRANSPORT_CHOICE:
     render_transport_duplicate_and_create_flow(client)
+    st.stop()
+
+if st.session_state.product_type == "Transfer":
+    from flows.transfer import render_transfer_flow
+    render_transfer_flow(client)
     st.stop()
 
 if st.session_state.product_type == "Ticket":
