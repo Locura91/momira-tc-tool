@@ -466,6 +466,34 @@ def render_invoice_creation_flow(client=None):
             mime="application/pdf",
         )
 
+        # --- Send to Midoco ---
+        st.divider()
+        st.subheader("📤 Send to Midoco")
+        st.caption("Transfer this invoice to Midoco mid-office for accounting.")
+
+        if st.button("📤 Send to Midoco", type="secondary", key="inv_send_midoco"):
+            from midoco_bridge import build_invoice_payload, send_to_midoco
+            items = st.session_state.inv_items
+            payload = build_invoice_payload(
+                booking_ref=st.session_state.get("inv_bnr", "").strip(),
+                invoice_number=st.session_state.get("inv_number", "").strip(),
+                invoice_date=str(st.session_state.get("inv_date", date.today())),
+                recipient_name=st.session_state.get("inv_rec_name", "").strip(),
+                recipient_street=st.session_state.get("inv_rec_street", "").strip(),
+                recipient_zip_city=st.session_state.get("inv_rec_zip", "").strip(),
+                recipient_country=st.session_state.get("inv_rec_country", "").strip(),
+                service_title=st.session_state.get("inv_svc_title", "").strip(),
+                items=[it for it in items if it.get("description")],
+                remarks=st.session_state.get("inv_remarks", "").strip(),
+                grand_total=sum(float(it.get("total", 0)) for it in items if it.get("description")),
+            )
+            with st.spinner("Sending to Midoco..."):
+                result = send_to_midoco(payload)
+            if result["success"]:
+                st.success(f"✅ Sent to Midoco! Order: **{result.get('order_no', 'n/a')}**")
+            else:
+                st.error(f"❌ Failed: {result.get('error', 'Unknown error')}")
+
 
 SERVICE_TYPES = [
     "Transport (Flight)",
