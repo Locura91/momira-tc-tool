@@ -3044,7 +3044,7 @@ if st.session_state.extracted:
             supp_df_rows = [
                 {
                     "Name": s.get("name", ""),
-                    "Price (per person)": s.get("price", 0),
+                    "Base Price": s.get("price", 0),
                     "Per Pax": s.get("per_pax", True),
                     "Mandatory": s.get("mandatory", False),
                     "On Request": s.get("on_request", False),
@@ -3054,7 +3054,7 @@ if st.session_state.extracted:
                 for s in default_supplements
             ]
             supp_df = pd.DataFrame(supp_df_rows) if supp_df_rows else pd.DataFrame(
-                columns=["Name", "Price (per person)", "Per Pax", "Mandatory", "On Request",
+                columns=["Name", "Base Price", "Per Pax", "Mandatory", "On Request",
                          "Special Travel Start Date", "Special Travel End Date"]
             )
 
@@ -3063,7 +3063,7 @@ if st.session_state.extracted:
                 new_supplements = []
                 for _, row in edited_df.iterrows():
                     name = _safe_cell_str(row.get("Name")).strip()
-                    price_given = row.get("Price (per person)", 0)
+                    price_given = row.get("Base Price", 0)
                     price_given_is_blank = price_given is None or (isinstance(price_given, float) and pd.isna(price_given))
                     has_any_data = name or (not price_given_is_blank and price_given not in (0, ""))
                     if not name and has_any_data:

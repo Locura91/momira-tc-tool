@@ -49,7 +49,7 @@ from web_extractor import get_page_image_bytes
 from r2_client import upload_images_with_errors as upload_images_r2_with_errors
 from ai_extractor import friendly_error_message
 
-SUPPLEMENT_COLUMNS = ["Name", "Price (per person)", "Single", "Double", "Triple", "Quadruple",
+SUPPLEMENT_COLUMNS = ["Name", "Base Price", "Single", "Double", "Triple", "Quadruple",
                       "Per Pax", "Mandatory", "On Request",
                       "Special Travel Start Date", "Special Travel End Date"]
 
@@ -1466,7 +1466,7 @@ def render_closedtour_supplements(data, key_prefix):
               "optional extras the customer only pays for if they choose them — a room upgrade, a "
               "meal upgrade, an optional excursion — or a peak-season surcharge. Leave empty if "
               "this tour has none. Every row needs a clear Name.")
-    st.caption("**Per Pax** decides how 'Price (per person)' turns into the four occupancy columns "
+    st.caption("**Per Pax** decides how 'Base Price' turns into the four occupancy columns "
               "— they are calculated automatically and can't be typed into directly. **Per Pax ON** "
               "= a true per-traveler charge (e.g. a $50/person add-on): every occupancy column shows "
               "the same amount, since each person who books it pays that amount regardless of room "
@@ -1479,7 +1479,7 @@ def render_closedtour_supplements(data, key_prefix):
     st.caption("⚠️ **If the AI's Per Pax guess looks wrong** — e.g. every occupancy column shows the "
               "full flat amount, meaning every traveler would be charged in full — just flip the "
               "**Per Pax** checkbox for that row and hit Save; the four occupancy amounts recalculate "
-              "immediately from 'Price (per person)' using the new setting. **When the source doesn't "
+              "immediately from 'Base Price' using the new setting. **When the source doesn't "
               "clearly say 'per person'/'per traveler', assume Per Pax OFF (per travel group)** — "
               "that's the more common case and now the default for a new row.")
     st.caption("⚠️ **Check Mandatory and On Request on every row before publishing.** A ClosedTour "
@@ -1517,7 +1517,7 @@ def render_closedtour_supplements(data, key_prefix):
         _single, _double, _triple, _quad = _derive_occupancy(_flat, _per_pax)
         rows.append({
             "Name": s.get("name", ""),
-            "Price (per person)": s.get("price", 0),
+            "Base Price": s.get("price", 0),
             "Single": _single,
             "Double": _double,
             "Triple": _triple,
@@ -1535,7 +1535,7 @@ def render_closedtour_supplements(data, key_prefix):
         out = []
         for _, row in edited_df.iterrows():
             name = _safe_cell_str(row.get("Name")).strip()
-            price_given = row.get("Price (per person)", 0)
+            price_given = row.get("Base Price", 0)
             blank = price_given is None or (isinstance(price_given, float) and pd.isna(price_given))
             if not name:
                 if not blank and price_given not in (0, ""):
@@ -1545,7 +1545,7 @@ def render_closedtour_supplements(data, key_prefix):
             per_pax = bool(row.get("Per Pax", False))
 
             # CONFIRMED FIX (product owner, 2026-09-27): the four occupancy columns are ALWAYS
-            # derived from "Price (per person)" + "Per Pax" here, never read back from whatever
+            # derived from "Base Price" + "Per Pax" here, never read back from whatever
             # the AI (or a previous save) happened to write into those cells - see this
             # function's own module-level caption for the full Per Pax ON/OFF explanation. Before
             # this fix, an AI-mis-set Per Pax=False row that still carried the SAME flat number in
@@ -1588,7 +1588,7 @@ def render_closedtour_supplements(data, key_prefix):
     editable_table(
         "Supplements", df, f"{key_prefix}_supplements", on_save=_save,
         column_config={
-            # Derived from Price (per person) + Per Pax on Save - see _save above and the
+            # Derived from Base Price + Per Pax on Save - see _save above and the
             # module-level caption. Disabled here so a human can't type a value that Save would
             # silently overwrite anyway.
             #
