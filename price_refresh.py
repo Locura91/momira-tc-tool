@@ -85,14 +85,26 @@ all mean the identical place and must be treated identically. The instruction on
 report as found; it is never a reason to report a route "found": false that the document genuinely prices.
 
 MATCHING A ROUTE TO A ROW - this is the part that goes wrong:
-- The route names PLACES; the document often names AIRPORTS — by IATA code, by full airport name, or both.
-  You MUST resolve every airport to its city using your world knowledge. Examples (not exhaustive):
+- AIRPORT ↔ CITY EQUIVALENCE (works in BOTH directions):
+  The route list may name airports while the document names cities/zones, OR vice versa.
+  You MUST resolve airports to their city AND cities to their airport using your world knowledge.
+  Examples (not exhaustive):
   "RMF Airport" / "Marsa Alam Airport" = Marsa Alam, "HRG Airport" = Hurghada, "SSH Airport" = Sharm El Sheikh,
   "CAI Airport" = Cairo, "BKK" / "Suvarnabhumi Airport" = Bangkok, "DMK" / "Don Mueang Airport" = Bangkok,
-  "AGP" / "Aeropuerto de Málaga" = Malaga, "HKT" / "Phuket Airport" = Phuket.
+  "AGP" / "Aeropuerto de Málaga" = Malaga, "HKT" / "Phuket Airport" = Phuket,
+  "CUN" / "Cancun Airport" = Cancun = "Cancun Hotel Zone" = "Cancun Center" = "Cancun Downtown",
+  "MID" / "Merida Airport" = Merida.
   This applies to ALL airports worldwide — if you recognize an airport name or IATA code, map it to its city.
   Similarly, "Bangkok Hotel" or "Phuket Hotel" means that city. A route "Bangkok to Pattaya" matches a row
   that says "Suvarnabhumi Airport to Pattaya" or "BKK - Pattaya Hotel".
+  CRITICAL: TRANSFERS always go from a PORT (airport, train station, harbour, cruise pier, bus terminal)
+  to a hotel/city, or vice versa. The route list names the port explicitly (e.g. "Cancun Airport (CUN)")
+  while the document often names the city or zone instead (e.g. "Cancun Hotel Zone", "Cancun Center",
+  "Cancun Downtown", "Cancun Pier"). These are the SAME origin/destination for matching purposes.
+  A route "Cancun Airport (CUN) to Tulum" MATCHES a document row "Cancun Hotel Zone - Tulum" because
+  both describe a transfer starting at Cancun and ending at Tulum. Similarly, "Merida Airport (MID) to
+  Merida" matches "Merida" as origin in the document. Always match by the CITY the port serves, ignoring
+  whether the name says "Airport", "Hotel Zone", "Center", "Pier", "Downtown", "Station", etc.
 - SPELLING AND TRANSLITERATION VARIANTS ARE THE SAME PLACE. Place names are often spelled several
   ways across a route list and a document (transliteration, abbreviation, an added/dropped "As"/"Al"
   prefix, a trailing vowel). Match by the place they denote, not the exact letters: e.g. "Sifah" =
