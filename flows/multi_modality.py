@@ -90,30 +90,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                         st.stop()
 
                     raw_text = "\n\n".join(combined_parts)
-                    st.info(f"📄 Extracted {len(raw_text)} chars from {len(combined_parts)} source(s).")
                     detected = detect_multiple_modalities(raw_text)
-
-                    # If detection found nothing, check whether the text obviously
-                    # contains multiple cabin/room/suite keywords and retry with a
-                    # hint — compressed PDFs without cover pages can confuse the AI.
-                    if not detected:
-                        import re
-                        _kw = re.findall(
-                            r'\b(?:cabin|suite|room|stateroom|category|class)\b',
-                            raw_text, re.IGNORECASE)
-                        distinct = set(w.lower() for w in _kw)
-                        if len(_kw) >= 4 and len(distinct) >= 2:
-                            st.warning(f"⚠️ Found {len(_kw)} cabin/room/suite keywords ({distinct}) but AI returned 0 modalities. Retrying with hint...")
-                            hint_text = (
-                                "OPERATOR HINT: This document appears to contain multiple "
-                                "distinct cabin/room/suite categories with separate pricing "
-                                "tables. Please look carefully for category headings like "
-                                "'Classic Cabin', 'Superior Cabin', 'Deluxe Cabin', 'Suite', etc.\n\n"
-                                + raw_text
-                            )
-                            detected = detect_multiple_modalities(hint_text)
-                        if not detected:
-                            st.warning("⚠️ Still 0 modalities detected after retry with hint.")
 
                     candidates = []
                     for m in detected:
