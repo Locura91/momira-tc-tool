@@ -337,50 +337,69 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
     # ------------------------------------------------------------------
     if st.session_state.mm_phase == "publishing":
         queue = st.session_state.mm_queue
+        results = st.session_state.setdefault("mm_publish_results", {})
         st.subheader(f"Ready to publish {len(queue)} modalities - one by one")
-        for q in queue:
-            st.write(f"- **{q['code']}** ({len(q['data'].get('price_list', []))} price row(s))")
 
-        if st.button("🚀 Publish all (one by one)", type="primary"):
-            for q in queue:
+        selected = {}
+        for i, q in enumerate(queue):
+            status = results.get(q["code"])
+            if status == "ok":
+                st.checkbox(
+                    f"~~{q['code']}~~ ({len(q['data'].get('price_list', []))} price row(s)) — ✅ published",
+                    value=False, disabled=True, key=f"mm_sel_{i}")
+            elif status == "failed":
+                selected[q["code"]] = st.checkbox(
+                    f"**{q['code']}** ({len(q['data'].get('price_list', []))} price row(s)) — ❌ failed, retry?",
+                    value=True, key=f"mm_sel_{i}")
+            else:
+                selected[q["code"]] = st.checkbox(
+                    f"**{q['code']}** ({len(q['data'].get('price_list', []))} price row(s))",
+                    value=True, key=f"mm_sel_{i}")
+
+        to_publish = [q for q in queue if selected.get(q["code"], False)]
+        already_done = sum(1 for v in results.values() if v == "ok")
+
+        if already_done:
+            st.info(f"ℹ️ {already_done} modality/ies already published.")
+
+        if not to_publish:
+            st.warning("No modalities selected.")
+        elif st.button(f"🚀 Publish {len(to_publish)} selected (one by one)", type="primary"):
+            import time as _time
+            for q in to_publish:
                 with st.spinner(f"Publishing '{q['code']}'..."):
                     try:
                         pre_config = HumanPreConfig(
                             supplier_id=supplier_id,
-                            # CONFIRMED BUG FIX (audit CRITICAL #3, 2026-09-01): raw read of
-                            # fetched_tour_provider_code, un-validated against which tour it was
-                            # actually fetched for - see fetched_tour_matches_code()'s docstring.
                             provider_code=(
                                 st.session_state.get("fetched_tour_provider_code")
                                 if fetched_tour_matches_code(existing_tour_code) else None
                             ) or "XXX-1",
                             min_pax=1, max_pax=9, currency=currency,
                             modality_code=q["code"],
-                            # CONFIRMED PRODUCT-OWNER RULE (2026-09-03): "If Ticket or Closedtour
-                            # has minimum of 3 pax or higher, we must set the ticket or closedtour
-                            # on request" - this flow has no tour-level Policy remarks in scope
-                            # (see extract_option_only_data's own docstring), so only the On
-                            # Request forcing applies here; the note itself is surfaced as an
-                            # on-screen warning below instead (see the min_pax_forces_on_request
-                            # check right before the pricing table further up this screen).
                             on_request=on_request or min_pax_forces_on_request(q["data"].get("min_pax_guaranteed_departure"))
                         )
                         payloads = build_closed_tour_payloads(pre_config, q["data"], client)
                         if payloads["tour_option_error"]:
                             show_publish_error(f"prepare **{q['code']}**'s payload", payloads['tour_option_error'])
+                            results[q["code"]] = "failed"
                             continue
                         result, used_code = try_code_variants(
                             lambda c: client.create_closed_tour_option(supplier_id, c, payloads["tour_option_payload"]),
                             existing_tour_code
                         )
                         if "error" in result:
+                            _time.sleep(2)
+                            result, used_code = try_code_variants(
+                                lambda c: client.create_closed_tour_option(supplier_id, c, payloads["tour_option_payload"]),
+                                existing_tour_code
+                            )
+                        if "error" in result:
                             show_publish_error(f"publish **{q['code']}**", result)
+                            results[q["code"]] = "failed"
                         else:
                             st.success(f"✅ **{q['code']}**: published successfully (code `{used_code}`).")
-                            # Merge any extracted supplements (e.g. peak surcharges) into the
-                            # main tour via a follow-up PUT — supplements live on the tour,
-                            # not the option, and TC validates modalityCodes against existing
-                            # options so this must run AFTER the option is created.
+                            results[q["code"]] = "ok"
                             new_supplements = q["data"].get("supplements") or []
                             if new_supplements:
                                 with st.spinner(f"Adding **{q['code']}**'s supplements to the tour…"):
@@ -429,7 +448,9 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                                             st.info(f"ℹ️ **{q['code']}**: supplements already exist on the tour — skipped (no duplicates added).")
                     except Exception as e:
                         show_publish_error(f"publish **{q['code']}** (unexpected error - skipped, rest of batch continues)", str(e))
+                        results[q["code"]] = "failed"
                         continue
+            st.rerun()
 
         st.write("")
         st.divider()
