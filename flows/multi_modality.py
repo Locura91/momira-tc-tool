@@ -90,7 +90,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                         st.stop()
 
                     raw_text = "\n\n".join(combined_parts)
-                    st.info(f"📄 Extracted {len(raw_text)} chars from {len(combined_parts)} source(s). First 200: {raw_text[:200]}")
+                    st.info(f"📄 Extracted {len(raw_text)} chars from {len(combined_parts)} source(s).")
                     detected = detect_multiple_modalities(raw_text)
 
                     # If detection found nothing, check whether the text obviously
@@ -113,7 +113,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                             )
                             detected = detect_multiple_modalities(hint_text)
                         if not detected:
-                            st.warning(f"⚠️ Still 0 modalities after retry. Text preview (chars 1000-2000): {raw_text[1000:2000]}")
+                            st.warning("⚠️ Still 0 modalities detected after retry with hint.")
 
                     candidates = []
                     for m in detected:
@@ -389,6 +389,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
             st.warning("No modalities selected.")
         elif st.button(f"🚀 Publish {len(to_publish)} selected (one by one)", type="primary"):
             import time as _time
+            st.info(f"ℹ️ Using tour code: `{existing_tour_code}` | Supplier: `{supplier_id}`")
             for q in to_publish:
                 with st.spinner(f"Publishing '{q['code']}'..."):
                     try:
@@ -411,8 +412,11 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                             lambda c: client.create_closed_tour_option(supplier_id, c, payloads["tour_option_payload"]),
                             existing_tour_code
                         )
-                        if "error" in result:
-                            _time.sleep(2)
+                        for _retry_wait in (2, 5, 10):
+                            if "error" not in result:
+                                break
+                            st.info(f"⏳ Retry in {_retry_wait}s for '{q['code']}'...")
+                            _time.sleep(_retry_wait)
                             result, used_code = try_code_variants(
                                 lambda c: client.create_closed_tour_option(supplier_id, c, payloads["tour_option_payload"]),
                                 existing_tour_code
