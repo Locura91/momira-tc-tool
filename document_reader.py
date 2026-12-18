@@ -455,6 +455,9 @@ def _scanned_pages_warning(file_path: str, text: str):
     for page_block in pages:
         header, _, body = page_block.partition(" ---\n")
         page_num = header.split(" ", 1)[0].strip()
+        # Skip pages 1-2: cover pages with logos/photos are normal and not a scan problem
+        if page_num in ("1", "2"):
+            continue
         if len(body.strip()) < _MIN_USEFUL_CHARS_PER_PAGE:
             blank_pages.append(page_num)
     if not blank_pages or len(blank_pages) == len(pages):

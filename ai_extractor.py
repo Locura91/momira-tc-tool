@@ -2169,14 +2169,15 @@ def detect_multiple_modalities(raw_text: str, model: str = "claude-sonnet-5") ->
     as opposed to one single price table. Returns an empty list if only
     one is found, or a list of {"label": ..., "suggested_code": ...} dicts.
     """
-    print("🔎 Checking for multiple pricing categories/modalities in this content...")
+    print(f"🔎 Checking for multiple pricing categories/modalities in this content ({len(raw_text)} chars)...")
     modalities = _detect_items(
         MODALITY_DETECTION_PROMPT, raw_text, model, "multiple_modalities", "modalities",
         lambda m: " ".join(str(m.get("suggested_code") or m.get("label") or "").split()).lower())
     if modalities:
         print(f"⚠️ Detected {len(modalities)} distinct modalities: {[m.get('label') for m in modalities]}")
     else:
-        print("✅ Only one pricing category detected.")
+        diag = LAST_DETECTION.copy()
+        print(f"✅ Only one pricing category detected. (flag={diag.get('flag')}, sections={diag.get('sections_read')}, doc_chars={diag.get('document_chars')})")
     return modalities
 
 
