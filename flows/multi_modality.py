@@ -90,6 +90,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                         st.stop()
 
                     raw_text = "\n\n".join(combined_parts)
+                    st.info(f"📄 Extracted {len(raw_text)} chars from {len(combined_parts)} source(s). First 200: {raw_text[:200]}")
                     detected = detect_multiple_modalities(raw_text)
 
                     # If detection found nothing, check whether the text obviously
@@ -102,6 +103,7 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                             raw_text, re.IGNORECASE)
                         distinct = set(w.lower() for w in _kw)
                         if len(_kw) >= 4 and len(distinct) >= 2:
+                            st.warning(f"⚠️ Found {len(_kw)} cabin/room/suite keywords ({distinct}) but AI returned 0 modalities. Retrying with hint...")
                             hint_text = (
                                 "OPERATOR HINT: This document appears to contain multiple "
                                 "distinct cabin/room/suite categories with separate pricing "
@@ -110,6 +112,8 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                                 + raw_text
                             )
                             detected = detect_multiple_modalities(hint_text)
+                        if not detected:
+                            st.warning(f"⚠️ Still 0 modalities after retry. Text preview (chars 1000-2000): {raw_text[1000:2000]}")
 
                     candidates = []
                     for m in detected:
