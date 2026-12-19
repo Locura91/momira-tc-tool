@@ -320,10 +320,18 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
         remember_memory_panel(clarify_supplier_id(), "ClosedTour", "mm")
 
         is_last = idx == len(queue) - 1
-        btn_label = "✅ Confirm this modality & Finish Review" if is_last else "✅ Confirm this modality & Continue →"
+        # If we came back from the publish phase to edit a failed modality,
+        # go straight back to publishing after confirm
+        has_publish_results = bool(st.session_state.get("mm_publish_results"))
+        if has_publish_results:
+            btn_label = "✅ Confirm & back to Publish"
+        elif is_last:
+            btn_label = "✅ Confirm this modality & Finish Review"
+        else:
+            btn_label = "✅ Confirm this modality & Continue →"
         if st.button(btn_label, type="primary", disabled=not data.get("price_list")):
             current["confirmed"] = True
-            if is_last:
+            if has_publish_results or is_last:
                 st.session_state.mm_phase = "publishing"
             else:
                 st.session_state.mm_queue_index += 1
@@ -348,9 +356,17 @@ def render_multi_modality_flow(client, url=None, uploaded_files=None):
                     f"~~{q['code']}~~ ({len(q['data'].get('price_list', []))} price row(s)) — ✅ published",
                     value=False, disabled=True, key=f"mm_sel_{i}")
             elif status == "failed":
-                selected[q["code"]] = st.checkbox(
-                    f"**{q['code']}** ({len(q['data'].get('price_list', []))} price row(s)) — ❌ failed, retry?",
-                    value=True, key=f"mm_sel_{i}")
+                col_chk, col_edit = st.columns([5, 1])
+                with col_chk:
+                    selected[q["code"]] = st.checkbox(
+                        f"**{q['code']}** ({len(q['data'].get('price_list', []))} price row(s)) — ❌ failed, retry?",
+                        value=True, key=f"mm_sel_{i}")
+                with col_edit:
+                    if st.button("✏️ Edit", key=f"mm_edit_{i}"):
+                        q["confirmed"] = False
+                        st.session_state.mm_queue_index = i
+                        st.session_state.mm_phase = "reviewing"
+                        st.rerun()
             else:
                 selected[q["code"]] = st.checkbox(
                     f"**{q['code']}** ({len(q['data'].get('price_list', []))} price row(s))",
