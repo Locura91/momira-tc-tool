@@ -3650,10 +3650,20 @@ if st.session_state.extracted:
                                         st.session_state.extra_modalities = []
 
                     elif publish_action == "Add a new option to an existing tour":
+                        import time as _time
                         option_result, used_code = try_code_variants(
                             lambda c: client.create_closed_tour_option(payloads["supplier_id"], c, payloads["tour_option_payload"]),
                             target_tour_code
                         )
+                        for _retry_wait in (2, 5, 10):
+                            if "error" not in option_result:
+                                break
+                            st.info(f"⏳ Retry in {_retry_wait}s...")
+                            _time.sleep(_retry_wait)
+                            option_result, used_code = try_code_variants(
+                                lambda c: client.create_closed_tour_option(payloads["supplier_id"], c, payloads["tour_option_payload"]),
+                                target_tour_code
+                            )
                         if "error" in option_result:
                             show_publish_error(f"add the option (tried both `{target_tour_code}` and its CLOSEDTOUR- variant)", option_result, flow="tour_legacy")
                             st.info(f"💡 Adjustments to a ClosedTour require it to be ACTIVE - inactive tours "
