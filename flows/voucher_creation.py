@@ -334,10 +334,54 @@ def _find_supplier_id(booking: Dict[str, Any], services: List[Dict[str, Any]]) -
     return ""
 
 
+def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
+    results = []
+    for svc in booking.get("hotelservice") or booking.get("hotelService") or []:
+        start_date = svc.get("startDate") or ""
+        end_date = svc.get("endDate") or ""
+        date_part = start_date[:10] if start_date else ""
+        end_part = end_date[:10] if end_date else ""
+        nights = svc.get("nights") or 0
+        if not nights and date_part and end_part:
+            try:
+                from datetime import datetime as _dt
+                d1 = _dt.strptime(date_part, "%Y-%m-%d")
+                d2 = _dt.strptime(end_part, "%Y-%m-%d")
+                nights = (d2 - d1).days
+            except Exception:
+                pass
+        rooms = svc.get("room") or []
+        room_desc = ", ".join(r.get("roomDescription") or r.get("roomType") or "" for r in rooms if r.get("roomDescription") or r.get("roomType"))
+        results.append({
+            "type": "Accommodation",
+            "name": svc.get("hotelName") or svc.get("locationName") or "",
+            "date": date_part,
+            "hotel_name": svc.get("hotelName") or "",
+            "destination": svc.get("destinationName") or svc.get("locationName") or "",
+            "room_type": room_desc,
+            "meal_type": svc.get("mealPlan") or "",
+            "category": svc.get("category") or "",
+            "checkin_date": date_part,
+            "checkout_date": end_part,
+            "num_nights": nights if nights > 0 else 1,
+            "supplier": svc.get("supplierName") or "",
+            "supplier_ref": svc.get("bookingReference") or "",
+            "provider": svc.get("operatorProvider") or svc.get("providerDescription") or "",
+            "provider_ref": svc.get("providerBookingReference") or "",
+            "accomm_booking_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
+            "remarks": "; ".join(svc.get("remarks") or []) if isinstance(svc.get("remarks"), list) else (svc.get("remarks") or ""),
+            "comments": svc.get("commentsToAccommodation") or "",
+            "voucher_description": "",
+            "_raw": svc,
+        })
+    return results
+
+
 def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     all_svcs = []
     all_svcs.extend(_extract_transfers(booking))
     all_svcs.extend(_extract_transports(booking))
+    all_svcs.extend(_extract_hotels(booking))
     all_svcs.extend(_extract_tickets(booking))
     all_svcs.extend(_extract_manual_hotel(booking))
     all_svcs.extend(_extract_manual_other(booking))
@@ -2265,21 +2309,22 @@ def render_voucher_creation_flow(client):
     for i in range(num_pax):
         defaults = raw_pax_list[i] if i < len(raw_pax_list) else {}
         is_main = (i == 0)
-        label = f"**Main contact** (Traveler {i+1})" if is_main else f"Traveler {i+1}"
-        st.markdown(label)
-        c1, c2, c3 = st.columns([1, 3, 3])
+        row_label = "Main contact" if is_main else f"Traveler {i+1}"
+        pre_title = defaults.get("title", "")
+        t_idx = 0
+        for ti, t in enumerate(title_opts):
+            if t.upper() == pre_title.upper():
+                t_idx = ti
+                break
+        c0, c1, c2, c3 = st.columns([1.5, 1, 3, 3])
+        with c0:
+            st.markdown(f"**{row_label}**")
         with c1:
-            pre_title = defaults.get("title", "")
-            t_idx = 0
-            for ti, t in enumerate(title_opts):
-                if t.upper() == pre_title.upper():
-                    t_idx = ti
-                    break
             title = st.selectbox("Title", title_opts, index=t_idx, key=f"v_pax_title_{i}", label_visibility="collapsed")
         with c2:
-            first_name = st.text_input("First name", value=defaults.get("first_name", ""), key=f"v_pax_fn_{i}")
+            first_name = st.text_input("First name", value=defaults.get("first_name", ""), key=f"v_pax_fn_{i}", label_visibility="collapsed", placeholder="First name")
         with c3:
-            last_name = st.text_input("Last name", value=defaults.get("last_name", ""), key=f"v_pax_ln_{i}")
+            last_name = st.text_input("Last name", value=defaults.get("last_name", ""), key=f"v_pax_ln_{i}", label_visibility="collapsed", placeholder="Last name")
         pax_entry = {"title": title, "first_name": first_name, "last_name": last_name}
         if is_main:
             addr = defaults.get("street", "") or ""
@@ -2287,9 +2332,9 @@ def render_voucher_creation_flow(client):
             country_d = defaults.get("nationality", "") or ""
             c4, c5 = st.columns(2)
             with c4:
-                address = st.text_input("Address", value=f"{addr}, {city_d}".strip(", ") if (addr or city_d) else "", key="v_pax_addr")
+                address = st.text_input("Address", value=f"{addr}, {city_d}".strip(", ") if (addr or city_d) else "", key="v_pax_addr", placeholder="Address")
             with c5:
-                country = st.text_input("Country", value=country_d, key="v_pax_country")
+                country = st.text_input("Country", value=country_d, key="v_pax_country", placeholder="Country")
             pax_entry["address"] = address
             pax_entry["country"] = country
         edited_passengers.append(pax_entry)
