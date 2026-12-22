@@ -2293,7 +2293,8 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     type_label = _tmap.get(svc.get("type", ""), svc.get("type", "Transport"))
     pnr_html = f'<div class="pnr"><strong>{L["pnr"]}:</strong> {_esc(pnr)}</div>' if pnr else ""
     tickets = svc.get("ticket_numbers", "")
-    tickets_html = f'<div class="pnr"><strong>Ticket(s):</strong> {_esc(tickets)}</div>' if tickets else ""
+    _tickets_lbl = "Ticket(s)" if L.get("_lang") != "de" else "Ticket(s)"
+    tickets_html = f'<div class="pnr"><strong>{_tickets_lbl}:</strong> {_esc(tickets)}</div>' if tickets else ""
     baggage = svc.get("baggage_allowance", "")
     baggage_label = "Freigepäck" if L.get("_lang") == "de" else "Baggage"
     baggage_html = f'<div class="pnr"><strong>{baggage_label}:</strong> {_esc(baggage)}</div>' if baggage else ""
@@ -2501,23 +2502,27 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["meeting_point"]}</span><br><span class="dv">{_esc(meeting)}</span></span>')
 
     pax_parts = []
+    _is_de = L.get("_lang") == "de"
     if ticket_adults:
-        pax_parts.append(f"{ticket_adults} {'Adult' if int(ticket_adults) == 1 else 'Adults'}")
+        _a_lbl = "Erwachsener" if _is_de and int(ticket_adults) == 1 else ("Erwachsene" if _is_de else ("Adult" if int(ticket_adults) == 1 else "Adults"))
+        pax_parts.append(f"{ticket_adults} {_a_lbl}")
     if ticket_children:
-        pax_parts.append(f"{ticket_children} {'Child' if int(ticket_children) == 1 else 'Children'}")
+        _c_lbl = "Kind" if _is_de and int(ticket_children) == 1 else ("Kinder" if _is_de else ("Child" if int(ticket_children) == 1 else "Children"))
+        pax_parts.append(f"{ticket_children} {_c_lbl}")
     pax_str = ", ".join(pax_parts)
     if pax_str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["pax"]}</span><br><span class="dv">{_esc(pax_str)}</span></span>')
 
     remarks_raw = svc.get("remarks", "")
-    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
+    _t_remarks_lbl = "Hinweise" if _is_de else "Remarks"
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>{_t_remarks_lbl}:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
     supplier = svc.get("supplier", "")
-    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier else ""
+    sup_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(supplier)}</div>' if supplier else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
     <span class="svc-pos">{pos}</span>
-    <span class="svc-type">{"Ausflug / Ticket" if L.get("_lang") == "de" else "Excursion / Ticket"}</span>
+    <span class="svc-type">{"Ausflug / Ticket" if _is_de else "Excursion / Ticket"}</span>
   </div>
   <div class="svc-body">
     <div class="svc-name">{name}</div>
@@ -2922,10 +2927,10 @@ function openPrint() {{
   width:100%; padding:14px 0; font-size:16px; font-weight:600;
   background:#e53935; color:#fff; border:none; border-radius:8px;
   cursor:pointer; letter-spacing:0.3px;">
-  Download as PDF
+  {"Als PDF herunterladen" if gen_params.get("lang", lang_code) == "de" else "Download as PDF"}
 </button>
 <p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
-  A new tab opens &mdash; select <strong>Save as PDF</strong> in the print dialog.
+  {"Ein neues Tab öffnet sich &mdash; wählen Sie <strong>Als PDF speichern</strong> im Druckdialog." if gen_params.get("lang", lang_code) == "de" else "A new tab opens &mdash; select <strong>Save as PDF</strong> in the print dialog."}
 </p>
 """
     st.components.v1.html(print_button, height=90)
