@@ -504,6 +504,114 @@ def _esc(text: str) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def _generate_sicherungsschein_html(is_pauschalreise: bool, lang: str = "de") -> str:
+    """Generate the Sicherungsschein (travel guarantee certificate) as a print-ready HTML page."""
+    if is_pauschalreise:
+        if lang == "de":
+            title = "Sicherungsschein f\u00fcr Pauschalreisen"
+            subtitle = "gem\u00e4\u00df \u00a7 651r des B\u00fcrgerlichen Gesetzbuchs"
+            validity_text = ("Der Sicherungsschein gilt nur f\u00fcr Pauschalreisen, die bis zum "
+                             "<strong>01.04.2028</strong> (einschlie\u00dflich) gebucht wurden; "
+                             "Antritt oder Beendigung der Reise haben dagegen keine Bedeutung f\u00fcr seine G\u00fcltigkeit.")
+        else:
+            title = "Insurance Certificate for Package Travel"
+            subtitle = "pursuant to \u00a7 651r of the German Civil Code (BGB)"
+            validity_text = ("This insurance certificate is valid only for package travels booked up to and including "
+                             "<strong>01.04.2028</strong>; the start or end of the travel is irrelevant for its validity.")
+    else:
+        if lang == "de":
+            title = "Sicherungsschein f\u00fcr verbundene Reiseleistungen"
+            subtitle = "gem\u00e4\u00df \u00a7\u00a7 651r und 651w des B\u00fcrgerlichen Gesetzbuchs"
+            validity_text = ("Der Sicherungsschein gilt nur bei Reiseleistungen, die bis zum "
+                             "<strong>01.04.2028</strong> (einschlie\u00dflich) vermittelt wurden; "
+                             "Beginn oder Beendigung der Reiseleistungen haben dagegen keine Bedeutung f\u00fcr seine G\u00fcltigkeit.")
+        else:
+            title = "Insurance Certificate for Linked Travel Arrangements"
+            subtitle = "pursuant to \u00a7\u00a7 651r and 651w of the German Civil Code (BGB)"
+            validity_text = ("This insurance certificate is valid only for travel services arranged up to and including "
+                             "<strong>01.04.2028</strong>; the start or end of the services is irrelevant for its validity.")
+
+    if lang == "de":
+        lbl_cert_nr = "Versicherungsschein-Nr."
+        lbl_valid_for = "Dieser Sicherungsschein gilt f\u00fcr den Buchenden und alle Reiseteilnehmer."
+        lbl_insolvency = "Dem Reisenden steht im Fall der Insolvenz der"
+        lbl_claim = ("gegen\u00fcber dem unten angegebenen Absicherer unter den gesetzlichen Voraussetzungen "
+                     "ein unmittelbarer Anspruch im Sinne des \u00a7 651r Absatz 4 des B\u00fcrgerlichen Gesetzbuchs zu.")
+        lbl_contact = "Bei R\u00fcckfragen wenden Sie sich bitte an:"
+        lbl_insurer = "Absicherer:"
+        lbl_damage = "Was m\u00fcssen Sie im Schadenfall tun?"
+        lbl_note = "Bitte beachten Sie: Ein Sicherungsschein ist <strong>keine</strong> Reiser\u00fccktrittsversicherung!"
+    else:
+        lbl_cert_nr = "Insurance Certificate No."
+        lbl_valid_for = "This insurance certificate is valid for the person who made the booking and all travellers."
+        lbl_insolvency = "In the event of the insolvency of"
+        lbl_claim = ("the traveller shall have a direct claim against the insurer named below under the statutory "
+                     "conditions pursuant to \u00a7 651r(4) of the German Civil Code (BGB).")
+        lbl_contact = "For enquiries please contact:"
+        lbl_insurer = "Insurer:"
+        lbl_damage = "What to do in case of a claim?"
+        lbl_note = "Please note: An insurance certificate is <strong>not</strong> a travel cancellation insurance!"
+
+    return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:700px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;color:#222;line-height:1.5">
+  <div style="text-align:right;margin-bottom:20px">
+    <span style="font-size:22px;font-weight:700;color:#003b7a">R+V</span>
+  </div>
+
+  <h2 style="font-size:18px;font-weight:700;color:#003b7a;margin:0 0 4px 0">{title}</h2>
+  <p style="font-size:13px;color:#003b7a;margin:0 0 16px 0">{subtitle}</p>
+
+  <div style="background:#fff3cd;border:1px solid #e0c56a;padding:8px 12px;margin-bottom:16px;font-size:12px">{lbl_note}</div>
+
+  <table style="width:100%;margin-bottom:16px"><tr>
+    <td style="font-size:12px;color:#666">{lbl_cert_nr}</td>
+    <td style="font-weight:700;font-size:14px;text-align:right">050 90 101126170</td>
+  </tr></table>
+
+  <p style="font-weight:700;margin-bottom:12px">{lbl_valid_for}</p>
+
+  <p style="margin-bottom:16px">{validity_text}</p>
+
+  <p style="margin-bottom:4px">{lbl_insolvency}</p>
+  <div style="margin-bottom:16px;padding-left:12px">
+    <strong>Momira Travel GmbH</strong><br>
+    Edisonstr. 23<br>
+    74076 Heilbronn
+  </div>
+
+  <p style="margin-bottom:20px">{lbl_claim}</p>
+
+  <div style="display:flex;gap:40px;margin-bottom:20px">
+    <div style="flex:1">
+      <p style="font-weight:700;margin-bottom:4px">{lbl_contact}</p>
+      <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Telefon: +49 611 533-5859</p>
+    </div>
+    <div style="flex:1">
+      <p style="font-weight:700;margin-bottom:4px">{lbl_insurer}</p>
+      <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden</p>
+    </div>
+  </div>
+
+  <div style="margin-bottom:20px">
+    <p style="margin-bottom:4px">{lbl_damage}</p>
+    <p style="margin:0"><a href="https://www.reiseschaden.ruv.de" style="color:#003b7a">www.reiseschaden.ruv.de</a></p>
+  </div>
+
+  <div style="border-top:1px solid #ccc;padding-top:12px;font-size:10px;color:#666">
+    <strong>R+V Allgemeine Versicherung AG</strong><br>
+    Sitz: Raiffeisenplatz 1, 65189 Wiesbaden, Handelsregister Nr. HRB 2188, Amtsgericht Wiesbaden, USt-IdNr. DE 811198334
+  </div>
+</div>"""
+
+
+def _is_pauschalreise(services: list) -> bool:
+    types = set()
+    for s in services:
+        t = (s.get("type") or s.get("service_type") or "").strip()
+        if t:
+            types.add(t)
+    return len(types) >= 2
+
+
 def _fmt_bnr_html(ref: str) -> str:
     parts = [p.strip() for p in ref.replace(";", ",").split(",") if p.strip()]
     if len(parts) <= 1:
@@ -1300,6 +1408,9 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
     {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
   </div>
 </div>
+
+{_generate_sicherungsschein_html(_is_pauschalreise(services_data), lang)}
+
 </body>
 </html>"""
 
@@ -1572,6 +1683,9 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   </div>
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
+
+{_generate_sicherungsschein_html(False, "de")}
+
 </body>
 </html>"""
 
