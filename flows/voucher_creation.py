@@ -914,7 +914,13 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
                            f'<div class="v-cell-value" style="font-weight:700;font-size:14px;letter-spacing:0.5px">{_esc(pnr)}</div></div>')
 
     cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Departure Time</div><div class="v-cell-value">{_esc(d.get("departure_time", ""))}</div></div>')
-    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Arrival Time</div><div class="v-cell-value">{_esc(d.get("arrival_time", ""))}</div></div>')
+    arr_time_label = "Arrival Time"
+    arr_date = d.get("arrival_date", "")
+    if arr_date:
+        arr_time_label = f"Arrival Time ({_esc(arr_date)})"
+    elif d.get("arrival_offset", 0):
+        arr_time_label = f"Arrival Time (+{d['arrival_offset']}d)"
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">{arr_time_label}</div><div class="v-cell-value">{_esc(d.get("arrival_time", ""))}</div></div>')
 
     cabin = d.get("cabin_class", "")
     if cabin:
@@ -1308,12 +1314,16 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     # Build legs table from raw data or single row
     legs = svc.get("legs") or []
     if not legs:
+        arr_time_str = svc.get("arrival_time", "")
+        arr_offset = svc.get("arrival_offset", 0)
+        if arr_offset:
+            arr_time_str = f"{arr_time_str} (+{arr_offset}d)"
         legs = [{
             "date": date,
             "from": svc.get("departure_location", ""),
             "to": svc.get("arrival_location", ""),
             "departure": svc.get("departure_time", ""),
-            "arrival": svc.get("arrival_time", ""),
+            "arrival": arr_time_str,
             "flight_no": svc.get("flight_number", ""),
             "class": svc.get("cabin_class", ""),
             "carrier": svc.get("airline", ""),
@@ -1948,16 +1958,20 @@ def render_voucher_creation_flow(client):
         with col2:
             arr_loc = st.text_input("To (airport code) *", value=prefill.get("arrival_location", ""), key="v_arr")
 
-        col3, col4 = st.columns(2)
+        col3, col4, col5 = st.columns([2, 2, 1])
         with col3:
             dep_time = st.text_input("Departure time *", value=prefill.get("departure_time", ""), key="v_dep_time")
         with col4:
             arr_time = st.text_input("Arrival time *", value=prefill.get("arrival_time", ""), key="v_arr_time")
-
-        col5, col6 = st.columns(2)
         with col5:
-            flight_number = st.text_input("Flight number *", value=prefill.get("flight_number", ""), key="v_flight")
+            arrival_offset = st.selectbox("Arrival date", ["+0 (same day)", "+1 (next day)", "+2"],
+                                           index=0, key="v_arr_offset",
+                                           help="For overnight flights: arrival date = departure + offset")
+
+        col6, col7 = st.columns(2)
         with col6:
+            flight_number = st.text_input("Flight number *", value=prefill.get("flight_number", ""), key="v_flight")
+        with col7:
             airline = st.text_input("Airline *", value=prefill.get("airline", ""), key="v_airline")
 
         col7, col8 = st.columns(2)
@@ -2290,11 +2304,23 @@ def render_voucher_creation_flow(client):
             "transfer_type": transfer_type,
         })
     elif svc_type == "Flight":
+        # Compute arrival date from departure date + offset
+        arr_offset_days = int(arrival_offset[1]) if arrival_offset and arrival_offset[1].isdigit() else 0
+        arrival_date = ""
+        if service_date and arr_offset_days > 0:
+            try:
+                from datetime import timedelta
+                dep_dt = datetime.strptime(service_date, "%Y-%m-%d").date()
+                arrival_date = (dep_dt + timedelta(days=arr_offset_days)).strftime("%Y-%m-%d")
+            except Exception:
+                pass
         voucher_data.update({
             "departure_location": dep_loc,
             "arrival_location": arr_loc,
             "departure_time": dep_time,
             "arrival_time": arr_time,
+            "arrival_date": arrival_date,
+            "arrival_offset": arr_offset_days,
             "flight_number": flight_number,
             "airline": airline,
             "airline_iata": airline,
