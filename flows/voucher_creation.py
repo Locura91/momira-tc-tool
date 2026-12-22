@@ -567,72 +567,92 @@ def _esc(text: str) -> str:
 
 def _generate_sicherungsschein_html(is_pauschalreise: bool, lang: str = "de") -> str:
     """Generate the Sicherungsschein (travel guarantee certificate) as a print-ready HTML page."""
-    if is_pauschalreise:
-        if lang == "de":
-            title = "Sicherungsschein f\u00fcr Pauschalreisen"
-            subtitle = "gem\u00e4\u00df \u00a7 651r des B\u00fcrgerlichen Gesetzbuchs"
-            validity_text = ("Der Sicherungsschein gilt nur f\u00fcr Pauschalreisen, die bis zum "
-                             "<strong>01.04.2028</strong> (einschlie\u00dflich) gebucht wurden; "
-                             "Antritt oder Beendigung der Reise haben dagegen keine Bedeutung f\u00fcr seine G\u00fcltigkeit.")
-        else:
-            title = "Insurance Certificate for Package Travel"
-            subtitle = "pursuant to \u00a7 651r of the German Civil Code (BGB)"
-            validity_text = ("This insurance certificate is valid only for package travels booked up to and including "
-                             "<strong>01.04.2028</strong>; the start or end of the travel is irrelevant for its validity.")
-    else:
-        if lang == "de":
-            title = "Sicherungsschein f\u00fcr verbundene Reiseleistungen"
-            subtitle = "gem\u00e4\u00df \u00a7\u00a7 651r und 651w des B\u00fcrgerlichen Gesetzbuchs"
-            validity_text = ("Der Sicherungsschein gilt nur bei Reiseleistungen, die bis zum "
-                             "<strong>01.04.2028</strong> (einschlie\u00dflich) vermittelt wurden; "
-                             "Beginn oder Beendigung der Reiseleistungen haben dagegen keine Bedeutung f\u00fcr seine G\u00fcltigkeit.")
-        else:
-            title = "Insurance Certificate for Linked Travel Arrangements"
-            subtitle = "pursuant to \u00a7\u00a7 651r and 651w of the German Civil Code (BGB)"
-            validity_text = ("This insurance certificate is valid only for travel services arranged up to and including "
-                             "<strong>01.04.2028</strong>; the start or end of the services is irrelevant for its validity.")
-
     if lang == "de":
-        lbl_cert_nr = "Versicherungsschein-Nr."
-        lbl_valid_for = "Dieser Sicherungsschein gilt f\u00fcr den Buchenden und alle Reiseteilnehmer."
-        lbl_insolvency = "Dem Reisenden steht im Fall der Insolvenz der"
-        lbl_claim = ("gegen\u00fcber dem unten angegebenen Absicherer unter den gesetzlichen Voraussetzungen "
-                     "ein unmittelbarer Anspruch im Sinne des \u00a7 651r Absatz 4 des B\u00fcrgerlichen Gesetzbuchs zu.")
-        lbl_contact = "Bei R\u00fcckfragen wenden Sie sich bitte an:"
-        lbl_insurer = "Absicherer:"
-        lbl_damage = "Was m\u00fcssen Sie im Schadenfall tun?"
-        lbl_note = "Bitte beachten Sie: Ein Sicherungsschein ist <strong>keine</strong> Reiser\u00fccktrittsversicherung!"
-    else:
-        lbl_cert_nr = "Insurance Certificate No."
-        lbl_valid_for = "This insurance certificate is valid for the person who made the booking and all travellers."
-        lbl_insolvency = "In the event of the insolvency of"
-        lbl_claim = ("the traveller shall have a direct claim against the insurer named below under the statutory "
-                     "conditions pursuant to \u00a7 651r(4) of the German Civil Code (BGB).")
-        lbl_contact = "For enquiries please contact:"
-        lbl_insurer = "Insurer:"
-        lbl_damage = "What to do in case of a claim?"
-        lbl_note = "Please note: An insurance certificate is <strong>not</strong> a travel cancellation insurance!"
+        if is_pauschalreise:
+            title = "Sicherungsschein f&uuml;r Pauschalreisen"
+            subtitle = "gem&auml;&szlig; &sect; 651r des B&uuml;rgerlichen Gesetzbuchs"
+            validity = ("Der Sicherungsschein gilt nur f&uuml;r Pauschalreisen, die bis zum "
+                        "<strong>01.04.2028</strong> (einschlie&szlig;lich) gebucht wurden; "
+                        "Antritt oder Beendigung der Reise haben dagegen keine Bedeutung "
+                        "f&uuml;r seine G&uuml;ltigkeit.")
+        else:
+            title = "Sicherungsschein f&uuml;r verbundene Reiseleistungen"
+            subtitle = "gem&auml;&szlig; &sect;&sect; 651r und 651w des B&uuml;rgerlichen Gesetzbuchs"
+            validity = ("Der Sicherungsschein gilt nur bei Reiseleistungen, die bis zum "
+                        "<strong>01.04.2028</strong> (einschlie&szlig;lich) vermittelt wurden; "
+                        "Beginn oder Beendigung der Reiseleistungen haben dagegen keine Bedeutung "
+                        "f&uuml;r seine G&uuml;ltigkeit.")
+        return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:700px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#222;line-height:1.5">
+  <div style="border:2px solid #bbb;padding:24px 28px">
+    <div style="font-size:11px;color:#666;margin-bottom:4px">Versicherungsschein-Nr. 050 90 101126170</div>
+    <h2 style="font-size:20px;font-weight:700;color:#c8a200;margin:0 0 4px 0;background:#fff8d6;display:inline-block;padding:2px 8px">{title}</h2>
+    <p style="font-size:12px;color:#333;margin:4px 0 16px 0">{subtitle}</p>
 
-    return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:650px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#222;line-height:1.4">
-  <div style="border:2px solid #bbb;padding:20px 24px">
-    <div style="font-size:11px;color:#666;margin-bottom:2px">{lbl_cert_nr} 050 90 101126170</div>
-    <h2 style="font-size:20px;font-weight:700;color:#c8a200;margin:0 0 2px 0;background:#fff8d6;display:inline-block;padding:2px 8px">{title}</h2>
-    <p style="font-size:12px;color:#333;margin:4px 0 12px 0">{subtitle}</p>
+    <p style="margin:0 0 8px 0">Dieser Sicherungsschein gilt f&uuml;r den Buchenden und alle Reiseteilnehmer.</p>
+    <p style="margin:0 0 8px 0">{validity}</p>
+
+    <p style="margin:0 0 4px 0">Dem Reisenden steht im Fall der Insolvenz der / des</p>
+    <p style="margin:0 0 4px 0"><strong>Momira Travel GmbH</strong><br>Edisonstr. 23<br>74076 Heilbronn</p>
+    <p style="margin:0 0 12px 0">gegen&uuml;ber dem unten angegebenen Absicherer unter den gesetzlichen Voraussetzungen ein unmittelbarer Anspruch im Sinne des &sect; 651r Absatz 4 des B&uuml;rgerlichen Gesetzbuchs zu.</p>
+
+    <p style="margin:0 0 12px 0">Die Einstandspflicht des Absicherers f&uuml;r die zu erbringenden Leistungen ist auf 1 Million Euro f&uuml;r jeden Insolvenzfall begrenzt. Sollte diese Summe nicht f&uuml;r alle Reisenden ausreichen, so verringern sich die einzelnen Leistungsanspr&uuml;che der Reisenden in dem Verh&auml;ltnis, in dem der Gesamtbetrag ihrer Anspr&uuml;che zum H&ouml;chstbetrag steht.</p>
 
     <div style="display:flex;gap:24px;margin-bottom:12px">
-      <div style="flex:1.2">
-        <p style="margin:0 0 8px 0">{lbl_valid_for}</p>
-        <p style="margin:0 0 8px 0">{validity_text}</p>
-        <p style="margin:0 0 4px 0">{lbl_insolvency}</p>
-        <p style="margin:0 0 8px 0"><strong>Momira Travel GmbH</strong><br>Edisonstr. 23, 74076 Heilbronn</p>
-        <p style="margin:0">{lbl_claim}</p>
+      <div style="flex:1">
+        <p style="margin:0 0 4px 0"><strong>Bei R&uuml;ckfragen wenden Sie sich bitte an:</strong></p>
+        <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Telefon: +49 611 533-5859</p>
       </div>
-      <div style="flex:0.8;font-size:11px">
-        <p style="margin:0 0 4px 0">{lbl_contact}</p>
-        <p style="margin:0"><strong>R+V Allgemeine Versicherung AG</strong><br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Tel: +49 611 533-5859<br>www.reiseschaden.ruv.de</p>
+      <div style="flex:1">
+        <p style="margin:0 0 4px 0"><strong>Absicherer:</strong></p>
+        <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden</p>
       </div>
     </div>
-    <div style="background:#fff3cd;border:1px solid #e0c56a;padding:6px 10px;margin-top:12px;font-size:11px">{lbl_note}</div>
+
+    <p style="margin:0 0 8px 0"><strong>Was m&uuml;ssen Sie im Schadenfall tun?</strong><br><a href="https://www.reiseschaden.ruv.de" style="color:#1a73e8">www.reiseschaden.ruv.de</a></p>
+
+    <div style="background:#fff3cd;border:1px solid #e0c56a;padding:8px 12px;margin-top:12px;font-size:11px">Bitte beachten Sie: Ein Sicherungsschein ist <strong>keine</strong> Reiser&uuml;cktrittsversicherung!</div>
+  </div>
+</div>"""
+    else:
+        if is_pauschalreise:
+            title = "Insurance Certificate for Package Travel"
+            subtitle = "pursuant to &sect; 651r of the German Civil Code (BGB)"
+            validity = ("This insurance certificate is valid only for package travels booked up to and including "
+                        "<strong>01.04.2028</strong>; the start or end of the travel is irrelevant for its validity.")
+        else:
+            title = "Insurance Certificate for Linked Travel Arrangements"
+            subtitle = "pursuant to &sect;&sect; 651r and 651w of the German Civil Code (BGB)"
+            validity = ("This insurance certificate is valid only for travel services arranged up to and including "
+                        "<strong>01.04.2028</strong>; the start or end of the services is irrelevant for its validity.")
+        return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:700px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#222;line-height:1.5">
+  <div style="border:2px solid #bbb;padding:24px 28px">
+    <div style="font-size:11px;color:#666;margin-bottom:4px">Insurance Certificate No. 050 90 101126170</div>
+    <h2 style="font-size:20px;font-weight:700;color:#c8a200;margin:0 0 4px 0;background:#fff8d6;display:inline-block;padding:2px 8px">{title}</h2>
+    <p style="font-size:12px;color:#333;margin:4px 0 16px 0">{subtitle}</p>
+
+    <p style="margin:0 0 8px 0">This insurance certificate is valid for the person who made the booking and all travellers.</p>
+    <p style="margin:0 0 8px 0">{validity}</p>
+
+    <p style="margin:0 0 4px 0">In the event of the insolvency of</p>
+    <p style="margin:0 0 4px 0"><strong>Momira Travel GmbH</strong><br>Edisonstr. 23<br>74076 Heilbronn</p>
+    <p style="margin:0 0 12px 0">the traveller shall have a direct claim against the insurer named below under the statutory conditions pursuant to &sect; 651r(4) of the German Civil Code (BGB).</p>
+
+    <p style="margin:0 0 12px 0">The liability of the insurer for the services to be provided is limited to 1 million euros per insolvency case. If this sum is not sufficient for all travellers, the individual claims of the travellers shall be reduced in the ratio of the total amount of their claims to the maximum amount.</p>
+
+    <div style="display:flex;gap:24px;margin-bottom:12px">
+      <div style="flex:1">
+        <p style="margin:0 0 4px 0"><strong>For enquiries please contact:</strong></p>
+        <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Phone: +49 611 533-5859</p>
+      </div>
+      <div style="flex:1">
+        <p style="margin:0 0 4px 0"><strong>Insurer:</strong></p>
+        <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden</p>
+      </div>
+    </div>
+
+    <p style="margin:0 0 8px 0"><strong>What to do in case of a claim?</strong><br><a href="https://www.reiseschaden.ruv.de" style="color:#1a73e8">www.reiseschaden.ruv.de</a></p>
+
+    <div style="background:#fff3cd;border:1px solid #e0c56a;padding:8px 12px;margin-top:12px;font-size:11px">Please note: An insurance certificate is <strong>not</strong> a travel cancellation insurance!</div>
   </div>
 </div>"""
 
@@ -1567,6 +1587,13 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     if flight_number:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_no"]}</span><br><span class="dv">{_esc(flight_number)}</span></span>')
 
+    remarks_raw = svc.get("remarks", "")
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
+    provider = svc.get("provider", "")
+    provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
+    sup = svc.get("supplier", "")
+    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(sup)}</div>' if sup and sup != provider else ""
+
     return f"""<div class="svc">
   <div class="svc-header">
     <span class="svc-pos">{pos}</span>
@@ -1575,8 +1602,11 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
+    {provider_html}
+    {sup_html}
     <div class="hint">{_esc(L["transfer_hint"])}</div>
     {vdesc_html}
+    {remarks_html}
   </div>
 </div>"""
 
@@ -1609,6 +1639,13 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
     provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
     ref_html = f'<div class="pnr"><strong>{L["supplier_ref"]}:</strong> {_esc(booking_ref)}</div>' if booking_ref else ""
     payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
+    h_addr = svc.get("hotel_address", "")
+    h_phone = svc.get("hotel_phone", "")
+    addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{_esc(h_addr)}{" &middot; Tel: " + _esc(h_phone) if h_phone else ""}</div>' if h_addr or h_phone else ""
+    remarks_raw = svc.get("remarks", "")
+    comments_raw = svc.get("comments", "")
+    all_remarks = "\n".join(filter(None, [remarks_raw, comments_raw]))
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(all_remarks)}</div>' if all_remarks else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -1617,11 +1654,13 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
   </div>
   <div class="svc-body">
     <div class="svc-name">{name}</div>
+    {addr_html}
     <div>{"".join(details)}</div>
     {provider_html}
     {ref_html}
     {payable_html}
     {vdesc_html}
+    {remarks_html}
   </div>
 </div>"""
 
@@ -1653,6 +1692,9 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
     if pax_str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["pax"]}</span><br><span class="dv">{_esc(pax_str)}</span></span>')
 
+    remarks_raw = svc.get("remarks", "")
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
+
     return f"""<div class="svc">
   <div class="svc-header">
     <span class="svc-pos">{pos}</span>
@@ -1662,6 +1704,7 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
     {vdesc_html}
+    {remarks_html}
   </div>
 </div>"""
 
@@ -1836,11 +1879,13 @@ def _render_combined_mode(services, pax, bnr, booking):
 
     # Common fields
     st.markdown("---")
-    col1, col2 = st.columns(2)
-    with col1:
-        reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="vcomb_reseller")
-    with col2:
-        include_reseller_logo = st.checkbox("Include DerTour logo", value=False, key="vcomb_dertour")
+    reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="vcomb_reseller")
+    _sc = (pax.get("sales_channel") or "").upper()
+    _pay_raw = pax.get("payment") or ""
+    _pay_str = str(_pay_raw) if not isinstance(_pay_raw, dict) else _pay_raw.get("type", "")
+    _res = (reseller or "").upper().replace(" ", "")
+    is_marketplace = ("MARKETPLACE" in _sc or "MARKETPLACE" in _pay_str.upper() or "DERTOUR" in _res)
+    include_reseller_logo = is_marketplace and "dertour" in reseller.lower().replace(" ", "").replace("ö", "o")
 
     emergency_phone = st.text_input("Emergency phone", value="", key="vcomb_emergency")
     remarks = st.text_area("General remarks", value="", key="vcomb_remarks", height=80)
@@ -1861,7 +1906,7 @@ def _render_combined_mode(services, pax, bnr, booking):
         reseller=reseller,
         include_reseller_logo=include_reseller_logo,
     )
-    st.components.v1.html(html, height=700, scrolling=True)
+    st.components.v1.html(html, height=2000, scrolling=True)
 
     # Print / PDF button
     printable = _make_printable_html(html)
@@ -2657,7 +2702,7 @@ def render_voucher_creation_flow(client):
     st.subheader("Voucher Preview")
 
     html = _generate_voucher_html(voucher_data)
-    st.components.v1.html(html, height=700, scrolling=True)
+    st.components.v1.html(html, height=2000, scrolling=True)
 
     # Open voucher in new browser tab → print dialog → Save as PDF
     printable = _make_printable_html(html)
