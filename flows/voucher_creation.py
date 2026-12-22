@@ -711,7 +711,11 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
         info = supplier_cache[sid]
         if info:
             svc["supplier_legal_name"] = info.get("legalName") or ""
-            svc["supplier_emergency_phone"] = info.get("emergencyPhone") or ""
+            svc["supplier_emergency_phone"] = (
+                info.get("emergencyNumber") or info.get("emergencyPhone")
+                or info.get("emergencyTelephone") or info.get("mobile")
+                or info.get("phone") or ""
+            )
             svc["supplier_remarks_to_show"] = info.get("remarksToShow") or ""
 
 
@@ -946,7 +950,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     if d.get("flight_number"):
         cells.append(("Flight Number", d["flight_number"]))
     if d.get("airline"):
-        cells.append(("Airline", d["airline"]))
+        cells.append(("Airline", _expand_airline(d["airline"])))
     if d.get("accommodation"):
         cells.append(("Accommodation", d["accommodation"]))
     if d.get("hub"):
@@ -1005,7 +1009,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     if d.get("flight_number"):
         cells.append(("Train/Bus/Ferry No.", d["flight_number"]))
     if d.get("airline"):
-        cells.append(("Carrier", d["airline"]))
+        cells.append(("Carrier", _expand_airline(d["airline"])))
     if d.get("departure_time"):
         cells.append(("Departure Time", d["departure_time"]))
     if d.get("arrival_time"):
@@ -1121,7 +1125,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
 
     cells_parts = []
     cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Date</div><div class="v-cell-value">{_esc(d.get("service_date", ""))}</div></div>')
-    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Airline</div><div class="v-cell-value">{_esc(d.get("airline", ""))}</div></div>')
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Airline</div><div class="v-cell-value">{_esc(_expand_airline(d.get("airline", "")))}</div></div>')
     cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Flight Number</div><div class="v-cell-value">{_esc(d.get("flight_number", ""))}</div></div>')
 
     pnr = d.get("pnr", "") or d.get("supplier_ref", "")
@@ -1295,6 +1299,61 @@ def _build_remarks(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+_AIRLINE_CODES = {
+    "2J": "Air Burkina", "3K": "Jetstar Asia", "3U": "Sichuan Airlines", "4U": "Germanwings",
+    "5J": "Cebu Pacific", "6E": "IndiGo", "7C": "Jeju Air", "8M": "Myanmar Airways Intl",
+    "9C": "Spring Airlines", "9W": "Jet Airways",
+    "AA": "American Airlines", "AB": "Air Berlin", "AC": "Air Canada", "AF": "Air France",
+    "AI": "Air India", "AK": "AirAsia", "AM": "Aeromexico", "AR": "Aerolineas Argentinas",
+    "AS": "Alaska Airlines", "AT": "Royal Air Maroc", "AV": "Avianca", "AY": "Finnair",
+    "AZ": "ITA Airways", "B6": "JetBlue", "BA": "British Airways", "BG": "Biman Bangladesh",
+    "BI": "Royal Brunei", "BL": "Pacific Airlines", "BR": "EVA Air", "BT": "airBaltic",
+    "CA": "Air China", "CI": "China Airlines", "CK": "China Cargo", "CM": "Copa Airlines",
+    "CO": "Continental", "CX": "Cathay Pacific", "CZ": "China Southern", "D7": "AirAsia X",
+    "DE": "Condor", "DL": "Delta", "DY": "Norwegian", "EI": "Aer Lingus",
+    "EK": "Emirates", "EN": "Air Dolomiti", "ET": "Ethiopian Airlines", "EU": "Chengdu Airlines",
+    "EW": "Eurowings", "EY": "Etihad", "F9": "Frontier", "FD": "Thai AirAsia",
+    "FI": "Icelandair", "FJ": "Fiji Airways", "FM": "Shanghai Airlines", "FR": "Ryanair",
+    "FZ": "flydubai", "G3": "Gol", "GA": "Garuda Indonesia", "GF": "Gulf Air",
+    "HA": "Hawaiian Airlines", "HG": "NIKI", "HM": "Air Seychelles", "HO": "Juneyao Airlines",
+    "HU": "Hainan Airlines", "HX": "Hong Kong Airlines", "HY": "Uzbekistan Airways",
+    "IB": "Iberia", "IG": "Air Italy", "IR": "Iran Air", "IX": "Air India Express",
+    "J2": "Azerbaijan Airlines", "JL": "Japan Airlines", "JQ": "Jetstar", "JT": "Lion Air",
+    "K6": "Cambodia Angkor Air", "KC": "Air Astana", "KE": "Korean Air", "KL": "KLM",
+    "KM": "Air Malta", "KQ": "Kenya Airways", "KU": "Kuwait Airways", "LA": "LATAM",
+    "LG": "Luxair", "LH": "Lufthansa", "LJ": "Jin Air", "LO": "LOT Polish",
+    "LX": "SWISS", "LY": "El Al", "MA": "MALEV", "MF": "Xiamen Airlines",
+    "MH": "Malaysia Airlines", "MI": "SilkAir", "MK": "Air Mauritius", "MS": "EgyptAir",
+    "MU": "China Eastern", "NH": "ANA", "NK": "Spirit", "NZ": "Air New Zealand",
+    "OA": "Olympic Air", "OK": "Czech Airlines", "OM": "MIAT Mongolian", "OR": "TUI fly NL",
+    "OS": "Austrian", "OU": "Croatia Airlines", "OZ": "Asiana", "PC": "Pegasus",
+    "PG": "Bangkok Airways", "PK": "PIA", "PR": "Philippine Airlines", "PS": "UIA",
+    "PX": "Air Niugini", "QF": "Qantas", "QR": "Qatar Airways", "QV": "Lao Airlines",
+    "RJ": "Royal Jordanian", "RO": "TAROM", "S7": "S7 Airlines", "SA": "South African Airways",
+    "SK": "SAS", "SM": "Air Cairo", "SN": "Brussels Airlines", "SQ": "Singapore Airlines",
+    "SU": "Aeroflot", "SV": "Saudia", "SW": "Air Namibia", "TG": "Thai Airways",
+    "TK": "Turkish Airlines", "TN": "Air Tahiti Nui", "TP": "TAP Portugal", "TR": "Scoot",
+    "TT": "Tigerair", "TW": "T'way Air", "TX": "Air Caraibes", "U2": "easyJet",
+    "UA": "United", "UL": "SriLankan", "UM": "Air Zimbabwe", "UP": "Bahamasair",
+    "UX": "Air Europa", "VA": "Virgin Australia", "VJ": "VietJet", "VN": "Vietnam Airlines",
+    "VS": "Virgin Atlantic", "VT": "Air Tahiti", "VY": "Vueling", "W6": "Wizz Air",
+    "WB": "RwandAir", "WN": "Southwest", "WS": "WestJet", "WY": "Oman Air",
+    "X3": "TUI fly DE", "XJ": "Thai AirAsia X", "XQ": "SunExpress", "XR": "Corendon",
+    "ZI": "Aigle Azur",
+}
+
+
+def _expand_airline(code: str) -> str:
+    """Expand 2-letter IATA code to 'CODE — Airline Name', or return as-is."""
+    if not code:
+        return ""
+    key = code.strip().upper()[:2]
+    name = _AIRLINE_CODES.get(key)
+    if name:
+        return f"{key} \u2014 {name}"
+    return code
+
+
 _MEAL_PLAN_LABELS = {
     "en": {
         "RO": "Room Only", "BB": "With Breakfast", "HB": "Half Board",
@@ -1582,19 +1641,23 @@ def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en") -> 
 
 def _render_supplier_contract_info(svc: Dict) -> str:
     """Render contract supplier info block: legal name, emergency phone, remarks to show."""
-    parts = []
     legal = svc.get("supplier_legal_name", "")
     emergency = svc.get("supplier_emergency_phone", "")
     rts = svc.get("supplier_remarks_to_show", "")
     if not legal and not emergency and not rts:
         return ""
+    html = ""
     if legal:
-        parts.append(f"<strong>Supplier:</strong> {_esc(legal)}")
+        sup_commercial = svc.get("supplier", "")
+        html += f'<div style="font-size:10px;color:#555;margin-top:4px"><strong>Supplier:</strong> {_esc(sup_commercial)}</div>'
     if emergency:
-        parts.append(f"<strong>Emergency:</strong> {_esc(emergency)}")
+        html += (f'<div style="background:#fff3f3;border:1px solid #ffcdd2;border-radius:4px;'
+                 f'padding:6px 10px;margin-top:4px;font-size:11px">'
+                 f'<strong>&#128222; Emergency Contact:</strong> {_esc(emergency)}'
+                 f' &middot; info@momira.de</div>')
     if rts:
-        parts.append(f"<strong>Note:</strong> {_esc(rts)}")
-    return f'<div style="background:#f8f9fa;border:1px solid #dee2e6;border-radius:4px;padding:6px 10px;margin-top:6px;font-size:10px;color:#555">{"<br>".join(parts)}</div>'
+        html += f'<div style="font-size:10px;color:#555;margin-top:2px;font-style:italic">{_esc(rts)}</div>'
+    return html
 
 
 def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
@@ -1630,7 +1693,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
             <td>{_esc(str(leg.get('arrival', '')))}</td>
             <td>{_esc(str(leg.get('flight_no', '')))}</td>
             <td>{_esc(str(leg.get('class', '')))}</td>
-            <td>{_esc(str(leg.get('carrier', '')))}</td>
+            <td>{_esc(_expand_airline(str(leg.get('carrier', ''))))}</td>
         </tr>"""
 
     type_label = "Flight" if svc.get("type") == "Flight" else "Transport"
@@ -2710,9 +2773,10 @@ def render_voucher_creation_flow(client):
 
     # Emergency phone + Remarks from supplier data (auto-filled when supplier selected)
     default_emergency_phone = (
-        sup_data.get("emergencyPhone") or sup_data.get("emergencyTelephone")
-        or sup_data.get("emergencyMobile") or sup_data.get("emergencyContact")
-        or sup_data.get("mobile") or sup_data.get("phone") or sup_data.get("telephone")
+        sup_data.get("emergencyNumber") or sup_data.get("emergencyPhone")
+        or sup_data.get("emergencyTelephone") or sup_data.get("emergencyMobile")
+        or sup_data.get("emergencyContact") or sup_data.get("mobile")
+        or sup_data.get("phone") or sup_data.get("telephone")
         or sup_data.get("contactPhone") or sup_data.get("contactMobile") or ""
     )
     _raw_remarks = (
