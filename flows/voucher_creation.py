@@ -2077,23 +2077,10 @@ def render_voucher_creation_flow(client):
 
     prefill = {}
     if services:
-        svc_opts = []
-        for _si, s in enumerate(services):
-            _lbl = f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}"
-            if s.get("_from_bnr"):
-                _lbl += f" ({s['_from_bnr']})"
-            elif s.get("_manual"):
-                _lbl += " (manual)"
-            svc_opts.append(_lbl)
+        svc_opts = [f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}" for s in services]
         svc_opts.append("+ Manual entry (new voucher)")
         pick = st.selectbox("Which service do you want to create a voucher for?",
                             svc_opts, key="voucher_pick_svc")
-        if pick != "+ Manual entry (new voucher)" and len(services) > 1:
-            _rm_idx = svc_opts.index(pick)
-            if st.button(f"Remove this service from list", key="v_remove_svc"):
-                services.pop(_rm_idx)
-                st.session_state["voucher_services"] = services
-                st.rerun()
         # Clear field values when user switches service
         prev_pick = st.session_state.get("_voucher_prev_pick")
         if prev_pick is not None and prev_pick != pick:
