@@ -1090,6 +1090,35 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
                       svc["supplier_emergency_phone"], svc["supplier_remarks_to_show"], svc_name)
 
 
+def _filter_hotel_remarks(text: str) -> str:
+    """Remove transfer-related lines from hotel remarks/descriptions."""
+    if not text:
+        return text
+    import re
+    _TRANSFER_PATTERNS = [
+        re.compile(r'.*\btransfer[s]?\b.*\bairport\b.*', re.IGNORECASE),
+        re.compile(r'.*\bairport\b.*\btransfer[s]?\b.*', re.IGNORECASE),
+        re.compile(r'.*\bairport\s+shuttle\b.*', re.IGNORECASE),
+        re.compile(r'.*\bshuttle\s+(service|fee|bus)\b.*', re.IGNORECASE),
+        re.compile(r'.*\btransportation\s+to\s+and\s+from\b.*', re.IGNORECASE),
+        re.compile(r'.*\bproperty\s+offers?\s+transfers?\b.*', re.IGNORECASE),
+        re.compile(r'.*\btransfer[s]?\s+from\s+the\s+(airport|ferry|harbour|station)\b.*', re.IGNORECASE),
+        re.compile(r'.*\bcar\s+is\s+recommended\s+for\s+transportation\b.*', re.IGNORECASE),
+        re.compile(r'.*\bGuests\s+must\s+contact\b.*\barrival\s+details\b.*', re.IGNORECASE),
+        re.compile(r'.*\bfront\s+desk\s+staff\s+will\s+greet\s+guests\s+on\s+arrival\b.*', re.IGNORECASE),
+    ]
+    lines = text.split('\n')
+    filtered = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if any(p.match(stripped) for p in _TRANSFER_PATTERNS):
+            continue
+        filtered.append(line)
+    return '\n'.join(filtered).strip()
+
+
 def _strip_html(html: str) -> str:
     """Strip HTML tags and decode common entities to plain text."""
     import re
@@ -2429,7 +2458,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{" &middot; ".join(_addr_parts)}</div>' if _addr_parts else ""
     remarks_raw = svc.get("remarks", "")
     comments_raw = svc.get("comments", "")
-    all_remarks = "\n".join(filter(None, [remarks_raw, comments_raw]))
+    all_remarks = _filter_hotel_remarks("\n".join(filter(None, [remarks_raw, comments_raw])))
     _h_remarks_lbl = "Hinweise" if lang == "de" else "Remarks"
     remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>{_h_remarks_lbl}:</strong><br>{_esc(all_remarks)}</div>' if all_remarks else ""
 
