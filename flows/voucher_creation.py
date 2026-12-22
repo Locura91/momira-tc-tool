@@ -1255,6 +1255,31 @@ def _build_remarks(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+_MEAL_PLAN_LABELS = {
+    "en": {
+        "RO": "Room Only", "BB": "With Breakfast", "HB": "Half Board",
+        "FB": "Full Board", "AI": "All Inclusive", "UAI": "Ultra All Inclusive",
+        "WITH BREAKFAST": "With Breakfast", "HALF BOARD": "Half Board",
+        "FULL BOARD": "Full Board", "ALL INCLUSIVE": "All Inclusive",
+        "ROOM ONLY": "Room Only", "ULTRA ALL INCLUSIVE": "Ultra All Inclusive",
+    },
+    "de": {
+        "RO": "Nur Zimmer", "BB": "Mit Fr&uuml;hst&uuml;ck", "HB": "Halbpension",
+        "FB": "Vollpension", "AI": "All Inclusive", "UAI": "Ultra All Inclusive",
+        "WITH BREAKFAST": "Mit Fr&uuml;hst&uuml;ck", "HALF BOARD": "Halbpension",
+        "FULL BOARD": "Vollpension", "ALL INCLUSIVE": "All Inclusive",
+        "ROOM ONLY": "Nur Zimmer", "ULTRA ALL INCLUSIVE": "Ultra All Inclusive",
+    },
+}
+
+
+def _meal_label(raw: str, lang: str = "en") -> str:
+    if not raw:
+        return ""
+    key = raw.strip().upper().replace("_", " ")
+    return _MEAL_PLAN_LABELS.get(lang, _MEAL_PLAN_LABELS["en"]).get(key, raw)
+
+
 # Combined Travel Document — all services on one page
 # ---------------------------------------------------------------------------
 
@@ -1324,7 +1349,7 @@ _LABELS = {
         "meal": "Verpflegung",
         "checkin": "Check-in",
         "checkout": "Check-out",
-        "nights": "Nächte",
+        "nights": "N&auml;chte",
         "payable": "Zahlbar vor Ort",
         "supplier": "Anbieter",
         "supplier_ref": "Anbieter-Ref.",
@@ -1382,7 +1407,7 @@ table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
 .footer { border-top: 2px solid #e53935; margin-top: 16px; padding-top: 8px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9px; color: #888; }
 .footer img { height: 30px; }
 .footer-addr { line-height: 1.5; }
-@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .doc { padding: 0; } }
+@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .doc { padding: 0; } @page { @bottom-center { content: counter(page) " / " counter(pages); font-size: 9px; color: #888; } } }
 """
 
 
@@ -1411,11 +1436,15 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
     travelers_html = "<br>".join(travelers_lines) if travelers_lines else f"{total_pax} {L['pax']}"
     reseller_line = f" &middot; {_esc(reseller)}" if reseller else ""
 
-    # Services
+    # Services — sort by date chronologically
+    def _svc_sort_key(s):
+        d = s.get("date", "") or s.get("checkin_date", "") or ""
+        return d
+    services_data = sorted(services_data, key=_svc_sort_key)
+
     svc_blocks = []
     for idx, svc in enumerate(services_data, 1):
-        svc_type = svc.get("type", "")
-        svc_html = _render_combined_service(svc, idx, L)
+        svc_html = _render_combined_service(svc, idx, L, lang)
         svc_blocks.append(svc_html)
 
     services_html = "\n".join(svc_blocks)
@@ -1463,8 +1492,7 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
   <div class="footer">
     <div class="footer-addr">
       <strong>momira.travel</strong><br>
-      Momira GmbH &middot; info@momira.de<br>
-      www.momira.travel
+      Momira Travel GmbH &middot; info@momira.de
     </div>
     {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
   </div>
@@ -1476,16 +1504,15 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
 </html>"""
 
 
-def _render_combined_service(svc: Dict, pos: int, L: Dict) -> str:
+def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en") -> str:
     svc_type = svc.get("type", "")
-    name = svc.get("name", "") or "(unnamed)"
 
     if svc_type in ("Flight", "Transport"):
         return _render_combined_transport(svc, pos, L)
     elif svc_type == "Transfer":
         return _render_combined_transfer(svc, pos, L)
     elif svc_type == "Accommodation":
-        return _render_combined_hotel(svc, pos, L)
+        return _render_combined_hotel(svc, pos, L, lang)
     else:
         return _render_combined_ticket(svc, pos, L)
 
@@ -1611,10 +1638,10 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
 </div>"""
 
 
-def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
+def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> str:
     name = _esc(svc.get("hotel_name", "") or svc.get("name", "") or "(unnamed)")
     room = svc.get("room_type", "")
-    meal = svc.get("meal_type", "")
+    meal = _meal_label(svc.get("meal_type", ""), lang)
     checkin = _fmt_date(svc.get("checkin_date", "") or svc.get("date", ""))
     checkout = _fmt_date(svc.get("checkout_date", ""))
     nights = svc.get("num_nights", "")
@@ -1763,7 +1790,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 
   <div class="v-footer">
     <div class="v-footer-text">Booking date: {_esc(booking_date)}{footer_internal}</div>
-    <div class="v-footer-brand">Momira GmbH &middot; info@momira.de &middot; momira.travel</div>
+    <div class="v-footer-brand">Momira Travel GmbH &middot; info@momira.de</div>
   </div>
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
@@ -1793,7 +1820,7 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
     cells.append(("Hotel", d.get("hotel_name", "")))
     if d.get("room_type"):
         cells.append(("Room Type", d["room_type"]))
-    cells.append(("Meal Type", d.get("meal_type", "")))
+    cells.append(("Meal Type", _meal_label(d.get("meal_type", ""), d.get("lang", "en"))))
     if d.get("checkin_date"):
         cells.append(("Check-in", _fmt_date(d["checkin_date"])))
     if d.get("checkout_date"):
