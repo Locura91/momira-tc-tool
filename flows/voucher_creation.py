@@ -2346,12 +2346,6 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["pickup_time"]}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
     if flight_time:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
-    if flight_number:
-        details.append(f'<span class="svc-detail"><span class="dl">{L["flight_no"]}</span><br><span class="dv">{_esc(flight_number)}</span></span>')
-    _tf_airline = svc.get("airline", "")
-    if _tf_airline:
-        _airline_lbl = "Fluggesellschaft" if L.get("_lang") == "de" else "Airline"
-        details.append(f'<span class="svc-detail"><span class="dl">{_airline_lbl}</span><br><span class="dv">{_esc(_expand_airline(_tf_airline))}</span></span>')
 
     remarks_raw = svc.get("remarks", "")
     _remarks_label = "Hinweise" if L.get("_lang") == "de" else "Remarks"
