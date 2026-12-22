@@ -769,6 +769,7 @@ def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "comments": _strip_html(svc.get("commentsToAccommodation") or svc.get("comments") or ""),
             "description": svc.get("description") or "",
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
+            "hotel_website": svc.get("hotelWebsite") or svc.get("website") or "",
             "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
@@ -2464,10 +2465,12 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     h_addr = svc.get("hotel_address", "")
     h_phone = svc.get("hotel_phone", "")
     h_maps = svc.get("hotel_maps_url", "")
-    if not h_maps and h_addr:
-        import urllib.parse as _up
-        _q = f"{svc.get('name', '')} {h_addr}".strip()
-        h_maps = f"https://www.google.com/maps/search/?api=1&query={_up.quote(_q)}"
+    import urllib.parse as _up
+    if not h_maps:
+        _q = f"{svc.get('name', '')} {h_addr}".strip() if h_addr else f"{svc.get('name', '')} {svc.get('destination', '')}".strip()
+        if _q:
+            h_maps = f"https://www.google.com/maps/search/?api=1&query={_up.quote(_q)}"
+    h_website = svc.get("hotel_website", "")
     _addr_parts = []
     if h_addr:
         if h_maps:
@@ -2477,6 +2480,15 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     if h_phone:
         _addr_parts.append(f"Tel: {_esc(h_phone)}")
     addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{" &middot; ".join(_addr_parts)}</div>' if _addr_parts else ""
+    _links_parts = []
+    if h_maps and not h_addr:
+        _maps_lbl = "Google Maps" if lang != "de" else "Google Maps"
+        _links_parts.append(f'<a href="{_esc(h_maps)}" target="_blank" style="color:#1a73e8;text-decoration:none">📍 {_maps_lbl}</a>')
+    if h_website:
+        _web_lbl = "Hotel Website" if lang != "de" else "Hotel-Webseite"
+        _w = h_website if h_website.startswith("http") else f"https://{h_website}"
+        _links_parts.append(f'<a href="{_esc(_w)}" target="_blank" style="color:#1a73e8;text-decoration:none">🌐 {_web_lbl}</a>')
+    links_html = f'<div style="font-size:11px;margin:2px 0">{" &middot; ".join(_links_parts)}</div>' if _links_parts else ""
     remarks_raw = svc.get("remarks", "")
     comments_raw = svc.get("comments", "")
     all_remarks = _filter_hotel_remarks("\n".join(filter(None, [remarks_raw, comments_raw])))
@@ -2491,6 +2503,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     {addr_html}
+    {links_html}
     <div>{"".join(details)}</div>
     {provider_html}
     {sup_html}
@@ -2826,6 +2839,7 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
                 ed["meal_type"] = st.text_input("Meal plan", value=svc.get("meal_type", ""), key=f"vce_ml_{sid}")
                 ed["hotel_address"] = st.text_input("Address", value=svc.get("hotel_address", ""), key=f"vce_ha_{sid}")
                 ed["hotel_phone"] = st.text_input("Phone", value=svc.get("hotel_phone", ""), key=f"vce_hp_{sid}")
+                ed["hotel_website"] = st.text_input("Hotel website", value=svc.get("hotel_website", ""), key=f"vce_hw_{sid}", placeholder="e.g. www.paradisebeachresort.com")
                 ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{sid}", height=100)
             elif svc_type == "Transfer":
                 ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{sid}")
@@ -3168,6 +3182,7 @@ def render_voucher_creation_flow(client):
             _m_hotel_addr = ""
             _m_hotel_phone = ""
             _m_hotel_maps = ""
+            _m_hotel_website = ""
             if manual_type == "Accommodation":
                 _m_end_date = st.date_input("Check-out date", value=None, key="v_manual_add_end_date")
                 _m_room = st.text_input("Rooms", key="v_manual_add_room", placeholder="e.g. Grand Deluxe Double")
@@ -3178,6 +3193,8 @@ def render_voucher_creation_flow(client):
                                                placeholder="e.g. 66-77-375170")
                 _m_hotel_maps = st.text_input("Google Maps link", key="v_manual_add_maps",
                                               placeholder="Paste Google Maps URL here")
+                _m_hotel_website = st.text_input("Hotel website", key="v_manual_add_website",
+                                                 placeholder="e.g. www.paradisebeachresort.com")
                 if manual_date and _m_end_date and _m_end_date > manual_date:
                     _m_nights = (_m_end_date - manual_date).days
 
@@ -3254,6 +3271,7 @@ def render_voucher_creation_flow(client):
                         "hotel_address": _m_hotel_addr,
                         "hotel_phone": _m_hotel_phone,
                         "hotel_maps_url": _m_hotel_maps,
+                        "hotel_website": _m_hotel_website,
                     })
                 elif manual_type == "Transfer":
                     new_svc.update({
@@ -3658,6 +3676,8 @@ def render_voucher_creation_flow(client):
             hotel_address = st.text_input("Hotel address", value=prefill.get("hotel_address", ""), key="v_hotel_addr")
         with ha_col2:
             hotel_phone = st.text_input("Hotel phone", value=prefill.get("hotel_phone", ""), key="v_hotel_phone")
+        hotel_website = st.text_input("Hotel website", value=prefill.get("hotel_website", ""), key="v_hotel_website",
+                                      placeholder="e.g. www.paradisebeachresort.com")
 
         col1, col2 = st.columns(2)
         with col1:
@@ -3920,6 +3940,7 @@ def render_voucher_creation_flow(client):
             "checkout_date": checkout_date,
             "num_nights": num_nights,
             "payable_at_property": payable_at_property,
+            "hotel_website": hotel_website,
         })
     else:
         voucher_data.update({
