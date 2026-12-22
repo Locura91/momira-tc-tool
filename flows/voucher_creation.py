@@ -2951,6 +2951,28 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
         st.warning("Bitte Abholzeit eintragen bevor der Voucher heruntergeladen werden kann." if _is_de_btn else "Please enter a pickup time before downloading the voucher.")
         return
 
+    # Validate: passenger last name match
+    _booking_pax = gen_params.get("pax_info", pax) or {}
+    _booking_last_names = set()
+    for _bp in (_booking_pax.get("passengers") or []):
+        _ln = (_bp.get("last_name") or "").strip().lower()
+        if _ln:
+            _booking_last_names.add(_ln)
+    if not _booking_last_names:
+        _cn = (_booking_pax.get("contact_name") or "").strip()
+        if _cn:
+            _parts = _cn.rsplit(" ", 1)
+            if len(_parts) > 1:
+                _booking_last_names.add(_parts[1].lower())
+    if _booking_last_names:
+        for _svc in gen_services:
+            _svc_pax = _svc.get("_raw", {}).get("passengers") or _svc.get("_raw", {}).get("person") or []
+            for _sp in (_svc_pax if isinstance(_svc_pax, list) else []):
+                _sln = (_sp.get("lastName") or _sp.get("last_name") or "").strip().lower()
+                if _sln and _sln not in _booking_last_names:
+                    _warn = f"⚠️ Nachname **{_sln.title()}** im Service \"{_svc.get('name', '?')}\" stimmt nicht mit den Buchungs-Passagieren überein ({', '.join(n.title() for n in _booking_last_names)})." if _is_de_btn else f"⚠️ Last name **{_sln.title()}** in service \"{_svc.get('name', '?')}\" does not match booking passengers ({', '.join(n.title() for n in _booking_last_names)})."
+                    st.warning(_warn)
+
     # Print / PDF button
     printable = _make_printable_html(html)
     b64 = base64.b64encode(printable.encode("utf-8")).decode()
