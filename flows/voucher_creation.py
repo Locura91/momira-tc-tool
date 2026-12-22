@@ -634,6 +634,7 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
     """Convert parsed DerTour flight data to Transport-type service dicts."""
     services = []
     pnr = parsed.get("pnr", "")
+    vorgangsnummer = parsed.get("vorgangsnummer", "")
     tickets = ", ".join(parsed.get("ticket_numbers", []))
 
     for f in parsed.get("flights", []):
@@ -679,6 +680,8 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             "supplier_id": "",
             "_raw": {},
             "_from_flight_doc": True,
+            "booking_ref": vorgangsnummer,
+            "pnr_code": pnr,
         })
     return services
 
