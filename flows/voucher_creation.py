@@ -193,6 +193,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "description": svc.get("description") or "",
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
             "is_marketplace": False,
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     return results
@@ -229,6 +230,7 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "supplier": svc.get("supplierName") or svc.get("supplier") or "",
                 "supplier_ref": svc.get("bookingReference") or svc.get("providerBookingReference") or "",
                 "remarks": _strip_html(svc.get("remarks") or ""),
+                "supplier_id": svc.get("supplierId") or "",
                 "_raw": svc,
             })
         if not segments:
@@ -250,6 +252,7 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "supplier": svc.get("supplierName") or "",
                 "supplier_ref": svc.get("bookingReference") or "",
                 "remarks": _strip_html(svc.get("remarks") or ""),
+                "supplier_id": svc.get("supplierId") or "",
                 "_raw": svc,
             })
     manual = booking.get("manualServices") or {}
@@ -277,6 +280,7 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "supplier_ref": svc.get("bookingReference") or svc.get("pnr") or "",
             "remarks": _strip_html(svc.get("remarks") or ""),
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     return results
@@ -305,6 +309,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "provider": "" if _tk_is_supplier else _tk_prov,
             "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or svc.get("notes") or ""),
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     manual = booking.get("manualServices") or {}
@@ -324,6 +329,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or ""),
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     return results
@@ -389,6 +395,7 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "remarks": _strip_html("; ".join(svc.get("remarks") or []) if isinstance(svc.get("remarks"), list) else (svc.get("remarks") or "")),
             "comments": _strip_html(svc.get("commentsToAccommodation") or ""),
             "voucher_description": "",
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     return results
@@ -438,6 +445,7 @@ def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "remarks": _strip_html(svc.get("remarks") or ""),
             "description": svc.get("description") or "",
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
+            "supplier_id": svc.get("supplierId") or "",
             "_raw": svc,
         })
     return results
@@ -680,6 +688,31 @@ def _is_momira_supplier(svc: Dict) -> bool:
     pn = (svc.get("providerName") or svc.get("supplierName") or "").upper()
     pd = (svc.get("providerDescription") or svc.get("operatorProvider") or "").lower()
     return pn.startswith("MOMIRA_") or "contract" in pd
+
+
+def _enrich_supplier_info(services: List[Dict], client) -> None:
+    """Fetch contract supplier details (legalName, emergencyPhone, remarksToShow) from TC API."""
+    if not client:
+        return
+    supplier_cache: Dict[str, Dict] = {}
+    for svc in services:
+        sid = str(svc.get("supplier_id", "") or "")
+        supplier_name = svc.get("supplier", "")
+        raw = svc.get("_raw") or {}
+        is_contract = _is_momira_supplier(raw) or _is_momira_supplier(svc)
+        if not is_contract or not sid:
+            continue
+        if sid not in supplier_cache:
+            try:
+                data = client.get_supplier(sid)
+                supplier_cache[sid] = data or {}
+            except Exception:
+                supplier_cache[sid] = {}
+        info = supplier_cache[sid]
+        if info:
+            svc["supplier_legal_name"] = info.get("legalName") or ""
+            svc["supplier_emergency_phone"] = info.get("emergencyPhone") or ""
+            svc["supplier_remarks_to_show"] = info.get("remarksToShow") or ""
 
 
 def _strip_html(html: str) -> str:
@@ -1546,6 +1579,23 @@ def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en") -> 
         return _render_combined_ticket(svc, pos, L)
 
 
+def _render_supplier_contract_info(svc: Dict) -> str:
+    """Render contract supplier info block: legal name, emergency phone, remarks to show."""
+    parts = []
+    legal = svc.get("supplier_legal_name", "")
+    emergency = svc.get("supplier_emergency_phone", "")
+    rts = svc.get("supplier_remarks_to_show", "")
+    if not legal and not emergency and not rts:
+        return ""
+    if legal:
+        parts.append(f"<strong>Supplier:</strong> {_esc(legal)}")
+    if emergency:
+        parts.append(f"<strong>Emergency:</strong> {_esc(emergency)}")
+    if rts:
+        parts.append(f"<strong>Note:</strong> {_esc(rts)}")
+    return f'<div style="background:#f8f9fa;border:1px solid #dee2e6;border-radius:4px;padding:6px 10px;margin-top:6px;font-size:10px;color:#555">{"<br>".join(parts)}</div>'
+
+
 def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     name = _esc(svc.get("name", "") or "(unnamed)")
     date = _fmt_date(svc.get("date", ""))
@@ -1610,6 +1660,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     {pnr_html}
     {tickets_html}
     {sup_html}
+    {_render_supplier_contract_info(svc)}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
   </div>
@@ -1663,6 +1714,7 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     <div>{"".join(details)}</div>
     {provider_html}
     {sup_html}
+    {_render_supplier_contract_info(svc)}
     <div class="hint">{_esc(L["transfer_hint"])}</div>
     {vdesc_html}
     {remarks_html}
@@ -1719,6 +1771,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     <div>{"".join(details)}</div>
     {provider_html}
     {sup_html}
+    {_render_supplier_contract_info(svc)}
     {ref_html}
     {payable_html}
     {vdesc_html}
@@ -1768,6 +1821,7 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
     {sup_html}
+    {_render_supplier_contract_info(svc)}
     {vdesc_html}
     {remarks_html}
   </div>
@@ -1925,7 +1979,7 @@ def _get_booking_client():
     return TravelCompositorAPI()
 
 
-def _render_combined_mode(services, pax, bnr, booking):
+def _render_combined_mode(services, pax, bnr, booking, client=None):
     """UI for combined travel document — all services on one page."""
     lang = st.radio("Language / Sprache", ["English", "Deutsch"],
                     key="voucher_combined_lang", horizontal=True)
@@ -2014,6 +2068,10 @@ def _render_combined_mode(services, pax, bnr, booking):
 
     emergency_phone = st.text_input("Emergency phone", value="", key="vcomb_emergency")
     remarks = st.text_area("General remarks", value="", key="vcomb_remarks", height=80)
+
+    # Enrich services with contract supplier details (legal name, emergency phone, remarks)
+    svc_list_for_enrich = [s for _, s in selected]
+    _enrich_supplier_info(svc_list_for_enrich, client)
 
     # Generate
     st.divider()
@@ -2251,7 +2309,7 @@ def render_voucher_creation_flow(client):
                             key="voucher_doc_mode", horizontal=True,
                             help="Combined: all services on one page (like DerTour confirmation)")
         if doc_mode == "Combined travel document":
-            _render_combined_mode(services, pax, bnr, booking)
+            _render_combined_mode(services, pax, bnr, booking, client=client)
             return
 
     prefill = {}
