@@ -596,53 +596,25 @@ def _generate_sicherungsschein_html(is_pauschalreise: bool, lang: str = "de") ->
         lbl_damage = "What to do in case of a claim?"
         lbl_note = "Please note: An insurance certificate is <strong>not</strong> a travel cancellation insurance!"
 
-    return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:700px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;color:#222;line-height:1.5">
-  <div style="text-align:right;margin-bottom:20px">
-    <span style="font-size:22px;font-weight:700;color:#003b7a">R+V</span>
-  </div>
+    return f"""<div class="sicherungsschein" style="page-break-before:always;max-width:650px;margin:40px auto;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#222;line-height:1.4">
+  <div style="border:2px solid #bbb;padding:20px 24px">
+    <div style="font-size:11px;color:#666;margin-bottom:2px">{lbl_cert_nr} 050 90 101126170</div>
+    <h2 style="font-size:20px;font-weight:700;color:#c8a200;margin:0 0 2px 0;background:#fff8d6;display:inline-block;padding:2px 8px">{title}</h2>
+    <p style="font-size:12px;color:#333;margin:4px 0 12px 0">{subtitle}</p>
 
-  <h2 style="font-size:18px;font-weight:700;color:#003b7a;margin:0 0 4px 0">{title}</h2>
-  <p style="font-size:13px;color:#003b7a;margin:0 0 16px 0">{subtitle}</p>
-
-  <div style="background:#fff3cd;border:1px solid #e0c56a;padding:8px 12px;margin-bottom:16px;font-size:12px">{lbl_note}</div>
-
-  <table style="width:100%;margin-bottom:16px"><tr>
-    <td style="font-size:12px;color:#666">{lbl_cert_nr}</td>
-    <td style="font-weight:700;font-size:14px;text-align:right">050 90 101126170</td>
-  </tr></table>
-
-  <p style="font-weight:700;margin-bottom:12px">{lbl_valid_for}</p>
-
-  <p style="margin-bottom:16px">{validity_text}</p>
-
-  <p style="margin-bottom:4px">{lbl_insolvency}</p>
-  <div style="margin-bottom:16px;padding-left:12px">
-    <strong>Momira Travel GmbH</strong><br>
-    Edisonstr. 23<br>
-    74076 Heilbronn
-  </div>
-
-  <p style="margin-bottom:20px">{lbl_claim}</p>
-
-  <div style="display:flex;gap:40px;margin-bottom:20px">
-    <div style="flex:1">
-      <p style="font-weight:700;margin-bottom:4px">{lbl_contact}</p>
-      <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Telefon: +49 611 533-5859</p>
+    <div style="display:flex;gap:24px;margin-bottom:12px">
+      <div style="flex:1.2">
+        <p style="margin:0 0 8px 0">{lbl_valid_for}</p>
+        <p style="margin:0 0 8px 0">{validity_text}</p>
+        <p style="margin:0 0 4px 0">{lbl_insolvency}</p>
+        <p style="margin:0 0 8px 0"><strong>Momira Travel GmbH</strong><br>Edisonstr. 23, 74076 Heilbronn</p>
+        <p style="margin:0">{lbl_claim}</p>
+      </div>
+      <div style="flex:0.8;font-size:11px">
+        <p style="margin:0 0 4px 0">{lbl_contact}</p>
+        <p style="margin:0"><strong>R+V Allgemeine Versicherung AG</strong><br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Tel: +49 611 533-5859<br>www.reiseschaden.ruv.de</p>
+      </div>
     </div>
-    <div style="flex:1">
-      <p style="font-weight:700;margin-bottom:4px">{lbl_insurer}</p>
-      <p style="margin:0">R+V Allgemeine Versicherung AG<br>Raiffeisenplatz 1<br>65189 Wiesbaden</p>
-    </div>
-  </div>
-
-  <div style="margin-bottom:20px">
-    <p style="margin-bottom:4px">{lbl_damage}</p>
-    <p style="margin:0"><a href="https://www.reiseschaden.ruv.de" style="color:#003b7a">www.reiseschaden.ruv.de</a></p>
-  </div>
-
-  <div style="border-top:1px solid #ccc;padding-top:12px;font-size:10px;color:#666">
-    <strong>R+V Allgemeine Versicherung AG</strong><br>
-    Sitz: Raiffeisenplatz 1, 65189 Wiesbaden, Handelsregister Nr. HRB 2188, Amtsgericht Wiesbaden, USt-IdNr. DE 811198334
   </div>
 </div>"""
 
@@ -2300,7 +2272,7 @@ def render_voucher_creation_flow(client):
 
         col1, col2 = st.columns(2)
         with col1:
-            room_type = st.text_input("Room type *",
+            room_type = st.text_input("Rooms *",
                                        value=prefill.get("room_type", "") or prefill.get("rooms", ""),
                                        key="v_room_type",
                                        help="e.g. Villa Pool View 1st Floor, Deluxe King Room")
@@ -2312,7 +2284,7 @@ def render_voucher_creation_flow(client):
                         "HALF BOARD": 2, "HB": 2, "FULL BOARD": 3, "FB": 3, "ALL INCLUSIVE": 4, "AI": 4}
             if pre_meal in meal_map:
                 meal_idx = meal_map[pre_meal]
-            meal_type = st.selectbox("Meal type *", meal_opts, index=meal_idx, key="v_meal_type")
+            meal_type = st.selectbox("Meal plan *", meal_opts, index=meal_idx, key="v_meal_type")
 
         col3, col4 = st.columns(2)
         with col3:
@@ -2327,19 +2299,17 @@ def render_voucher_creation_flow(client):
             num_nights = st.number_input("Number of nights *", min_value=1, value=int(prefill.get("num_nights", 1)),
                                           key="v_nights")
 
-        col5, col6 = st.columns(2)
+        col5, col6, col7 = st.columns([2, 2, 2])
         with col5:
-            hotel_provider = st.text_input("Provider *", value=prefill.get("provider", ""), key="v_hotel_provider",
-                                            help="e.g. TBO_HOLIDAYS Momira Travel")
+            hotel_provider = st.text_input("Provider *", value=prefill.get("provider", ""), key="v_hotel_provider")
         with col6:
             accomm_booking_ref = st.text_input("Booking reference *",
                                                 value=prefill.get("accomm_booking_ref", "") or bnr,
                                                 key="v_accomm_booking_ref")
-
-        payable_at_property = st.text_input("Payable at property",
-                                             value=prefill.get("payable_at_property", ""),
-                                             key="v_payable",
-                                             help="Optional — e.g. City tax €2/night")
+        with col7:
+            payable_at_property = st.text_input("Payable at property",
+                                                 value=prefill.get("payable_at_property", ""),
+                                                 key="v_payable", placeholder="e.g. City tax")
 
     else:  # Excursion / Ticket
         col1, col2 = st.columns(2)
@@ -2360,12 +2330,11 @@ def render_voucher_creation_flow(client):
 
     # --- Voucher description (from TC voucherDescription, editable) ---
     default_vdesc = _strip_html(prefill.get("voucher_description", "") or prefill.get("description", ""))
-    voucher_description = st.text_area(
+    voucher_description = st.text_input(
         "Voucher description",
         value=default_vdesc,
         key="v_voucher_desc",
         help="Pre-filled from TC manual service. Edit freely.",
-        height=120,
     )
 
     # --- Supplier selection (dropdown from TC API) ---
@@ -2429,12 +2398,8 @@ def render_voucher_creation_flow(client):
         default_reseller = "DER Touristik Deutschland GmbH"
     reseller = st.text_input("Reseller", value=default_reseller, key="v_reseller",
                               help="Travel agency / reseller if applicable")
-    include_reseller_logo = st.checkbox(
-        "Include DerTour logo on voucher",
-        value=False,
-        key="v_include_reseller_logo",
-        help="Off by default — tick to add the DerTour logo next to the Momira logo in the voucher header.",
-    )
+    _is_dertour_marketplace = is_marketplace and "dertour" in reseller.lower().replace(" ", "").replace("ö", "o")
+    include_reseller_logo = _is_dertour_marketplace
 
     # Emergency phone + Remarks from supplier data (auto-filled when supplier selected)
     default_emergency_phone = (
