@@ -2083,7 +2083,7 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
 
     svc_blocks = []
     for idx, svc in enumerate(services_data, 1):
-        svc_html = _render_combined_service(svc, idx, L, lang)
+        svc_html = _render_combined_service(svc, idx, L, lang, booking_ref=booking_ref)
         svc_blocks.append(svc_html)
 
     services_html = "\n".join(svc_blocks)
@@ -2159,17 +2159,26 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
 </html>"""
 
 
-def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en") -> str:
+def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en", booking_ref: str = "") -> str:
     svc_type = svc.get("type", "")
 
     if svc_type in ("Flight", "Transport"):
-        return _render_combined_transport(svc, pos, L)
+        html = _render_combined_transport(svc, pos, L)
     elif svc_type == "Transfer":
-        return _render_combined_transfer(svc, pos, L)
+        html = _render_combined_transfer(svc, pos, L)
     elif svc_type == "Accommodation":
-        return _render_combined_hotel(svc, pos, L, lang)
+        html = _render_combined_hotel(svc, pos, L, lang)
     else:
-        return _render_combined_ticket(svc, pos, L)
+        html = _render_combined_ticket(svc, pos, L)
+
+    if booking_ref:
+        bnr_label = "Buchungsnummer" if lang == "de" else "Booking Ref"
+        bnr_html = f'<div style="font-size:10px;color:#666;margin-top:4px;text-align:right"><strong>{bnr_label}:</strong> {_esc(booking_ref)}</div>'
+        html = html.rstrip()
+        close_div = html.rfind("</div>")
+        if close_div >= 0:
+            html = html[:close_div] + bnr_html + html[close_div:]
+    return html
 
 
 def _render_supplier_contract_info(svc: Dict) -> str:
@@ -2653,7 +2662,12 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     sorted_indices = sorted(range(len(services)), key=lambda i: _initial_sort_key(services[i]))
     services = [services[i] for i in sorted_indices]
 
-    # Reorderable service list
+    # Assign stable IDs to each service (survives reordering)
+    for i, svc in enumerate(services):
+        if "_sid" not in svc:
+            svc["_sid"] = f"{svc.get('type','')[:3]}_{svc.get('date','')[:10]}_{svc.get('name','')[:20]}_{i}"
+
+    # Reorderable service list — store indices into the sorted services list
     if "vcomb_order" not in st.session_state or len(st.session_state.vcomb_order) != len(services):
         st.session_state.vcomb_order = list(range(len(services)))
     order = st.session_state.vcomb_order
@@ -2662,25 +2676,26 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     selected = []
     for pos, orig_i in enumerate(order):
         svc = services[orig_i]
+        sid = svc["_sid"]
         missing = _service_missing_fields(svc)
         cols = st.columns([0.6, 0.05, 0.05, 0.3])
         label = f"[{svc['type']}] {svc.get('name', '') or '(unnamed)'} — {_fmt_date(svc.get('date', ''))}"
         if missing:
             label += f" ⚠"
         with cols[0]:
-            checked = st.checkbox(label, value=True, key=f"vcomb_{orig_i}")
+            checked = st.checkbox(label, value=True, key=f"vcomb_{sid}")
         with cols[1]:
-            if pos > 0 and st.button("▲", key=f"vcomb_up_{orig_i}"):
+            if pos > 0 and st.button("▲", key=f"vcomb_up_{sid}"):
                 order[pos], order[pos - 1] = order[pos - 1], order[pos]
                 st.session_state.vcomb_order = order
                 st.rerun()
         with cols[2]:
-            if pos < len(order) - 1 and st.button("▼", key=f"vcomb_dn_{orig_i}"):
+            if pos < len(order) - 1 and st.button("▼", key=f"vcomb_dn_{sid}"):
                 order[pos], order[pos + 1] = order[pos + 1], order[pos]
                 st.session_state.vcomb_order = order
                 st.rerun()
         if checked:
-            selected.append((orig_i, svc))
+            selected.append((sid, svc))
         if missing:
             st.markdown(f'<span style="color:#e53935;font-size:12px">⚠ Service {pos+1}: missing {", ".join(missing)}</span>', unsafe_allow_html=True)
 
@@ -2692,7 +2707,7 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     st.markdown("---")
     st.markdown("**Edit service details** *(adjust before generating)*")
     edited_services = []
-    for idx, (orig_i, svc) in enumerate(selected):
+    for idx, (sid, svc) in enumerate(selected):
         svc_type = svc.get("type", "")
         svc_name = svc.get("name", "") or svc.get("hotel_name", "") or "(unnamed)"
         svc_missing = _service_missing_fields(svc)
@@ -2702,53 +2717,53 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
         with st.expander(exp_label, expanded=bool(svc_missing)):
             ed = dict(svc)
             if svc_type == "Accommodation":
-                ed["hotel_name"] = st.text_input("Hotel name", value=svc.get("hotel_name", "") or svc.get("name", ""), key=f"vce_hn_{orig_i}")
+                ed["hotel_name"] = st.text_input("Hotel name", value=svc.get("hotel_name", "") or svc.get("name", ""), key=f"vce_hn_{sid}")
                 c1, c2, c3 = st.columns(3)
                 with c1:
-                    ed["checkin_date"] = st.text_input("Check-in", value=svc.get("checkin_date", "") or svc.get("date", ""), key=f"vce_ci_{orig_i}")
+                    ed["checkin_date"] = st.text_input("Check-in", value=svc.get("checkin_date", "") or svc.get("date", ""), key=f"vce_ci_{sid}")
                 with c2:
-                    ed["checkout_date"] = st.text_input("Check-out", value=svc.get("checkout_date", ""), key=f"vce_co_{orig_i}")
+                    ed["checkout_date"] = st.text_input("Check-out", value=svc.get("checkout_date", ""), key=f"vce_co_{sid}")
                 with c3:
-                    ed["num_nights"] = st.text_input("Nights", value=str(svc.get("num_nights", "")), key=f"vce_ni_{orig_i}")
-                ed["room_type"] = st.text_input("Room", value=svc.get("room_type", ""), key=f"vce_rm_{orig_i}")
-                ed["meal_type"] = st.text_input("Meal plan", value=svc.get("meal_type", ""), key=f"vce_ml_{orig_i}")
-                ed["hotel_address"] = st.text_input("Address", value=svc.get("hotel_address", ""), key=f"vce_ha_{orig_i}")
-                ed["hotel_phone"] = st.text_input("Phone", value=svc.get("hotel_phone", ""), key=f"vce_hp_{orig_i}")
-                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=100)
+                    ed["num_nights"] = st.text_input("Nights", value=str(svc.get("num_nights", "")), key=f"vce_ni_{sid}")
+                ed["room_type"] = st.text_input("Room", value=svc.get("room_type", ""), key=f"vce_rm_{sid}")
+                ed["meal_type"] = st.text_input("Meal plan", value=svc.get("meal_type", ""), key=f"vce_ml_{sid}")
+                ed["hotel_address"] = st.text_input("Address", value=svc.get("hotel_address", ""), key=f"vce_ha_{sid}")
+                ed["hotel_phone"] = st.text_input("Phone", value=svc.get("hotel_phone", ""), key=f"vce_hp_{sid}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{sid}", height=100)
             elif svc_type == "Transfer":
-                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{sid}")
                 c1, c2 = st.columns(2)
                 with c1:
-                    ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
+                    ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{sid}")
                 with c2:
-                    ed["transfer_type"] = st.text_input("Type", value=svc.get("transfer_type", "") or svc.get("vehicle_type", ""), key=f"vce_tt_{orig_i}")
+                    ed["transfer_type"] = st.text_input("Type", value=svc.get("transfer_type", "") or svc.get("vehicle_type", ""), key=f"vce_tt_{sid}")
                 c3, c4 = st.columns(2)
                 with c3:
-                    ed["pickup_location"] = st.text_input("From", value=svc.get("pickup_location", ""), key=f"vce_fr_{orig_i}")
+                    ed["pickup_location"] = st.text_input("From", value=svc.get("pickup_location", ""), key=f"vce_fr_{sid}")
                 with c4:
-                    ed["dropoff_location"] = st.text_input("To", value=svc.get("dropoff_location", ""), key=f"vce_to_{orig_i}")
+                    ed["dropoff_location"] = st.text_input("To", value=svc.get("dropoff_location", ""), key=f"vce_to_{sid}")
                 c5, c6, c7 = st.columns(3)
                 with c5:
-                    ed["pickup_time"] = st.text_input("Pickup time", value=svc.get("pickup_time", ""), key=f"vce_pt_{orig_i}")
+                    ed["pickup_time"] = st.text_input("Pickup time", value=svc.get("pickup_time", ""), key=f"vce_pt_{sid}")
                 with c6:
-                    ed["flight_time"] = st.text_input("Flight time", value=svc.get("flight_time", ""), key=f"vce_ft_{orig_i}")
+                    ed["flight_time"] = st.text_input("Flight time", value=svc.get("flight_time", ""), key=f"vce_ft_{sid}")
                 with c7:
-                    ed["flight_number"] = st.text_input("Flight no.", value=svc.get("flight_number", ""), key=f"vce_fn_{orig_i}")
-                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
+                    ed["flight_number"] = st.text_input("Flight no.", value=svc.get("flight_number", ""), key=f"vce_fn_{sid}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{sid}", height=60)
             elif svc_type in ("Flight", "Transport"):
-                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
-                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{sid}")
+                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{sid}")
                 c1, c2 = st.columns(2)
                 with c1:
-                    ed["departure_location"] = st.text_input("From", value=svc.get("departure_location", ""), key=f"vce_fr_{orig_i}")
+                    ed["departure_location"] = st.text_input("From", value=svc.get("departure_location", ""), key=f"vce_fr_{sid}")
                 with c2:
-                    ed["arrival_location"] = st.text_input("To", value=svc.get("arrival_location", ""), key=f"vce_to_{orig_i}")
-                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
+                    ed["arrival_location"] = st.text_input("To", value=svc.get("arrival_location", ""), key=f"vce_to_{sid}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{sid}", height=60)
             else:
-                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
-                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
-                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
-            ed["voucher_description"] = st.text_area("Voucher description", value=svc.get("voucher_description", ""), key=f"vce_vd_{orig_i}", height=60)
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{sid}")
+                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{sid}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{sid}", height=60)
+            ed["voucher_description"] = st.text_area("Voucher description", value=svc.get("voucher_description", ""), key=f"vce_vd_{sid}", height=60)
             edited_services.append(ed)
     selected = edited_services
 
