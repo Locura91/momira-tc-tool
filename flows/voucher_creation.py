@@ -686,6 +686,8 @@ def _clean_text(text: str) -> str:
     """Fix common encoding artifacts in TC API text fields."""
     if not text:
         return text
+    import html as _html_mod
+    text = _html_mod.unescape(text)
     text = text.replace("\u2192", " \u2013 ")  # → to –
     text = text.replace("\u2794", " \u2013 ")  # ➔ to –
     text = text.replace("\u279c", " \u2013 ")  # ➜ to –
@@ -2046,10 +2048,29 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
     travelers_html = "<br>".join(travelers_lines) if travelers_lines else f"{total_pax} {L['pax']}"
     reseller_line = f" &middot; {_esc(reseller)}" if reseller else ""
 
-    # Services — sort by date chronologically
+    # Services — sort by date chronologically, then by logical order within same day
     def _svc_sort_key(s):
         d = s.get("date", "") or s.get("checkin_date", "") or ""
-        return d
+        stype = s.get("type", "")
+        # On same day: Transport/Flight first (arrival), then Transfer IN, then Accommodation, then Transfer OUT, then other Transport (departure)
+        time_str = s.get("departure_time", "") or s.get("pickup_time", "") or ""
+        if stype == "Transfer":
+            direction = s.get("direction", "")
+            ttype = (s.get("transfer_type", "") or "").upper()
+            if direction == "inbound" or ttype == "IN":
+                order = 1
+            elif direction == "outbound" or ttype == "OUT":
+                order = 8
+            else:
+                order = 5
+        elif stype == "Accommodation":
+            d = s.get("checkin_date", "") or d
+            order = 3
+        elif stype in ("Flight", "Transport"):
+            order = 2
+        else:
+            order = 5
+        return (d, order, time_str)
     services_data = sorted(services_data, key=_svc_sort_key)
 
     svc_blocks = []
