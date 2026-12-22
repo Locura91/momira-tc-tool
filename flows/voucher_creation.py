@@ -1871,7 +1871,19 @@ def render_voucher_creation_flow(client):
 
     # --- Common fields ---
     service_name = st.text_input("Service name", value=prefill.get("name", ""), key="voucher_svc_name")
-    service_date = st.text_input("Date of service", value=prefill.get("date", ""), key="voucher_svc_date")
+    # Date as calendar picker
+    _pre_date = prefill.get("date", "")
+    _svc_date_val = None
+    if _pre_date:
+        try:
+            _svc_date_val = datetime.strptime(str(_pre_date)[:10], "%Y-%m-%d").date()
+        except Exception:
+            try:
+                _svc_date_val = datetime.strptime(str(_pre_date)[:10], "%d.%m.%Y").date()
+            except Exception:
+                pass
+    service_date_obj = st.date_input("Date of service", value=_svc_date_val, key="voucher_svc_date")
+    service_date = service_date_obj.strftime("%Y-%m-%d") if service_date_obj else ""
 
     # --- Per-type fields ---
     if svc_type == "Transfer":
@@ -2087,14 +2099,14 @@ def render_voucher_creation_flow(client):
         st.session_state["v_pax_count"] = max(len(raw_pax_list), 1)
     num_pax = st.session_state["v_pax_count"]
 
-    title_opts = ["", "Mr", "Mrs", "Ms"]
+    title_opts = ["", "Mr", "Mrs"]
     edited_passengers = []
     for i in range(num_pax):
         defaults = raw_pax_list[i] if i < len(raw_pax_list) else {}
         is_main = (i == 0)
         label = f"**Main contact** (Traveler {i+1})" if is_main else f"Traveler {i+1}"
         st.markdown(label)
-        c1, c2, c3, c4 = st.columns([1, 2, 2, 2])
+        c1, c2, c3 = st.columns([1, 3, 3])
         with c1:
             pre_title = defaults.get("title", "")
             t_idx = 0
@@ -2107,19 +2119,19 @@ def render_voucher_creation_flow(client):
             first_name = st.text_input("First name", value=defaults.get("first_name", ""), key=f"v_pax_fn_{i}")
         with c3:
             last_name = st.text_input("Last name", value=defaults.get("last_name", ""), key=f"v_pax_ln_{i}")
-        with c4:
-            pax_phone = st.text_input("Phone", value=defaults.get("phone", ""), key=f"v_pax_ph_{i}")
-        c5, c6, c7 = st.columns(3)
-        with c5:
-            nationality = st.text_input("Nationality", value=defaults.get("nationality", ""), key=f"v_pax_nat_{i}")
-        with c6:
-            city = st.text_input("City", value=defaults.get("city", ""), key=f"v_pax_city_{i}")
-        with c7:
-            country = st.text_input("Country", value=defaults.get("nationality", ""), key=f"v_pax_country_{i}")
-        edited_passengers.append({
-            "title": title, "first_name": first_name, "last_name": last_name,
-            "phone": pax_phone, "nationality": nationality, "city": city, "country": country,
-        })
+        pax_entry = {"title": title, "first_name": first_name, "last_name": last_name}
+        if is_main:
+            addr = defaults.get("street", "") or ""
+            city_d = defaults.get("city", "") or ""
+            country_d = defaults.get("nationality", "") or ""
+            c4, c5 = st.columns(2)
+            with c4:
+                address = st.text_input("Address", value=f"{addr}, {city_d}".strip(", ") if (addr or city_d) else "", key="v_pax_addr")
+            with c5:
+                country = st.text_input("Country", value=country_d, key="v_pax_country")
+            pax_entry["address"] = address
+            pax_entry["country"] = country
+        edited_passengers.append(pax_entry)
 
     col_add, col_rem = st.columns(2)
     with col_add:
