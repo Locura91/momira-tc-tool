@@ -482,6 +482,17 @@ def _esc(text: str) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def _strip_html(html: str) -> str:
+    """Strip HTML tags and decode common entities to plain text."""
+    import re
+    text = re.sub(r'<br\s*/?>', '\n', html or "", flags=re.IGNORECASE)
+    text = re.sub(r'</p>', '\n', text, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    lines = [l.strip() for l in text.split('\n')]
+    return '\n'.join(l for l in lines if l).strip()
+
+
 def _fmt_date(date_str: str) -> str:
     """Format YYYY-MM-DD (or YYYY/MM/DD) as '04.Jan.2027'. Returns original string on failure."""
     if not date_str:
@@ -744,6 +755,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
+        voucher_description=d.get("voucher_description", ""),
     )
 
 
@@ -791,6 +803,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
+        voucher_description=d.get("voucher_description", ""),
     )
 
 
@@ -944,6 +957,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
+        voucher_description=d.get("voucher_description", ""),
     )
 
 
@@ -1005,6 +1019,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
+        voucher_description=d.get("voucher_description", ""),
     )
 
 
@@ -1065,7 +1080,8 @@ def _build_remarks(text: str) -> str:
 
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html,
-                  is_marketplace=False, supplier_ref="", reseller_logo_uri="") -> str:
+                  is_marketplace=False, supplier_ref="", reseller_logo_uri="",
+                  voucher_description="") -> str:
     momira_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
     reseller_img = f'<img src="{reseller_logo_uri}" alt="Reseller">' if reseller_logo_uri else ""
 
@@ -1105,6 +1121,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
       {cells_html}
     </div>
     {emergency_html}
+    {f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(voucher_description)}</div></div>' if voucher_description else ''}
     {remarks_html}
   </div>
 
@@ -1173,6 +1190,7 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
+        voucher_description=d.get("voucher_description", ""),
     )
 
 
@@ -1327,6 +1345,16 @@ def render_voucher_creation_flow(client):
         svc_opts.append("+ Manual entry (new voucher)")
         pick = st.selectbox("Which service do you want to create a voucher for?",
                             svc_opts, key="voucher_pick_svc")
+        # Clear field values when user switches service
+        prev_pick = st.session_state.get("_voucher_prev_pick")
+        if prev_pick is not None and prev_pick != pick:
+            for k in list(st.session_state.keys()):
+                if k.startswith("v_") or k == "voucher_svc_name" or k == "voucher_svc_date":
+                    del st.session_state[k]
+            st.session_state["_voucher_prev_pick"] = pick
+            st.rerun()
+        st.session_state["_voucher_prev_pick"] = pick
+
         if pick != "+ Manual entry (new voucher)":
             idx = svc_opts.index(pick)
             prefill = services[idx]
@@ -1532,6 +1560,16 @@ def render_voucher_creation_flow(client):
         inclusions = st.text_area("Inclusions (one per line)", value=prefill.get("inclusions", ""), key="v_incl")
         exclusions = st.text_area("Exclusions (one per line)", value=prefill.get("exclusions", ""), key="v_excl")
 
+    # --- Voucher description (from TC voucherDescription, editable) ---
+    default_vdesc = _strip_html(prefill.get("voucher_description", ""))
+    voucher_description = st.text_area(
+        "Voucher description",
+        value=default_vdesc,
+        key="v_voucher_desc",
+        help="Pre-filled from TC manual service. Edit freely.",
+        height=120,
+    )
+
     # --- Common bottom fields ---
     st.markdown("---")
 
@@ -1632,6 +1670,7 @@ def render_voucher_creation_flow(client):
         "emergency_phone": emergency_phone,
         "emergency_email": "info@momira.de",
         "remarks": remarks,
+        "voucher_description": voucher_description,
     }
     if svc_type == "Transfer":
         voucher_data.update({
