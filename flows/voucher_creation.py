@@ -2997,41 +2997,58 @@ def render_voucher_creation_flow(client):
                             st.error(f"Failed: {e}")
 
     with add_col2:
+        _MEAL_OPTIONS = [
+            "", "With Breakfast", "Half Board", "Full Board",
+            "All Inclusive", "Ultra All Inclusive", "Room Only",
+        ]
+        _SUPPLIER_LIST = [""] + sorted(_PROVIDER_TO_SUPPLIER_ID.keys())
+
         with st.expander("Add manual service", expanded=False):
             manual_type = st.selectbox("Service type", ["Transfer", "Flight", "Transport",
                                         "Excursion / Ticket", "Accommodation"], key="v_manual_add_type")
             manual_name = st.text_input("Service name", key="v_manual_add_name",
                                         placeholder="e.g. Airport Transfer Bangkok" if manual_type != "Accommodation" else "Hotel name")
             manual_date = st.date_input("Start date", value=None, key="v_manual_add_date")
+
+            _m_supplier = st.selectbox("Supplier", _SUPPLIER_LIST, key="v_manual_add_supplier",
+                                        help="Select contract supplier (MOMIRA_XX_YY)")
+            _m_supplier_ref = st.text_input("Supplier reference / confirmation number", key="v_manual_add_supref",
+                                             placeholder="e.g. 1257726")
+
             # Extra fields for Accommodation
             _m_end_date = None
             _m_room = ""
             _m_meal = ""
             _m_nights = 0
-            _m_supplier = ""
             if manual_type == "Accommodation":
                 _m_end_date = st.date_input("Check-out date", value=None, key="v_manual_add_end_date")
-                _m_room = st.text_input("Rooms", key="v_manual_add_room", placeholder="e.g. Double Room Sea View")
-                _m_meal = st.selectbox("Meal plan", ["", "BB", "HB", "FB", "AI", "RO"], key="v_manual_add_meal")
-                _m_supplier = st.text_input("Supplier (providerName)", key="v_manual_add_supplier",
-                                             placeholder="e.g. MOMIRA_EG_DS")
+                _m_room = st.text_input("Rooms", key="v_manual_add_room", placeholder="e.g. Grand Deluxe Double")
+                _m_meal = st.selectbox("Meal plan", _MEAL_OPTIONS, key="v_manual_add_meal")
                 if manual_date and _m_end_date and _m_end_date > manual_date:
                     _m_nights = (_m_end_date - manual_date).days
+
             # Extra fields for Transfer
             _m_airline = ""
             _m_flight = ""
             _m_pickup = ""
             if manual_type == "Transfer":
-                _m_airline = st.text_input("Airline", key="v_manual_add_airline", placeholder="e.g. SM")
+                _m_airline = st.text_input("Airline", key="v_manual_add_airline", placeholder="e.g. PG")
                 _m_flight = st.text_input("Flight number", key="v_manual_add_flight")
                 _m_pickup = st.text_input("Pickup time", key="v_manual_add_pickup", placeholder="e.g. 14:50")
-                _m_supplier = st.text_input("Supplier (providerName)", key="v_manual_add_tf_supplier",
-                                             placeholder="e.g. MOMIRA_EG_DS")
+
+            _m_additional = st.text_area("Additional information", key="v_manual_add_info",
+                                          placeholder="Any extra details for this service", height=80)
+
             if st.button("Add to voucher", key="v_manual_add_btn", disabled=not manual_name):
                 new_svc = {
                     "type": manual_type,
                     "name": manual_name,
                     "date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
+                    "booking_ref": bnr,
+                    "supplier": _m_supplier,
+                    "providerName": _m_supplier,
+                    "supplier_ref": _m_supplier_ref,
+                    "remarks": _m_additional,
                     "_manual": True,
                 }
                 if manual_type == "Accommodation":
@@ -3042,18 +3059,30 @@ def render_voucher_creation_flow(client):
                         "checkin_date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
                         "checkout_date": _m_end_date.strftime("%Y-%m-%d") if _m_end_date else "",
                         "num_nights": _m_nights if _m_nights > 0 else 1,
-                        "supplier": _m_supplier,
-                        "providerName": _m_supplier,
                     })
                 elif manual_type == "Transfer":
                     new_svc.update({
                         "airline": _m_airline,
                         "flight_number": _m_flight,
                         "departure_time": _m_pickup,
-                        "supplier": _m_supplier,
-                        "providerName": _m_supplier,
                     })
+                # Enrich with supplier contract info
+                if _m_supplier and _m_supplier in _PROVIDER_TO_SUPPLIER_ID:
+                    try:
+                        booking_client = _get_booking_client()
+                        sup_id = str(_PROVIDER_TO_SUPPLIER_ID[_m_supplier])
+                        sup_data = booking_client.get_supplier(sup_id)
+                        if isinstance(sup_data, dict) and "error" not in sup_data:
+                            new_svc["supplier_legal_name"] = sup_data.get("legalName") or ""
+                            new_svc["supplier_emergency_phone"] = (
+                                sup_data.get("emergencyNumber") or sup_data.get("emergencyPhone")
+                                or sup_data.get("mobile") or sup_data.get("phone") or ""
+                            )
+                            new_svc["supplier_remarks_to_show"] = sup_data.get("remarks") or ""
+                    except Exception:
+                        pass
                 st.session_state["voucher_services"] = services + [new_svc]
+                st.session_state.pop("vcomb_generated", None)
                 st.rerun()
 
     with st.expander("✈ Scan flight document (DerTour PDF)", expanded=False):
