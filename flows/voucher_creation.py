@@ -2044,6 +2044,17 @@ table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
 .footer img { height: 45px; }
 .footer-addr { line-height: 1.5; }
 .print-footer { display: none; }
+@media screen and (max-width: 480px) {
+  .doc { padding: 10px 12px; }
+  .header { flex-direction: column; align-items: center; text-align: center; }
+  .header img { height: 48px; margin-bottom: 8px; }
+  .header-right { text-align: center; }
+  .svc-detail { display: block; margin-right: 0; margin-bottom: 4px; }
+  table.legs { font-size: 9px; }
+  table.legs th, table.legs td { padding: 2px 4px; }
+  .footer { flex-direction: column; align-items: center; text-align: center; gap: 8px; }
+  .sicherungsschein { padding: 10px !important; font-size: 11px !important; }
+}
 @media print {
   body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .doc { padding: 0; padding-bottom: 50px; }
@@ -2909,29 +2920,44 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Print / PDF button
     printable = _make_printable_html(html)
     b64 = base64.b64encode(printable.encode("utf-8")).decode()
+    _is_de_btn = gen_params.get("lang", lang_code) == "de"
+    _btn_label = "Als PDF herunterladen" if _is_de_btn else "Download as PDF"
+    _btn_hint_desktop = "Ein neues Tab öffnet sich — wählen Sie <strong>Als PDF speichern</strong> im Druckdialog." if _is_de_btn else "A new tab opens — select <strong>Save as PDF</strong> in the print dialog."
+    _btn_hint_mobile = "Die Datei wird heruntergeladen. Öffnen Sie sie im Browser für die beste Darstellung." if _is_de_btn else "The file will be downloaded. Open it in your browser for the best view."
     print_button = f"""
 <script>
+var _isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 function openPrint() {{
   try {{
     var bytes = Uint8Array.from(atob("{b64}"), function(c){{ return c.charCodeAt(0); }});
     var html = new TextDecoder("utf-8").decode(bytes);
-    var w = window.open("about:blank", "_blank");
-    if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-  }} catch(e) {{ alert("Could not open print window: " + e.message); }}
+    if (_isMobile) {{
+      var blob = new Blob([html], {{type: "text/html;charset=utf-8"}});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "voucher.html";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function(){{ URL.revokeObjectURL(url); a.remove(); }}, 500);
+    }} else {{
+      var w = window.open("about:blank", "_blank");
+      if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+    }}
+  }} catch(e) {{ alert("Error: " + e.message); }}
 }}
 </script>
 <button onclick="openPrint()" style="
   width:100%; padding:14px 0; font-size:16px; font-weight:600;
   background:#e53935; color:#fff; border:none; border-radius:8px;
   cursor:pointer; letter-spacing:0.3px;">
-  {"Als PDF herunterladen" if gen_params.get("lang", lang_code) == "de" else "Download as PDF"}
+  {_btn_label}
 </button>
-<p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
-  {"Ein neues Tab öffnet sich &mdash; wählen Sie <strong>Als PDF speichern</strong> im Druckdialog." if gen_params.get("lang", lang_code) == "de" else "A new tab opens &mdash; select <strong>Save as PDF</strong> in the print dialog."}
-</p>
+<p id="pdfHint" style="font-size:11px;color:#888;margin-top:6px;text-align:center"></p>
+<script>document.getElementById("pdfHint").innerHTML = _isMobile ? "{_btn_hint_mobile}" : "{_btn_hint_desktop}";</script>
 """
     st.components.v1.html(print_button, height=90)
 
@@ -3863,32 +3889,43 @@ def render_voucher_creation_flow(client):
     html = _generate_voucher_html(voucher_data)
     st.components.v1.html(html, height=2000, scrolling=True)
 
-    # Open voucher in new browser tab → print dialog → Save as PDF
+    # Open voucher in new browser tab (desktop) or download (mobile)
     printable = _make_printable_html(html)
     b64 = base64.b64encode(printable.encode("utf-8")).decode()
     print_button = f"""
 <script>
-function openPrint() {{
+var _isMobile2 = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+function openPrint2() {{
   try {{
     var bytes = Uint8Array.from(atob("{b64}"), function(c){{ return c.charCodeAt(0); }});
     var html = new TextDecoder("utf-8").decode(bytes);
-    var w = window.open("about:blank", "_blank");
-    if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-  }} catch(e) {{ alert("Could not open print window: " + e.message); }}
+    if (_isMobile2) {{
+      var blob = new Blob([html], {{type: "text/html;charset=utf-8"}});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "voucher.html";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function(){{ URL.revokeObjectURL(url); a.remove(); }}, 500);
+    }} else {{
+      var w = window.open("about:blank", "_blank");
+      if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+    }}
+  }} catch(e) {{ alert("Error: " + e.message); }}
 }}
 </script>
-<button onclick="openPrint()" style="
+<button onclick="openPrint2()" style="
   width:100%; padding:14px 0; font-size:16px; font-weight:600;
   background:#e53935; color:#fff; border:none; border-radius:8px;
   cursor:pointer; letter-spacing:0.3px;">
   Download Voucher as PDF
 </button>
-<p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
-  A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
-</p>
+<p id="pdfHint2" style="font-size:11px;color:#888;margin-top:6px;text-align:center"></p>
+<script>document.getElementById("pdfHint2").innerHTML = _isMobile2 ? "The file will be downloaded. Open it in your browser for the best view." : "A new tab opens — select <strong>Save as PDF</strong> in the print dialog.";</script>
 """
     st.components.v1.html(print_button, height=90)
 
