@@ -2190,21 +2190,18 @@ def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en", boo
     return html
 
 
-def _render_supplier_contract_info(svc: Dict) -> str:
-    """Render contract supplier info block: legal name, emergency phone, remarks to show."""
-    legal = svc.get("supplier_legal_name", "")
+def _render_supplier_contract_info(svc: Dict, lang: str = "en") -> str:
+    """Render contract supplier info block: emergency phone and remarks to show only."""
     emergency = svc.get("supplier_emergency_phone", "")
     rts = svc.get("supplier_remarks_to_show", "")
-    if not legal and not emergency and not rts:
+    if not emergency and not rts:
         return ""
     html = ""
-    if legal:
-        sup_commercial = svc.get("supplier", "")
-        html += f'<div style="font-size:10px;color:#555;margin-top:4px"><strong>Supplier:</strong> {_esc(sup_commercial)}</div>'
     if emergency:
+        elabel = "Notfallkontakt" if lang == "de" else "Emergency Contact"
         html += (f'<div style="background:#fff3f3;border:1px solid #ffcdd2;border-radius:4px;'
                  f'padding:6px 10px;margin-top:4px;font-size:11px">'
-                 f'<strong>&#128222; Emergency Contact:</strong> {_esc(emergency)}'
+                 f'<strong>&#128222; {elabel}:</strong> {_esc(emergency)}'
                  f' &middot; info@momira.de</div>')
     if rts:
         html += f'<div style="font-size:10px;color:#555;margin-top:2px;font-style:italic">{_esc(rts)}</div>'
@@ -2247,7 +2244,10 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
             <td>{_esc(_expand_airline(str(leg.get('carrier', ''))))}</td>
         </tr>"""
 
-    type_label = "Flight" if svc.get("type") == "Flight" else "Transport"
+    _type_map_en = {"Flight": "Flight", "Transport": "Transport"}
+    _type_map_de = {"Flight": "Flug", "Transport": "Transport"}
+    _tmap = _type_map_de if L.get("_lang") == "de" else _type_map_en
+    type_label = _tmap.get(svc.get("type", ""), svc.get("type", "Transport"))
     pnr_html = f'<div class="pnr"><strong>{L["pnr"]}:</strong> {_esc(pnr)}</div>' if pnr else ""
     tickets = svc.get("ticket_numbers", "")
     tickets_html = f'<div class="pnr"><strong>Ticket(s):</strong> {_esc(tickets)}</div>' if tickets else ""
@@ -2297,7 +2297,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     {tickets_html}
     {baggage_html}
     {operated_html}
-    {_render_supplier_contract_info(svc)}
+    {_render_supplier_contract_info(svc, L.get("_lang", "en"))}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
   </div>
@@ -2322,7 +2322,8 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     if date:
         details.append(f'<span class="svc-detail"><span class="dl">{L["date"]}</span><br><span class="dv">{_esc(date)}</span></span>')
     if transfer_type:
-        details.append(f'<span class="svc-detail"><span class="dl">Type</span><br><span class="dv">{_esc(transfer_type)}</span></span>')
+        _type_lbl = "Typ" if L.get("_lang") == "de" else "Type"
+        details.append(f'<span class="svc-detail"><span class="dl">{_type_lbl}</span><br><span class="dv">{_esc(transfer_type)}</span></span>')
     if pickup:
         details.append(f'<span class="svc-detail"><span class="dl">{L["from"]}</span><br><span class="dv">{_esc(pickup)}</span></span>')
     if dropoff:
@@ -2335,26 +2336,28 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_no"]}</span><br><span class="dv">{_esc(flight_number)}</span></span>')
     _tf_airline = svc.get("airline", "")
     if _tf_airline:
-        details.append(f'<span class="svc-detail"><span class="dl">Airline</span><br><span class="dv">{_esc(_expand_airline(_tf_airline))}</span></span>')
+        _airline_lbl = "Fluggesellschaft" if L.get("_lang") == "de" else "Airline"
+        details.append(f'<span class="svc-detail"><span class="dl">{_airline_lbl}</span><br><span class="dv">{_esc(_expand_airline(_tf_airline))}</span></span>')
 
     remarks_raw = svc.get("remarks", "")
-    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
+    _remarks_label = "Hinweise" if L.get("_lang") == "de" else "Remarks"
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>{_remarks_label}:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
     provider = svc.get("provider", "")
     provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
     sup = svc.get("supplier", "")
-    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(sup)}</div>' if sup and sup != provider else ""
+    sup_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(sup)}</div>' if sup and sup != provider else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
     <span class="svc-pos">{pos}</span>
-    <span class="svc-type">Transfer</span>
+    <span class="svc-type">{"Transfer" if L.get("_lang") != "de" else "Transfer"}</span>
   </div>
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
     {provider_html}
     {sup_html}
-    {_render_supplier_contract_info(svc)}
+    {_render_supplier_contract_info(svc, L.get("_lang", "en"))}
     <div class="hint">{_esc(L["transfer_hint"])}</div>
     {vdesc_html}
     {remarks_html}
@@ -2389,7 +2392,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     booking_ref = svc.get("accomm_booking_ref", "") or svc.get("supplier_ref", "")
     supplier = svc.get("supplier", "")
     provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
-    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier and supplier != provider else ""
+    sup_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(supplier)}</div>' if supplier and supplier != provider else ""
     ref_html = f'<div class="pnr"><strong>{L["supplier_ref"]}:</strong> {_esc(booking_ref)}</div>' if booking_ref else ""
     payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
     h_addr = svc.get("hotel_address", "")
@@ -2398,7 +2401,8 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     remarks_raw = svc.get("remarks", "")
     comments_raw = svc.get("comments", "")
     all_remarks = "\n".join(filter(None, [remarks_raw, comments_raw]))
-    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(all_remarks)}</div>' if all_remarks else ""
+    _h_remarks_lbl = "Hinweise" if lang == "de" else "Remarks"
+    remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>{_h_remarks_lbl}:</strong><br>{_esc(all_remarks)}</div>' if all_remarks else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -2411,7 +2415,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     <div>{"".join(details)}</div>
     {provider_html}
     {sup_html}
-    {_render_supplier_contract_info(svc)}
+    {_render_supplier_contract_info(svc, L.get("_lang", "en"))}
     {ref_html}
     {payable_html}
     {vdesc_html}
@@ -2455,13 +2459,13 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
     return f"""<div class="svc">
   <div class="svc-header">
     <span class="svc-pos">{pos}</span>
-    <span class="svc-type">Excursion / Ticket</span>
+    <span class="svc-type">{"Ausflug / Ticket" if L.get("_lang") == "de" else "Excursion / Ticket"}</span>
   </div>
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
     {sup_html}
-    {_render_supplier_contract_info(svc)}
+    {_render_supplier_contract_info(svc, L.get("_lang", "en"))}
     {vdesc_html}
     {remarks_html}
   </div>
@@ -2819,6 +2823,9 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
 
     gen_services = st.session_state.get("vcomb_generated_services", selected)
     gen_params = st.session_state.get("vcomb_generated_params", {})
+
+    # Re-enrich in case session_state serialization lost supplier info
+    _enrich_supplier_info(gen_services, client)
 
     st.subheader(L["title"])
 
