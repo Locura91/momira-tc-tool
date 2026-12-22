@@ -2357,7 +2357,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
 </div>"""
 
 
-_TRANSFER_NAME_DE = [
+_TRANSFER_NAME_PREFIX_DE = [
     ("One-way transfer", "Einweg-Transfer"),
     ("One way transfer", "Einweg-Transfer"),
     ("Round-trip transfer", "Hin- und Rücktransfer"),
@@ -2371,14 +2371,29 @@ _TRANSFER_NAME_DE = [
     ("Transfer", "Transfer"),
 ]
 
+_TRANSFER_WORDS_DE = {
+    "harbour": "Hafen", "harbor": "Hafen", "port": "Hafen",
+    "hotel": "Hotel", "airport": "Flughafen",
+    "to": "zum", "from": "vom",
+    "with": "mit", "and": "und", "or": "oder",
+    "child seat": "Kindersitz", "baby seat": "Babysitz",
+    "one-way": "Einweg", "round-trip": "Hin- und Rückfahrt",
+    "private": "Privat", "shared": "Sammel",
+}
+
 
 def _translate_transfer_name(name: str, lang: str) -> str:
     if lang != "de" or not name:
         return name
-    for en, de in _TRANSFER_NAME_DE:
-        if name.lower().startswith(en.lower()):
-            return de + name[len(en):]
-    return name
+    result = name
+    for en, de in _TRANSFER_NAME_PREFIX_DE:
+        if result.lower().startswith(en.lower()):
+            result = de + result[len(en):]
+            break
+    import re
+    for en_phrase, de_phrase in sorted(_TRANSFER_WORDS_DE.items(), key=lambda x: -len(x[0])):
+        result = re.sub(r'\b' + re.escape(en_phrase) + r'\b', de_phrase, result, flags=re.IGNORECASE)
+    return result
 
 
 def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
@@ -2392,7 +2407,7 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     flight_time = svc.get("flight_time", "")
     flight_number = svc.get("flight_number", "")
     supplier = svc.get("supplier", "")
-    vdesc = svc.get("voucher_description", "")
+    vdesc = _translate_transfer_name(svc.get("voucher_description", ""), L.get("_lang", "en"))
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
 
     transfer_type = svc.get("vehicle_type", "") or svc.get("service_type", "") or svc.get("transfer_type", "")
