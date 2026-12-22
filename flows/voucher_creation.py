@@ -2393,6 +2393,9 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["to"]}</span><br><span class="dv">{_esc(dropoff)}</span></span>')
     if pickup_time:
         details.append(f'<span class="svc-detail"><span class="dl">{L["pickup_time"]}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
+    else:
+        _missing_lbl = "Abholzeit fehlt!" if L.get("_lang") == "de" else "Pickup time missing!"
+        details.append(f'<span class="svc-detail"><span class="dl" style="color:#e53935">{L["pickup_time"]}</span><br><span class="dv" style="color:#e53935;font-weight:700">{_missing_lbl}</span></span>')
     if flight_time:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
 
@@ -2916,6 +2919,17 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
         is_marketplace=gen_params.get("is_marketplace", False),
     )
     st.components.v1.html(html, height=2000, scrolling=True)
+
+    # Validate: transfers must have pickup time
+    _transfer_missing_pickup = [
+        s.get("name", "?") for s in gen_services
+        if s.get("type") == "Transfer" and not (s.get("pickup_time") or s.get("departure_time"))
+    ]
+    if _transfer_missing_pickup:
+        _tmsg = "Folgende Transfers haben keine Abholzeit:" if _is_de_btn else "The following transfers are missing a pickup time:"
+        st.error(f"**{_tmsg}** {', '.join(_transfer_missing_pickup)}")
+        st.warning("Bitte Abholzeit eintragen bevor der Voucher heruntergeladen werden kann." if _is_de_btn else "Please enter a pickup time before downloading the voucher.")
+        return
 
     # Print / PDF button
     printable = _make_printable_html(html)
