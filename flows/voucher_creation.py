@@ -138,6 +138,8 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             hub = from_place.get("name", "")
         else:
             hub = from_place.get("name", "") or to_place.get("name", "")
+        _t_prov = svc.get("providerDescription") or svc.get("operatorProvider") or ""
+        _t_is_contract = "contract" in _t_prov.lower()
         results.append({
             "type": "Transfer",
             "name": svc.get("name") or "",
@@ -146,7 +148,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "dropoff_location": to_place.get("name", ""),
             "pickup_time": pickup_time,
             "vehicle_type": svc.get("vehicleType") or "",
-            "supplier": svc.get("supplierName") or "",
+            "supplier": _t_prov if _t_is_contract else (svc.get("supplierName") or ""),
             "supplier_ref": svc.get("bookingReference") or "",
             "remarks": remarks_str,
             "flight_number": flight_num,
@@ -155,7 +157,9 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "accommodation": accomm,
             "hub": hub,
             "direction": direction,
-            "description": svc.get("providerDescription") or "",
+            "provider": "" if _t_is_contract else _t_prov,
+            "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
+            "description": _t_prov,
             "transfer_type": transfer_type,
             "service_type": svc.get("serviceType") or "",
             "status": svc.get("status") or "",
@@ -283,6 +287,8 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     raw_list = (booking.get("ticketservice") or booking.get("ticketService")
                 or booking.get("ticketServices") or booking.get("ticket") or [])
     for svc in raw_list:
+        _tk_prov = svc.get("providerDescription") or svc.get("operatorProvider") or ""
+        _tk_is_contract = "contract" in _tk_prov.lower()
         results.append({
             "type": "Excursion / Ticket",
             "name": svc.get("name") or svc.get("ticketName") or "",
@@ -294,8 +300,10 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "language": svc.get("language") or "",
             "inclusions": svc.get("inclusions") or svc.get("included") or "",
             "exclusions": svc.get("exclusions") or svc.get("excluded") or "",
-            "supplier": svc.get("supplierName") or svc.get("supplier") or "",
+            "supplier": _tk_prov if _tk_is_contract else (svc.get("supplierName") or svc.get("supplier") or ""),
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
+            "provider": "" if _tk_is_contract else _tk_prov,
+            "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or svc.get("notes") or ""),
             "_raw": svc,
         })
@@ -351,7 +359,9 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             except Exception:
                 pass
         rooms = svc.get("room") or []
-        room_desc = ", ".join(r.get("roomDescription") or r.get("roomType") or "" for r in rooms if r.get("roomDescription") or r.get("roomType"))
+        room_desc = ", ".join(r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType") or "" for r in rooms if r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType"))
+        _prov = svc.get("operatorProvider") or svc.get("providerDescription") or ""
+        _is_contract = "contract" in _prov.lower()
         results.append({
             "type": "Accommodation",
             "name": svc.get("hotelName") or svc.get("locationName") or "",
@@ -364,9 +374,9 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "checkin_date": date_part,
             "checkout_date": end_part,
             "num_nights": nights if nights > 0 else 1,
-            "supplier": svc.get("supplierName") or "",
+            "supplier": _prov if _is_contract else (svc.get("supplierName") or ""),
             "supplier_ref": svc.get("bookingReference") or "",
-            "provider": svc.get("operatorProvider") or svc.get("providerDescription") or "",
+            "provider": "" if _is_contract else _prov,
             "provider_ref": svc.get("providerBookingReference") or "",
             "accomm_booking_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html("; ".join(svc.get("remarks") or []) if isinstance(svc.get("remarks"), list) else (svc.get("remarks") or "")),
@@ -2427,7 +2437,8 @@ def render_voucher_creation_flow(client):
         supplier = st.text_input("Supplier name (manual)", value=pre_supplier, key="v_supplier_manual")
 
     _sc = (pax.get("sales_channel") or "").upper()
-    _pay = (pax.get("payment") or "").upper()
+    _pay_raw = pax.get("payment") or ""
+    _pay = (str(_pay_raw) if not isinstance(_pay_raw, dict) else _pay_raw.get("type", "")).upper()
     _res = (pax.get("reseller") or "").upper()
     is_marketplace = ("MARKETPLACE" in _sc or "MARKETPLACE" in _pay or "DERTOUR" in _res.replace(" ", ""))
     default_reseller = pax.get("reseller", "")
