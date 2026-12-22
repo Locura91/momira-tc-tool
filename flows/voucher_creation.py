@@ -2510,6 +2510,33 @@ def _get_booking_client():
     return TravelCompositorAPI()
 
 
+def _service_missing_fields(svc: Dict) -> List[str]:
+    """Return list of missing required fields for a service."""
+    missing = []
+    svc_type = svc.get("type", "")
+    name = svc.get("name", "") or svc.get("hotel_name", "")
+    if not name:
+        missing.append("Name")
+    date_val = svc.get("date", "") or svc.get("checkin_date", "")
+    if not date_val:
+        missing.append("Date")
+    if svc_type == "Accommodation":
+        if not svc.get("room_type"):
+            missing.append("Room")
+        if not svc.get("checkout_date"):
+            missing.append("Check-out")
+    elif svc_type == "Transfer":
+        if not svc.get("pickup_location") and not svc.get("dropoff_location"):
+            missing.append("Route")
+    elif svc_type in ("Flight", "Transport"):
+        if not svc.get("departure_location") and not svc.get("arrival_location"):
+            missing.append("Route")
+        if svc_type == "Flight":
+            if not svc.get("flight_number") and not svc.get("airline"):
+                missing.append("Flight info")
+    return missing
+
+
 def _render_combined_mode(services, pax, bnr, booking, client=None):
     """UI for combined travel document — all services on one page."""
     lang = st.radio("Language / Sprache", ["English", "Deutsch"],
@@ -2519,9 +2546,14 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     st.markdown("**Select services to include:**")
     selected = []
     for i, svc in enumerate(services):
+        missing = _service_missing_fields(svc)
         label = f"[{svc['type']}] {svc.get('name', '') or '(unnamed)'} — {_fmt_date(svc.get('date', ''))}"
+        if missing:
+            label += f" ⚠ Missing: {', '.join(missing)}"
         if st.checkbox(label, value=True, key=f"vcomb_{i}"):
             selected.append((i, svc))
+        if missing:
+            st.markdown(f'<span style="color:#e53935;font-size:12px">⚠ Service {i+1}: missing {", ".join(missing)}</span>', unsafe_allow_html=True)
 
     if not selected:
         st.warning("Select at least one service.")
@@ -2534,7 +2566,11 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     for idx, (orig_i, svc) in enumerate(selected):
         svc_type = svc.get("type", "")
         svc_name = svc.get("name", "") or svc.get("hotel_name", "") or "(unnamed)"
-        with st.expander(f"{idx+1}. [{svc_type}] {svc_name}", expanded=False):
+        svc_missing = _service_missing_fields(svc)
+        exp_label = f"{idx+1}. [{svc_type}] {svc_name}"
+        if svc_missing:
+            exp_label += f" ⚠ ({', '.join(svc_missing)})"
+        with st.expander(exp_label, expanded=bool(svc_missing)):
             ed = dict(svc)
             if svc_type == "Accommodation":
                 ed["hotel_name"] = st.text_input("Hotel name", value=svc.get("hotel_name", "") or svc.get("name", ""), key=f"vce_hn_{orig_i}")
@@ -2750,7 +2786,7 @@ def render_voucher_creation_flow(client):
     if "voucher_extra_bnrs" not in st.session_state:
         st.session_state["voucher_extra_bnrs"] = []
 
-    add_col1, add_col2, add_col3 = st.columns(3)
+    add_col1, add_col2 = st.columns(2)
     with add_col1:
         with st.expander("Add another booking number", expanded=False):
             _bnr_counter = st.session_state.get("_bnr_input_counter", 0)
@@ -2841,45 +2877,42 @@ def render_voucher_creation_flow(client):
                 st.session_state["voucher_services"] = services + [new_svc]
                 st.rerun()
 
-    with add_col3:
-        with st.expander("Scan flight document (DerTour)", expanded=False):
-            uploaded_pdf = st.file_uploader(
-                "Upload DerTour flight PDF",
-                type=["pdf"],
-                key="v_flight_doc_upload",
-                help="Booklet, Agenturrechnung, or Bestätigung PDF from DerTour",
-            )
-            if uploaded_pdf is not None:
-                if st.button("Parse & add flights", key="v_flight_doc_parse"):
-                    with st.spinner("Parsing flight document..."):
-                        try:
-                            pdf_bytes = uploaded_pdf.read()
-                            parsed = _parse_dertour_flight_pdf(pdf_bytes)
-                            if not parsed["flights"]:
-                                st.error("No flights found in document. Is this a DerTour flight PDF?")
-                            else:
-                                new_flights = _dertour_flights_to_services(parsed)
-                                st.session_state["voucher_services"] = services + new_flights
-                                # Set passengers if not already set
-                                if parsed["passengers"] and not st.session_state.get("voucher_pax", {}).get("adults"):
-                                    adults = sum(1 for p in parsed["passengers"] if p["title"] != "Kind")
-                                    children = sum(1 for p in parsed["passengers"] if p["title"] == "Kind")
-                                    st.session_state["voucher_pax"] = {
-                                        "adults": adults, "children": children, "infants": 0,
-                                        "contact": parsed["passengers"][0]["name"] if parsed["passengers"] else "",
-                                        "travelers": parsed["passengers"],
-                                    }
-                                # Set vorgangsnummer as booking ref if empty
-                                if parsed["vorgangsnummer"] and not st.session_state.get("voucher_booking_ref"):
-                                    st.session_state["voucher_booking_ref"] = parsed["vorgangsnummer"]
-                                st.success(
-                                    f"Found **{len(parsed['flights'])}** flight(s), "
-                                    f"**{len(parsed['passengers'])}** passenger(s)"
-                                    + (f", PNR: **{parsed['pnr']}**" if parsed["pnr"] else "")
-                                )
-                                st.rerun()
-                        except Exception as e:
-                            st.error(f"Failed to parse PDF: {e}")
+    with st.expander("✈ Scan flight document (DerTour PDF)", expanded=False):
+        uploaded_pdf = st.file_uploader(
+            "Upload DerTour flight PDF",
+            type=["pdf"],
+            key="v_flight_doc_upload",
+            help="Booklet, Agenturrechnung, or Bestätigung PDF from DerTour",
+        )
+        if uploaded_pdf is not None:
+            if st.button("Parse & add flights", key="v_flight_doc_parse"):
+                with st.spinner("Parsing flight document..."):
+                    try:
+                        pdf_bytes = uploaded_pdf.read()
+                        parsed = _parse_dertour_flight_pdf(pdf_bytes)
+                        if not parsed["flights"]:
+                            st.error("No flights found in document. Is this a DerTour flight PDF?")
+                        else:
+                            new_flights = _dertour_flights_to_services(parsed)
+                            st.session_state["voucher_services"] = services + new_flights
+                            if parsed["passengers"] and not st.session_state.get("voucher_pax", {}).get("adults"):
+                                adults = sum(1 for p in parsed["passengers"] if p["title"] != "Kind")
+                                children = sum(1 for p in parsed["passengers"] if p["title"] == "Kind")
+                                st.session_state["voucher_pax"] = {
+                                    "adults": adults, "children": children, "infants": 0,
+                                    "contact": parsed["passengers"][0]["name"] if parsed["passengers"] else "",
+                                    "travelers": parsed["passengers"],
+                                }
+                            if parsed["vorgangsnummer"] and not st.session_state.get("voucher_booking_ref"):
+                                st.session_state["voucher_booking_ref"] = parsed["vorgangsnummer"]
+                            st.success(
+                                f"Found **{len(parsed['flights'])}** flight(s), "
+                                f"**{len(parsed['passengers'])}** passenger(s)"
+                                + (f", PNR: **{parsed['pnr']}**" if parsed["pnr"] else "")
+                            )
+                            st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed to parse PDF: {e}")
 
     if st.session_state["voucher_extra_bnrs"]:
         st.info(f"Combined bookings: **{bnr}**")
@@ -2929,7 +2962,13 @@ def render_voucher_creation_flow(client):
 
     prefill = {}
     if services:
-        svc_opts = [f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}" for s in services]
+        svc_opts = []
+        for s in services:
+            lbl = f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}"
+            m = _service_missing_fields(s)
+            if m:
+                lbl += f" ⚠ ({', '.join(m)})"
+            svc_opts.append(lbl)
         pick = st.selectbox("Which service do you want to create a voucher for?",
                             svc_opts, key="voucher_pick_svc")
         # Clear field values when user switches service
