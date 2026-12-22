@@ -165,23 +165,29 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
     manual = booking.get("manualServices") or {}
     for svc in manual.get("transfer") or []:
+        start_date = svc.get("startDate") or ""
+        date_part = start_date[:10] if start_date else ""
+        dep_hour = (svc.get("departureHour") or "")[:5]
+        arr_hour = (svc.get("arrivalHour") or "")[:5]
         results.append({
             "type": "Transfer",
             "name": svc.get("name") or svc.get("description") or "",
-            "date": svc.get("date") or svc.get("serviceDate") or "",
+            "date": date_part or svc.get("date") or "",
             "pickup_location": svc.get("origin") or svc.get("pickupLocation") or "",
             "dropoff_location": svc.get("destination") or svc.get("dropoffLocation") or "",
-            "pickup_time": svc.get("pickupTime") or svc.get("time") or "",
-            "vehicle_type": svc.get("vehicleType") or "",
-            "supplier": svc.get("supplierName") or "",
+            "pickup_time": dep_hour or svc.get("pickupTime") or "",
+            "flight_time": arr_hour,
+            "vehicle_type": svc.get("vehicleType") or svc.get("transferType") or "",
+            "supplier": svc.get("providerName") or svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
             "remarks": str(svc.get("remarks") or ""),
             "flight_number": svc.get("flightNumber") or "",
             "airline": svc.get("airline") or "",
-            "flight_arrival_time": "",
+            "flight_arrival_time": arr_hour,
             "accommodation": "",
             "accommodation_address": "",
             "description": svc.get("description") or "",
+            "voucher_description": svc.get("voucherDescription") or "",
             "is_marketplace": False,
             "_raw": svc,
         })
@@ -242,6 +248,33 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "remarks": svc.get("remarks") or "",
                 "_raw": svc,
             })
+    manual = booking.get("manualServices") or {}
+    for svc in manual.get("transport") or []:
+        start_date = svc.get("startDate") or ""
+        date_part = start_date[:10] if start_date else ""
+        dep_hour = (svc.get("departureHour") or "")[:5]
+        arr_hour = (svc.get("arrivalHour") or "")[:5]
+        results.append({
+            "type": "Transport",
+            "name": svc.get("name") or svc.get("description") or "",
+            "description": svc.get("description") or "",
+            "date": date_part or svc.get("date") or "",
+            "departure_location": svc.get("origin") or "",
+            "arrival_location": svc.get("destination") or "",
+            "departure_time": dep_hour,
+            "arrival_time": arr_hour,
+            "flight_number": svc.get("flightNumber") or "",
+            "airline": svc.get("company") or svc.get("providerName") or "",
+            "baggage_allowance": "",
+            "baggage_type": "",
+            "cabin_class": "",
+            "option_name": "",
+            "supplier": svc.get("providerName") or svc.get("supplierName") or "",
+            "supplier_ref": svc.get("bookingReference") or svc.get("pnr") or "",
+            "remarks": svc.get("remarks") or "",
+            "voucher_description": svc.get("voucherDescription") or "",
+            "_raw": svc,
+        })
     return results
 
 
@@ -306,7 +339,80 @@ def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     all_svcs.extend(_extract_transfers(booking))
     all_svcs.extend(_extract_transports(booking))
     all_svcs.extend(_extract_tickets(booking))
+    all_svcs.extend(_extract_manual_hotel(booking))
+    all_svcs.extend(_extract_manual_other(booking))
     return all_svcs
+
+
+def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
+    results = []
+    manual = booking.get("manualServices") or {}
+    for svc in manual.get("hotel") or manual.get("accommodation") or []:
+        start_date = svc.get("startDate") or ""
+        end_date = svc.get("endDate") or ""
+        date_part = start_date[:10] if start_date else ""
+        end_part = end_date[:10] if end_date else ""
+        nights = 0
+        if date_part and end_part:
+            try:
+                from datetime import datetime as _dt
+                d1 = _dt.strptime(date_part, "%Y-%m-%d")
+                d2 = _dt.strptime(end_part, "%Y-%m-%d")
+                nights = (d2 - d1).days
+            except Exception:
+                pass
+        results.append({
+            "type": "Accommodation",
+            "name": svc.get("name") or svc.get("description") or svc.get("destination") or "",
+            "date": date_part,
+            "hotel_name": svc.get("destination") or svc.get("name") or svc.get("description") or "",
+            "meal_type": svc.get("mealPlan") or svc.get("mealType") or svc.get("board") or "",
+            "hotel_supplier_ref": svc.get("providerBookingReference") or "",
+            "accomm_booking_ref": svc.get("bookingReference") or "",
+            "checkin_date": date_part,
+            "checkout_date": end_part,
+            "num_nights": nights if nights > 0 else 1,
+            "supplier": svc.get("providerName") or svc.get("supplierName") or "",
+            "supplier_ref": svc.get("bookingReference") or "",
+            "remarks": svc.get("remarks") or "",
+            "description": svc.get("description") or "",
+            "voucher_description": svc.get("voucherDescription") or "",
+            "_raw": svc,
+        })
+    return results
+
+
+def _extract_manual_other(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Extract unknown manual service types as generic Excursion/Ticket."""
+    results = []
+    manual = booking.get("manualServices") or {}
+    known_keys = {"transfer", "transport", "ticket", "hotel", "accommodation"}
+    for key, svc_list in manual.items():
+        if key in known_keys or not isinstance(svc_list, list):
+            continue
+        for svc in svc_list:
+            start_date = svc.get("startDate") or ""
+            date_part = start_date[:10] if start_date else ""
+            svc_type_raw = svc.get("type") or key
+            results.append({
+                "type": "Excursion / Ticket",
+                "name": svc.get("name") or svc.get("description") or f"Manual {svc_type_raw}",
+                "date": date_part or svc.get("date") or "",
+                "description": svc.get("description") or "",
+                "meeting_point": "",
+                "start_time": (svc.get("departureHour") or "")[:5],
+                "duration": "",
+                "language": "",
+                "inclusions": "",
+                "exclusions": "",
+                "supplier": svc.get("providerName") or svc.get("supplierName") or "",
+                "supplier_ref": svc.get("bookingReference") or "",
+                "remarks": svc.get("remarks") or "",
+                "voucher_description": svc.get("voucherDescription") or "",
+                "_manual_type": svc_type_raw,
+                "_raw": svc,
+            })
+    return results
 
 
 def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
