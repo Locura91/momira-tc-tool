@@ -2737,6 +2737,8 @@ def _service_missing_fields(svc: Dict) -> List[str]:
     elif svc_type == "Transfer":
         if not svc.get("pickup_location") and not svc.get("dropoff_location"):
             missing.append("Route")
+        if not svc.get("pickup_time") and not svc.get("departure_time"):
+            missing.append("Pickup time")
     elif svc_type in ("Flight", "Transport"):
         if not svc.get("departure_location") and not svc.get("arrival_location"):
             missing.append("Route")
@@ -2855,7 +2857,9 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
                     ed["dropoff_location"] = st.text_input("To", value=svc.get("dropoff_location", ""), key=f"vce_to_{sid}")
                 c5, c6, c7 = st.columns(3)
                 with c5:
-                    ed["pickup_time"] = st.text_input("Pickup time", value=svc.get("pickup_time", ""), key=f"vce_pt_{sid}")
+                    ed["pickup_time"] = st.text_input("Pickup time (HH:MM)", value=svc.get("pickup_time", ""), key=f"vce_pt_{sid}", placeholder="z.B. 14:30")
+                    if not ed["pickup_time"]:
+                        st.error("⚠️ Abholzeit fehlt! Bitte im Format HH:MM eintragen (z.B. 06:30)")
                 with c6:
                     ed["flight_time"] = st.text_input("Flight time", value=svc.get("flight_time", ""), key=f"vce_ft_{sid}")
                 with c7:
