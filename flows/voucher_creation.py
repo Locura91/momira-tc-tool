@@ -1508,7 +1508,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
 
   <div class="v-footer">
     <div class="v-footer-text">Booking date: {_esc(booking_date)}{footer_internal}</div>
-    <div class="v-footer-brand">momira.travel</div>
+    <div class="v-footer-brand">Momira GmbH &middot; info@momira.de &middot; momira.travel</div>
   </div>
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
