@@ -483,12 +483,12 @@ def _esc(text: str) -> str:
 
 
 def _fmt_date(date_str: str) -> str:
-    """Format YYYY-MM-DD (or YYYY/MM/DD) as '12 Jan 2026'. Returns original string on failure."""
+    """Format YYYY-MM-DD (or YYYY/MM/DD) as '04.Jan.2027'. Returns original string on failure."""
     if not date_str:
         return date_str
     for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y"):
         try:
-            return datetime.strptime(date_str.strip(), fmt).strftime("%-d %b %Y")
+            return datetime.strptime(date_str.strip(), fmt).strftime("%d.%b.%Y")
         except ValueError:
             continue
     return date_str
@@ -1218,16 +1218,8 @@ def render_voucher_creation_flow(client):
         st.session_state.active_tool = None
         st.rerun()
 
-    # ── Step 1: Product type ──
-    st.subheader("Step 1 — Select product type")
-    svc_type = st.selectbox(
-        "What kind of voucher do you need?",
-        ["Transfer", "Flight", "Transport", "Excursion / Ticket", "Accommodation"],
-        key="voucher_svc_type",
-    )
-
-    # ── Step 2: Booking number (optional) ──
-    st.subheader("Step 2 — Booking number")
+    # ── Step 1: Booking number (optional) ──
+    st.subheader("Step 1 — Booking number")
     st.caption("Optional — leave empty for fully manual entry.")
     booking_ref = st.text_input(
         "Booking number (e.g. BNR-1041)",
@@ -1326,26 +1318,36 @@ def render_voucher_creation_flow(client):
                 elif val is not None and val != "" and val != 0:
                     st.markdown(f"**{key}**: `{val}`")
 
+    # ── Step 2: Select service / product type ──
+    st.subheader("Step 2 — Select service")
+
+    prefill = {}
+    if services:
+        svc_opts = [f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}" for s in services]
+        svc_opts.append("+ Manual entry (new voucher)")
+        pick = st.selectbox("Which service do you want to create a voucher for?",
+                            svc_opts, key="voucher_pick_svc")
+        if pick != "+ Manual entry (new voucher)":
+            idx = svc_opts.index(pick)
+            prefill = services[idx]
+            svc_type = prefill["type"]
+            if svc_type == "Transport" and prefill.get("cabin_class"):
+                svc_type = "Flight"
+        else:
+            svc_type = st.selectbox(
+                "Product type",
+                ["Transfer", "Flight", "Transport", "Excursion / Ticket", "Accommodation"],
+                key="voucher_svc_type_manual",
+            )
+    else:
+        svc_type = st.selectbox(
+            "What kind of voucher do you need?",
+            ["Transfer", "Flight", "Transport", "Excursion / Ticket", "Accommodation"],
+            key="voucher_svc_type",
+        )
+
     # ── Step 3: Editable fields (pre-filled from API) ──
     st.subheader("Step 3 — Voucher details")
-
-    # Pre-fill from found services of matching type
-    # Flight vouchers use Transport services from the booking
-    match_type = "Transport" if svc_type == "Flight" else "Accommodation" if svc_type == "Accommodation" else svc_type
-    matching = [s for s in services if s["type"] == match_type]
-    prefill = {}
-    if len(matching) == 1:
-        prefill = matching[0]
-        st.info(f"Pre-filled from: **{prefill.get('name', '')}**")
-    elif len(matching) > 1:
-        opts = ["(Manual entry)"] + [
-            f"{s.get('name', '') or '(unnamed)'} — {s.get('date', '')}" for s in matching
-        ]
-        pick = st.selectbox("Pre-fill from booking service", opts, key="voucher_pick_svc",
-                            index=1)
-        if pick != "(Manual entry)":
-            idx = opts.index(pick) - 1
-            prefill = matching[idx]
 
     # --- Common fields ---
     service_name = st.text_input("Service name", value=prefill.get("name", ""), key="voucher_svc_name")
