@@ -944,6 +944,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
         voucher_description=d.get("voucher_description", ""),
+        lang=d.get("lang", "de"),
     )
 
 
@@ -994,6 +995,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
         voucher_description=d.get("voucher_description", ""),
+        lang=d.get("lang", "de"),
     )
 
 
@@ -1130,6 +1132,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
         voucher_description=d.get("voucher_description", ""),
+        lang=d.get("lang", "de"),
     )
 
 
@@ -1182,6 +1185,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
         voucher_description=d.get("voucher_description", ""),
+        lang=d.get("lang", "de"),
     )
 
 
@@ -1675,7 +1679,7 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html,
                   is_marketplace=False, supplier_ref="", reseller_logo_uri="",
-                  voucher_description="") -> str:
+                  voucher_description="", lang="de") -> str:
     momira_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
     reseller_img = f'<img src="{reseller_logo_uri}" alt="Reseller">' if reseller_logo_uri else ""
 
@@ -1731,7 +1735,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
 
-{_generate_sicherungsschein_html(False, "de")}
+{_generate_sicherungsschein_html(False, lang)}
 
 </body>
 </html>"""
@@ -1796,6 +1800,7 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
         voucher_description=d.get("voucher_description", ""),
+        lang=d.get("lang", "de"),
     )
 
 
@@ -1913,12 +1918,18 @@ def render_voucher_creation_flow(client):
         st.session_state.active_tool = None
         st.rerun()
 
+    # ── Language toggle ──
+    lang_opts = ["Deutsch", "English"]
+    voucher_lang = st.radio("Voucher language", lang_opts, horizontal=True, key="voucher_lang_radio")
+    voucher_lang_code = "de" if voucher_lang == "Deutsch" else "en"
+
     # ── Step 1: Booking number (optional) ──
     st.subheader("Step 1 — Booking number")
     st.caption("Optional — leave empty for fully manual entry.")
     booking_ref = st.text_input(
         "Booking number (e.g. BNR-1041)",
         key="voucher_bnr",
+        value="BNR-",
         placeholder="BNR-1041",
     ).strip()
 
@@ -2470,6 +2481,7 @@ def render_voucher_creation_flow(client):
         "voucher_description": voucher_description,
         "passengers": edited_passengers,
         "passenger_names": passenger_names_list,
+        "lang": voucher_lang_code,
     }
     if svc_type == "Transfer":
         voucher_data.update({
