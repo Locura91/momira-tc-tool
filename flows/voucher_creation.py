@@ -2171,13 +2171,21 @@ def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en", boo
     else:
         html = _render_combined_ticket(svc, pos, L)
 
-    if booking_ref:
+    svc_bnr = svc.get("booking_ref", "") or booking_ref
+    svc_pnr = svc.get("pnr_code", "") or svc.get("booking_code", "")
+    if svc_bnr or svc_pnr:
         bnr_label = "Buchungsnummer" if lang == "de" else "Booking Ref"
-        bnr_html = f'<div style="font-size:10px;color:#666;margin-top:4px;text-align:right"><strong>{bnr_label}:</strong> {_esc(booking_ref)}</div>'
+        parts = []
+        if svc_bnr:
+            parts.append(f"<strong>{bnr_label}:</strong> {_esc(svc_bnr)}")
+        if svc_pnr and svc_pnr != svc_bnr:
+            pnr_label = "Buchungscode" if lang == "de" else "PNR"
+            parts.append(f"<strong>{pnr_label}:</strong> {_esc(svc_pnr)}")
+        ref_html = f'<div style="font-size:10px;color:#666;margin-top:4px;text-align:right">{" &middot; ".join(parts)}</div>'
         html = html.rstrip()
         close_div = html.rfind("</div>")
         if close_div >= 0:
-            html = html[:close_div] + bnr_html + html[close_div:]
+            html = html[:close_div] + ref_html + html[close_div:]
     return html
 
 
