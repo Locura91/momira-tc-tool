@@ -2930,8 +2930,9 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Re-enrich in case session_state serialization lost supplier info
     _enrich_supplier_info(gen_services, client)
 
-    # DEBUG: show enrichment results (temporary) — visible as warnings
+    # DEBUG: show enrichment results + raw API response (temporary)
     _debug_lines = []
+    _debug_api_responses: Dict[str, Dict] = {}
     for _ds in gen_services:
         _dsup = _ds.get("supplier", "")
         _dphone = _ds.get("supplier_emergency_phone", "")
@@ -2940,7 +2941,20 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
         _dsid = _resolve_supplier_id(_ds)
         _has_raw = bool(_ds.get("_raw"))
         _debug_lines.append(f"• {_ds.get('name', '?')[:35]} | sup={_dsup} | momira={_dis_m} | sid={_dsid} | raw={_has_raw} | phone={_dphone} | rem={_dremarks}")
+        if _dis_m and _dsid and _dsid not in _debug_api_responses:
+            try:
+                _api_resp = client.get_supplier(_dsid) if client else {"error": "no client"}
+                _debug_api_responses[_dsid] = _api_resp or {}
+            except Exception as _exc:
+                _debug_api_responses[_dsid] = {"error": str(_exc)}
     st.warning("🔍 DEBUG Enrichment:\n" + "\n".join(_debug_lines))
+    if _debug_api_responses:
+        with st.expander("🔍 Raw API responses for suppliers", expanded=True):
+            for _sid, _resp in _debug_api_responses.items():
+                st.write(f"**Supplier {_sid}:**")
+                if isinstance(_resp, dict):
+                    _show = {k: v for k, v in _resp.items() if k in ("emergencyNumber", "emergencyPhone", "phoneNumber", "mobile", "notes", "remarks", "legalName", "commercialName", "error", "message")}
+                    st.json(_show if _show else {"_info": "none of the expected fields found", "_all_keys": list(_resp.keys())[:30]})
 
     st.subheader(L["title"])
 
