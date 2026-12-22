@@ -401,6 +401,273 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     return results
 
 
+# ---------------------------------------------------------------------------
+# DerTour flight document PDF parser
+# ---------------------------------------------------------------------------
+def _parse_dertour_flight_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
+    """Parse a DerTour flight document PDF (Booklet, Agenturrechnung, or Bestätigung).
+    Returns dict with 'flights' (list of unique flight dicts), 'passengers' (list),
+    'vorgangsnummer' (str), 'ticket_numbers' (list), 'pnr' (str).
+    """
+    import pdfplumber
+    all_text = ""
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            t = page.extract_text() or ""
+            all_text += t + "\n"
+
+    # Clean (cid:NNN) noise from embedded fonts before parsing
+    all_text = re.sub(r'\(cid:\d+\)', '', all_text)
+    # Remove lines that are now empty or only whitespace after cleaning
+    all_text = re.sub(r'\n\s*\n', '\n', all_text)
+
+    result: Dict[str, Any] = {
+        "flights": [],
+        "passengers": [],
+        "vorgangsnummer": "",
+        "ticket_numbers": [],
+        "pnr": "",
+    }
+
+    # --- Vorgangsnummer ---
+    m = re.search(r'(?:Vorgangsnummer|Reiseunterlagen|Agenturrechnung|Best.tigung)\s*[:.]?\s*(\d{6,12})', all_text)
+    if m:
+        result["vorgangsnummer"] = m.group(1)
+
+    # --- Passengers (Herr/Frau/Kind Name DOB pattern) ---
+    # Matches both "Herr Name 05.11.1996" and "1 Herr Name 30/05.11.1996 1,741.52 EUR"
+    pax_pattern = re.compile(
+        r'^\s*\d*\s*(Herr|Frau|Kind)\s+'
+        r'([A-ZÄÖÜa-zäöüß][\w\s\-]+?)\s+'
+        r'(\d{1,2}/)?(\d{2}\.\d{2}\.\d{4})',
+        re.MULTILINE
+    )
+    seen_pax = set()
+    for pm in pax_pattern.finditer(all_text):
+        title = pm.group(1).strip()
+        name = pm.group(2).strip()
+        dob = pm.group(4).strip()  # Always DD.MM.YYYY
+        key = f"{title}_{name}"
+        if key not in seen_pax:
+            seen_pax.add(key)
+            result["passengers"].append({"title": title, "name": name, "dob": dob})
+
+    # --- Ticket numbers ---
+    ticket_matches = re.findall(r'Ticketnummer\(n\):\s*([\d,\s]+)', all_text)
+    all_tickets = set()
+    for tm in ticket_matches:
+        for t in re.findall(r'\d{10,}', tm):
+            all_tickets.add(t)
+    result["ticket_numbers"] = sorted(all_tickets)
+
+    # --- PNR / Booking code ---
+    pnr_match = re.search(r'(?:Flug-?/?Airline[- ]?Buchungscode|Buchungscode):\s*([A-Z0-9]{5,8})', all_text)
+    if pnr_match:
+        result["pnr"] = pnr_match.group(1)
+
+    # --- Parse flights (two formats) ---
+    flights_raw = []
+
+    # Format 1: Booklet style
+    # "DD.MM.YYYY Flug: 1x FROM - TO HH:MM-HH:MM (+1)"
+    booklet_pattern = re.compile(
+        r'(\d{2}\.\d{2}\.\d{4})\s+Flug:\s*\d+x\s+'
+        r'(.+?)\s*-\s*(.+?)\s+'
+        r'(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})\s*(\(\+\d+\))?',
+        re.MULTILINE
+    )
+    for bm in booklet_pattern.finditer(all_text):
+        pos = bm.end()
+        block = all_text[pos:pos+500]
+        flight_no = ""
+        airline = ""
+        operated_by = ""
+        pnr = ""
+        cabin = ""
+        baggage = ""
+        ticket = ""
+
+        fn_m = re.search(r'Flugnummer/Fluggesellschaft:\s*([A-Z0-9]{2,3}\d+)\s*/\s*(.+?)(?:\n|$)', block)
+        if fn_m:
+            flight_no = fn_m.group(1).strip()
+            airline = fn_m.group(2).strip()
+        op_m = re.search(r'durchgef.hrt von:\s*(.+?)(?:\n|$)', block)
+        if op_m:
+            operated_by = op_m.group(1).strip()
+        pnr_m = re.search(r'Buchungscode:\s*([A-Z0-9]{5,8})', block)
+        if pnr_m:
+            pnr = pnr_m.group(1)
+        cls_m = re.search(r'Buchungsklasse:\s*(\w+)', block)
+        if cls_m:
+            cabin = cls_m.group(1)
+        bag_m = re.search(r'Freigep.ck:\s*(?:.*?:\s*)?je\s+(.+?)(?:\n|$)', block)
+        if bag_m:
+            baggage = bag_m.group(1).strip()
+        tk_m = re.search(r'Ticketnummer\(n\):\s*([\d,\s]+)', block)
+        if tk_m:
+            ticket = tk_m.group(1).strip()
+
+        flights_raw.append({
+            "date": bm.group(1),
+            "from_city": bm.group(2).strip(),
+            "to_city": bm.group(3).strip(),
+            "departure_time": bm.group(4),
+            "arrival_time": bm.group(5),
+            "arrival_offset": (bm.group(6) or "").strip(),
+            "flight_number": flight_no,
+            "airline": airline,
+            "operated_by": operated_by,
+            "pnr": pnr,
+            "cabin_class": cabin,
+            "baggage": baggage,
+            "ticket_numbers": ticket,
+        })
+
+    # Format 2: AR/KB style
+    # "DD.MM.YYYY AAA BBB HH:MM HH:MM (+1)"
+    if not flights_raw:
+        ar_pattern = re.compile(
+            r'(\d{2}\.\d{2}\.\d{4})\s+([A-Z]{3})\s+([A-Z]{3})\s+'
+            r'(\d{2}:\d{2})\s+(\d{2}:\d{2})\s*(\(\+\d+\))?',
+            re.MULTILINE
+        )
+        for am in ar_pattern.finditer(all_text):
+            pos = am.end()
+            block = all_text[pos:pos+800]
+            flight_no = ""
+            airline = ""
+            operated_by = ""
+            cabin = ""
+            baggage = ""
+            pnr = ""
+            ticket = ""
+
+            # Flight number line: "OS8734 Economy Austrian" or with "Airlines" on next line
+            fn_m = re.search(r'\n\s*([A-Z]{2}\d{1,5})\s+(Economy|Business|First|Premium)\s+(.+?)(?:\n|$)', block)
+            if fn_m:
+                flight_no = fn_m.group(1).strip()
+                cabin = fn_m.group(2).strip()
+                airline = fn_m.group(3).strip()
+                # Airline name may continue on next line (e.g. "Austrian\nAirlines")
+                if airline.lower() in ("austrian", "bangkok", "turkish"):
+                    next_line = re.search(re.escape(airline) + r'\s*\n\s*(\w+)', block)
+                    if next_line:
+                        airline = airline + " " + next_line.group(1)
+            # "durchgeführt" or "Eurowings" after "durchgeführt"
+            op_m = re.search(r'durchgef.hrt\s*(?:von)?:?\s*(.+?)(?:\n|$)', block)
+            if not op_m:
+                # In AR format, operated_by sometimes just appears as the airline on the line
+                op_m = re.search(r'von\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)', block)
+            if op_m:
+                operated_by = op_m.group(1).strip()
+            bag_m = re.search(r'Freigep.ck:\s*(?:.*?:\s*)?je\s+(.+?)(?:\n|$)', block)
+            if bag_m:
+                baggage = bag_m.group(1).strip()
+            pnr_m = re.search(r'Buchungscode:\s*([A-Z0-9]{5,8})', block)
+            if pnr_m:
+                pnr = pnr_m.group(1)
+            tk_m = re.search(r'Ticketnummer\(n\):\s*([\d,\s]+)', block)
+            if tk_m:
+                ticket = tk_m.group(1).strip()
+
+            flights_raw.append({
+                "date": am.group(1),
+                "from_city": am.group(2).strip(),
+                "to_city": am.group(3).strip(),
+                "departure_time": am.group(4),
+                "arrival_time": am.group(5),
+                "arrival_offset": (am.group(6) or "").strip(),
+                "flight_number": flight_no,
+                "airline": airline,
+                "operated_by": operated_by,
+                "pnr": pnr,
+                "cabin_class": cabin,
+                "baggage": baggage,
+                "ticket_numbers": ticket,
+            })
+
+    # --- Deduplicate flights (same date + flight_number + departure_time) ---
+    # Prefer entries with more data (cabin_class, baggage filled)
+    best: Dict[str, Dict] = {}
+    for f in flights_raw:
+        key = f"{f['date']}_{f['flight_number']}_{f['departure_time']}"
+        existing = best.get(key)
+        if existing is None:
+            best[key] = f
+        else:
+            # Prefer the one with more filled fields
+            new_score = sum(1 for v in f.values() if v)
+            old_score = sum(1 for v in existing.values() if v)
+            if new_score > old_score:
+                best[key] = f
+
+    for f in best.values():
+        # Convert date from DD.MM.YYYY to YYYY-MM-DD
+        try:
+            d = datetime.strptime(f["date"], "%d.%m.%Y")
+            f["date_iso"] = d.strftime("%Y-%m-%d")
+        except Exception:
+            f["date_iso"] = f["date"]
+        result["flights"].append(f)
+
+    # Sort by date then departure time
+    result["flights"].sort(key=lambda x: (x.get("date_iso", ""), x.get("departure_time", "")))
+
+    return result
+
+
+def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Convert parsed DerTour flight data to Transport-type service dicts."""
+    services = []
+    pnr = parsed.get("pnr", "")
+    tickets = ", ".join(parsed.get("ticket_numbers", []))
+
+    for f in parsed.get("flights", []):
+        airline_code = ""
+        fn = f.get("flight_number", "")
+        if fn:
+            m = re.match(r'^([A-Z]{2})', fn)
+            if m:
+                airline_code = m.group(1)
+
+        airline_display = f.get("airline", "")
+        operated = f.get("operated_by", "")
+        name_parts = [f.get("from_city", ""), f.get("to_city", "")]
+        name = " → ".join(p for p in name_parts if p)
+        if fn:
+            name = f"{fn} {name}"
+
+        arrival_str = f.get("arrival_time", "")
+        if f.get("arrival_offset"):
+            arrival_str += f" {f['arrival_offset']}"
+
+        services.append({
+            "type": "Transport",
+            "name": name,
+            "description": "",
+            "date": f.get("date_iso", ""),
+            "departure_location": f.get("from_city", ""),
+            "arrival_location": f.get("to_city", ""),
+            "departure_time": f.get("departure_time", ""),
+            "arrival_time": arrival_str,
+            "flight_number": fn,
+            "airline": airline_display,
+            "airline_code": airline_code,
+            "operated_by": operated,
+            "baggage_allowance": re.sub(r'\s*(online|einchecken|reservieren|Hier).*$', '', f.get("baggage", ""), flags=re.IGNORECASE).strip(),
+            "baggage_type": "",
+            "cabin_class": f.get("cabin_class", ""),
+            "option_name": "",
+            "supplier": "DerTour",
+            "supplier_ref": pnr,
+            "remarks": f"PNR: {pnr}" + (f" | Tickets: {tickets}" if tickets else ""),
+            "supplier_id": "",
+            "_raw": {},
+            "_from_flight_doc": True,
+        })
+    return services
+
+
 def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     all_svcs = []
     all_svcs.extend(_extract_transfers(booking))
@@ -2484,7 +2751,7 @@ def render_voucher_creation_flow(client):
     if "voucher_extra_bnrs" not in st.session_state:
         st.session_state["voucher_extra_bnrs"] = []
 
-    add_col1, add_col2 = st.columns(2)
+    add_col1, add_col2, add_col3 = st.columns(3)
     with add_col1:
         with st.expander("Add another booking number", expanded=False):
             _bnr_counter = st.session_state.get("_bnr_input_counter", 0)
@@ -2574,6 +2841,46 @@ def render_voucher_creation_flow(client):
                     })
                 st.session_state["voucher_services"] = services + [new_svc]
                 st.rerun()
+
+    with add_col3:
+        with st.expander("Scan flight document (DerTour)", expanded=False):
+            uploaded_pdf = st.file_uploader(
+                "Upload DerTour flight PDF",
+                type=["pdf"],
+                key="v_flight_doc_upload",
+                help="Booklet, Agenturrechnung, or Bestätigung PDF from DerTour",
+            )
+            if uploaded_pdf is not None:
+                if st.button("Parse & add flights", key="v_flight_doc_parse"):
+                    with st.spinner("Parsing flight document..."):
+                        try:
+                            pdf_bytes = uploaded_pdf.read()
+                            parsed = _parse_dertour_flight_pdf(pdf_bytes)
+                            if not parsed["flights"]:
+                                st.error("No flights found in document. Is this a DerTour flight PDF?")
+                            else:
+                                new_flights = _dertour_flights_to_services(parsed)
+                                st.session_state["voucher_services"] = services + new_flights
+                                # Set passengers if not already set
+                                if parsed["passengers"] and not st.session_state.get("voucher_pax", {}).get("adults"):
+                                    adults = sum(1 for p in parsed["passengers"] if p["title"] != "Kind")
+                                    children = sum(1 for p in parsed["passengers"] if p["title"] == "Kind")
+                                    st.session_state["voucher_pax"] = {
+                                        "adults": adults, "children": children, "infants": 0,
+                                        "contact": parsed["passengers"][0]["name"] if parsed["passengers"] else "",
+                                        "travelers": parsed["passengers"],
+                                    }
+                                # Set vorgangsnummer as booking ref if empty
+                                if parsed["vorgangsnummer"] and not st.session_state.get("voucher_booking_ref"):
+                                    st.session_state["voucher_booking_ref"] = parsed["vorgangsnummer"]
+                                st.success(
+                                    f"Found **{len(parsed['flights'])}** flight(s), "
+                                    f"**{len(parsed['passengers'])}** passenger(s)"
+                                    + (f", PNR: **{parsed['pnr']}**" if parsed["pnr"] else "")
+                                )
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"Failed to parse PDF: {e}")
 
     if st.session_state["voucher_extra_bnrs"]:
         st.info(f"Combined bookings: **{bnr}**")
