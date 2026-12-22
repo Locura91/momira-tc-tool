@@ -3034,12 +3034,14 @@ def render_voucher_creation_flow(client):
         with st.spinner(f"Fetching {booking_ref}..."):
             try:
                 booking_client = _get_booking_client()
-                result = booking_client.get_booking("momiratravel", booking_ref)
+                _api_lang = "DE" if voucher_lang_code == "de" else "EN"
+                result = booking_client.get_booking("momiratravel", booking_ref, lang=_api_lang)
                 if isinstance(result, dict) and "error" in result:
                     st.error(f"Could not fetch booking: {result.get('message', result)}")
                     return
                 st.session_state["voucher_booking"] = result
                 st.session_state["voucher_booking_ref"] = booking_ref
+                st.session_state["voucher_fetch_lang"] = voucher_lang_code
                 services = _extract_all_services(result)
                 for svc in services:
                     svc["booking_ref"] = booking_ref
@@ -3078,6 +3080,29 @@ def render_voucher_creation_flow(client):
     if "voucher_extra_bnrs" not in st.session_state:
         st.session_state["voucher_extra_bnrs"] = []
 
+    # Re-fetch if language changed after initial fetch
+    _prev_lang = st.session_state.get("voucher_fetch_lang", "")
+    _cur_bnr = st.session_state.get("voucher_booking_ref", "")
+    if _prev_lang and _prev_lang != voucher_lang_code and _cur_bnr:
+        with st.spinner(f"Re-fetching {_cur_bnr} in {'Deutsch' if voucher_lang_code == 'de' else 'English'}..."):
+            try:
+                _rc = _get_booking_client()
+                _api_lang_r = "DE" if voucher_lang_code == "de" else "EN"
+                _rr = _rc.get_booking("momiratravel", _cur_bnr, lang=_api_lang_r)
+                if isinstance(_rr, dict) and "error" not in _rr:
+                    st.session_state["voucher_booking"] = _rr
+                    _new_svcs = _extract_all_services(_rr)
+                    for s in _new_svcs:
+                        s["booking_ref"] = _cur_bnr
+                    # Keep manually added services
+                    _manual = [s for s in st.session_state.get("voucher_services", []) if s.get("_manual")]
+                    st.session_state["voucher_services"] = _new_svcs + _manual
+                    st.session_state["voucher_fetch_lang"] = voucher_lang_code
+                    _enrich_supplier_info(_new_svcs, _rc)
+                    st.rerun()
+            except Exception:
+                pass
+
     booking = st.session_state.get("voucher_booking")
     services = st.session_state.get("voucher_services") or []
     pax = st.session_state.get("voucher_pax") or {}
@@ -3097,7 +3122,8 @@ def render_voucher_creation_flow(client):
                     with st.spinner(f"Fetching {extra_bnr}..."):
                         try:
                             booking_client = _get_booking_client()
-                            extra_result = booking_client.get_booking("momiratravel", extra_bnr)
+                            _api_lang2 = "DE" if voucher_lang_code == "de" else "EN"
+                            extra_result = booking_client.get_booking("momiratravel", extra_bnr, lang=_api_lang2)
                             if isinstance(extra_result, dict) and "error" in extra_result:
                                 st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
                             else:

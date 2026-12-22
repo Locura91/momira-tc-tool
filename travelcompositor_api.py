@@ -605,13 +605,15 @@ class TravelCompositorAPI(TravelCompositorHTTPBase):
     # ---- Bookings (2026-11-01, Flight Change Monitor v1 — manual BNR lookup test
     # phase, see flight_extractor.py / flows/flight_monitor.py). Read-only, confirmed
     # against the live TC Swagger's Booking tag. ----------------------------------
-    def get_booking(self, micrositeId: str, booking_reference: str) -> Dict[str, Any]:
-        """Executes GET /booking/getBookings/{micrositeId}/{bookingReference} — the full booking
+    def get_booking(self, micrositeId: str, booking_reference: str, lang: str = "") -> Dict[str, Any]:
+        """Executes GET /booking/getBookings/{micrositeId}/{bookingReference}?lang= — the full booking
         object for ONE booking reference (e.g. "BNR-1021"), including its transport segments,
-        manual services, and passenger distribution. This is the v1 test-phase entrypoint - a
-        human pastes in a known BNR and the tool fetches + extracts its flights."""
+        manual services, and passenger distribution. lang: DE, EN, ES, FR etc. for localized descriptions."""
         url = f"{self.api_base_url}/booking/getBookings/{micrositeId}/{booking_reference}"
-        res = self._request("GET", url)
+        params = {}
+        if lang:
+            params["lang"] = lang.upper()
+        res = self._request("GET", url, params=params if params else None)
         return self._handle_response(res)
 
     def get_bookings_departing_between(self, micrositeId: str, creation_from: str, creation_to: str,
