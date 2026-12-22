@@ -2601,8 +2601,7 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     remarks = st.text_area("General remarks", value="", key="vcomb_remarks", height=80)
 
     # Enrich services with contract supplier details (legal name, emergency phone, remarks)
-    svc_list_for_enrich = [s for _, s in selected]
-    _enrich_supplier_info(svc_list_for_enrich, client)
+    _enrich_supplier_info(selected, client)
 
     # Generate
     st.divider()
