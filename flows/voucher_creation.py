@@ -2078,7 +2078,6 @@ def render_voucher_creation_flow(client):
     prefill = {}
     if services:
         svc_opts = [f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}" for s in services]
-        svc_opts.append("+ Manual entry (new voucher)")
         pick = st.selectbox("Which service do you want to create a voucher for?",
                             svc_opts, key="voucher_pick_svc")
         # Clear field values when user switches service
@@ -2091,18 +2090,11 @@ def render_voucher_creation_flow(client):
             st.rerun()
         st.session_state["_voucher_prev_pick"] = pick
 
-        if pick != "+ Manual entry (new voucher)":
-            idx = svc_opts.index(pick)
-            prefill = services[idx]
-            svc_type = prefill["type"]
-            if svc_type == "Transport" and prefill.get("cabin_class"):
-                svc_type = "Flight"
-        else:
-            svc_type = st.selectbox(
-                "Product type",
-                ["Transfer", "Flight", "Transport", "Excursion / Ticket", "Accommodation"],
-                key="voucher_svc_type_manual",
-            )
+        idx = svc_opts.index(pick)
+        prefill = services[idx]
+        svc_type = prefill["type"]
+        if svc_type == "Transport" and prefill.get("cabin_class"):
+            svc_type = "Flight"
     else:
         svc_type = st.selectbox(
             "What kind of voucher do you need?",
