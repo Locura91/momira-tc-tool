@@ -2503,8 +2503,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{" &middot; ".join(_addr_parts)}</div>' if _addr_parts else ""
     _links_parts = []
     if h_maps and not h_addr:
-        _fallback_lbl = svc.get("name", "") or svc.get("destination", "") or "Google Maps"
-        _links_parts.append(f'<a href="{_esc(h_maps)}" target="_blank" style="color:#1a73e8;text-decoration:none">📍 {_esc(_fallback_lbl)}</a>')
+        _links_parts.append(f'<a href="{_esc(h_maps)}" target="_blank" style="color:#1a73e8;text-decoration:none">📍 Google Maps</a>')
     if h_website:
         _web_lbl = "Hotel Website" if lang != "de" else "Hotel-Webseite"
         _w = h_website if h_website.startswith("http") else f"https://{h_website}"
