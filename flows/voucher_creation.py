@@ -2696,11 +2696,13 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
             if pos > 0 and st.button("▲", key=f"vcomb_up_{sid}"):
                 order[pos], order[pos - 1] = order[pos - 1], order[pos]
                 st.session_state.vcomb_order = order
+                st.session_state.pop("vcomb_generated", None)
                 st.rerun()
         with cols[2]:
             if pos < len(order) - 1 and st.button("▼", key=f"vcomb_dn_{sid}"):
                 order[pos], order[pos + 1] = order[pos + 1], order[pos]
                 st.session_state.vcomb_order = order
+                st.session_state.pop("vcomb_generated", None)
                 st.rerun()
         if checked:
             selected.append((sid, svc))
@@ -2791,22 +2793,46 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Enrich services with contract supplier details (legal name, emergency phone, remarks)
     _enrich_supplier_info(selected, client)
 
-    # Generate
+    # Generate on button click
     st.divider()
     L = _LABELS.get(lang_code, _LABELS["en"])
+
+    gen_label = "Reisedokument generieren" if lang_code == "de" else "Generate travel document"
+    if st.button(gen_label, type="primary", key="vcomb_generate"):
+        st.session_state["vcomb_generated"] = True
+        st.session_state["vcomb_generated_services"] = selected
+        st.session_state["vcomb_generated_params"] = {
+            "booking_ref": bnr,
+            "booking_date": _fmt_date(pax.get("booking_date", "")),
+            "pax_info": pax,
+            "lang": lang_code,
+            "emergency_phone": emergency_phone,
+            "remarks": remarks,
+            "reseller": reseller,
+            "include_reseller_logo": include_reseller_logo,
+            "is_marketplace": is_marketplace,
+        }
+        st.rerun()
+
+    if not st.session_state.get("vcomb_generated"):
+        return
+
+    gen_services = st.session_state.get("vcomb_generated_services", selected)
+    gen_params = st.session_state.get("vcomb_generated_params", {})
+
     st.subheader(L["title"])
 
     html = _generate_combined_document(
-        services_data=selected,
-        booking_ref=bnr,
-        booking_date=_fmt_date(pax.get("booking_date", "")),
-        pax_info=pax,
-        lang=lang_code,
-        emergency_phone=emergency_phone,
-        remarks=remarks,
-        reseller=reseller,
-        include_reseller_logo=include_reseller_logo,
-        is_marketplace=is_marketplace,
+        services_data=gen_services,
+        booking_ref=gen_params.get("booking_ref", bnr),
+        booking_date=gen_params.get("booking_date", ""),
+        pax_info=gen_params.get("pax_info", pax),
+        lang=gen_params.get("lang", lang_code),
+        emergency_phone=gen_params.get("emergency_phone", ""),
+        remarks=gen_params.get("remarks", ""),
+        reseller=gen_params.get("reseller", ""),
+        include_reseller_logo=gen_params.get("include_reseller_logo", False),
+        is_marketplace=gen_params.get("is_marketplace", False),
     )
     st.components.v1.html(html, height=2000, scrolling=True)
 
