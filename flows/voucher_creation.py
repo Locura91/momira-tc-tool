@@ -2079,8 +2079,6 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
         else:
             order = 5
         return (d, order, time_str)
-    services_data = sorted(services_data, key=_svc_sort_key)
-
     svc_blocks = []
     for idx, svc in enumerate(services_data, 1):
         svc_html = _render_combined_service(svc, idx, L, lang, booking_ref=booking_ref)
@@ -2647,9 +2645,8 @@ def _service_missing_fields(svc: Dict) -> List[str]:
 
 def _render_combined_mode(services, pax, bnr, booking, client=None):
     """UI for combined travel document — all services on one page."""
-    lang = st.radio("Language / Sprache", ["English", "Deutsch"],
-                    key="voucher_combined_lang", horizontal=True)
-    lang_code = "de" if lang == "Deutsch" else "en"
+    _vlang = st.session_state.get("voucher_lang_radio", "Deutsch")
+    lang_code = "de" if _vlang == "Deutsch" else "en"
 
     # Sort services chronologically before display
     def _initial_sort_key(s):
