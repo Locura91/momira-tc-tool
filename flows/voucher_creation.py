@@ -504,6 +504,15 @@ def _esc(text: str) -> str:
     return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def _fmt_bnr_html(ref: str) -> str:
+    parts = [p.strip() for p in ref.replace(";", ",").split(",") if p.strip()]
+    if len(parts) <= 1:
+        return _esc(ref)
+    primary = _esc(parts[0])
+    extras = ", ".join(_esc(p) for p in parts[1:])
+    return f'{primary} <span style="font-size:12px;font-weight:400;color:#666">({extras})</span>'
+
+
 def _strip_html(html: str) -> str:
     """Strip HTML tags and decode common entities to plain text."""
     import re
@@ -1084,6 +1093,7 @@ _LABELS = {
     "en": {
         "title": "Travel Documents",
         "booking_ref": "Booking Reference",
+        "booking_ref_hint": "Please quote in all correspondence",
         "booking_date": "Booking Date",
         "travelers": "Travelers",
         "pos": "Pos.",
@@ -1126,6 +1136,7 @@ _LABELS = {
     "de": {
         "title": "Reiseunterlagen",
         "booking_ref": "Buchungsnummer",
+        "booking_ref_hint": "Bitte bei Zahlung und Schriftverkehr angeben",
         "booking_date": "Buchungsdatum",
         "travelers": "Reisende",
         "pos": "Pos.",
@@ -1263,8 +1274,9 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
   <div class="header">
     <div>{momira_img}{reseller_img}</div>
     <div class="header-right">
-      <div class="ref">{_esc(booking_ref)}</div>
+      <div class="ref">{_fmt_bnr_html(booking_ref)}</div>
       <div class="label">{L["booking_ref"]}</div>
+      <div style="font-size:9px;color:#666;margin-top:1px">{L["booking_ref_hint"]}</div>
       {f'<div style="font-size:10px;margin-top:2px">{L["booking_date"]}: {_esc(booking_date)}</div>' if booking_date else ''}
     </div>
   </div>
@@ -1510,12 +1522,16 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
     reseller_img = f'<img src="{reseller_logo_uri}" alt="Reseller">' if reseller_logo_uri else ""
 
     if is_marketplace and supplier_ref:
-        header_ref_label = "Booking Reference"
+        header_ref_label = "Buchungsnummer"
         header_ref_value = supplier_ref
+        header_ref_html = _fmt_bnr_html(supplier_ref)
+        header_ref_subtitle = "Bitte bei Zahlung und Schriftverkehr angeben"
         footer_internal = f'<div style="font-size:10px;color:#999;margin-top:2px">Booking: {_esc(booking_ref)}</div>'
     else:
-        header_ref_label = "Booking Reference"
+        header_ref_label = "Buchungsnummer"
         header_ref_value = booking_ref
+        header_ref_html = _fmt_bnr_html(booking_ref)
+        header_ref_subtitle = "Bitte bei Zahlung und Schriftverkehr angeben"
         footer_internal = ""
 
     return f"""<!DOCTYPE html>
@@ -1531,8 +1547,9 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   <div class="v-header">
     <div class="v-header-logos">{momira_img}{reseller_img}</div>
     <div class="v-header-right">
+      <div class="value" style="font-size:18px;font-weight:700">{header_ref_html}</div>
       <div class="label">{header_ref_label}</div>
-      <div class="value">{_esc(header_ref_value)}</div>
+      <div style="font-size:9px;color:#666;margin-top:2px">{header_ref_subtitle}</div>
     </div>
   </div>
 
