@@ -2634,6 +2634,25 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
                     key="voucher_combined_lang", horizontal=True)
     lang_code = "de" if lang == "Deutsch" else "en"
 
+    # Sort services chronologically before display
+    def _initial_sort_key(s):
+        d = s.get("date", "") or s.get("checkin_date", "") or ""
+        stype = s.get("type", "")
+        time_str = s.get("departure_time", "") or s.get("pickup_time", "") or ""
+        if stype == "Transfer":
+            ttype = (s.get("transfer_type", "") or "").upper()
+            order = 1 if ttype == "IN" else (8 if ttype == "OUT" else 5)
+        elif stype == "Accommodation":
+            d = s.get("checkin_date", "") or d
+            order = 3
+        elif stype in ("Flight", "Transport"):
+            order = 2
+        else:
+            order = 5
+        return (d, order, time_str)
+    sorted_indices = sorted(range(len(services)), key=lambda i: _initial_sort_key(services[i]))
+    services = [services[i] for i in sorted_indices]
+
     # Reorderable service list
     if "vcomb_order" not in st.session_state or len(st.session_state.vcomb_order) != len(services):
         st.session_state.vcomb_order = list(range(len(services)))
