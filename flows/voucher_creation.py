@@ -3135,14 +3135,52 @@ def render_voucher_creation_flow(client):
                 if manual_date and _m_end_date and _m_end_date > manual_date:
                     _m_nights = (_m_end_date - manual_date).days
 
-            # Extra fields for Transfer
+            # Extra fields per type
+            _m_pickup = ""
+            _m_transfer_type = ""
+            _m_pickup_addr = ""
+            _m_dropoff_addr = ""
+            _m_maps_link = ""
+            _m_start_time = ""
+            _m_from = ""
+            _m_to = ""
+            _m_arrival_time = ""
+            _m_meeting = ""
+            _m_adults = ""
+            _m_children = ""
             _m_airline = ""
             _m_flight = ""
-            _m_pickup = ""
+            _m_baggage = ""
+            _m_operated = ""
+
             if manual_type == "Transfer":
-                _m_airline = st.text_input("Airline", key="v_manual_add_airline", placeholder="e.g. PG")
-                _m_flight = st.text_input("Flight number", key="v_manual_add_flight")
+                _m_transfer_type = st.selectbox("Transfer type", ["Private", "Shared", "Shuttle"], key="v_manual_add_ttype")
                 _m_pickup = st.text_input("Pickup time", key="v_manual_add_pickup", placeholder="e.g. 14:50")
+                _m_pickup_addr = st.text_input("Pickup address", key="v_manual_add_pickup_addr", placeholder="e.g. Hotel Lobby")
+                _m_dropoff_addr = st.text_input("Drop-off address", key="v_manual_add_dropoff_addr", placeholder="e.g. Suvarnabhumi Airport")
+                _m_maps_link = st.text_input("Google Maps link (pickup)", key="v_manual_add_transfer_maps", placeholder="Paste Google Maps URL")
+
+            elif manual_type == "Transport":
+                _m_from = st.text_input("From", key="v_manual_add_from", placeholder="e.g. Bangkok")
+                _m_to = st.text_input("To", key="v_manual_add_to", placeholder="e.g. Chiang Mai")
+                _m_start_time = st.text_input("Departure time", key="v_manual_add_dep_time", placeholder="e.g. 08:30")
+                _m_arrival_time = st.text_input("Arrival time", key="v_manual_add_arr_time", placeholder="e.g. 17:45")
+
+            elif manual_type == "Flight":
+                _m_airline = st.text_input("Airline", key="v_manual_add_airline", placeholder="e.g. PG")
+                _m_flight = st.text_input("Flight number", key="v_manual_add_flight", placeholder="e.g. PG217")
+                _m_from = st.text_input("From (airport)", key="v_manual_add_fl_from", placeholder="e.g. BKK")
+                _m_to = st.text_input("To (airport)", key="v_manual_add_fl_to", placeholder="e.g. USM")
+                _m_start_time = st.text_input("Departure time", key="v_manual_add_fl_dep", placeholder="e.g. 08:30")
+                _m_arrival_time = st.text_input("Arrival time", key="v_manual_add_fl_arr", placeholder="e.g. 09:45")
+                _m_baggage = st.text_input("Baggage allowance", key="v_manual_add_baggage", placeholder="e.g. 20kg")
+                _m_operated = st.text_input("Operated by", key="v_manual_add_operated", placeholder="e.g. Bangkok Airways")
+
+            elif manual_type == "Excursion / Ticket":
+                _m_start_time = st.text_input("Start time", key="v_manual_add_start_time", placeholder="e.g. 09:00")
+                _m_meeting = st.text_input("Meeting point", key="v_manual_add_meeting", placeholder="e.g. Hotel Lobby")
+                _m_adults = st.text_input("Adults", key="v_manual_add_adults", placeholder="e.g. 2")
+                _m_children = st.text_input("Children", key="v_manual_add_children", placeholder="e.g. 0")
 
             _m_additional = st.text_area("Additional information", key="v_manual_add_info",
                                           placeholder="Any extra details for this service", height=80)
@@ -3173,9 +3211,36 @@ def render_voucher_creation_flow(client):
                     })
                 elif manual_type == "Transfer":
                     new_svc.update({
+                        "vehicle_type": _m_transfer_type,
+                        "departure_time": _m_pickup,
+                        "pickup_address": _m_pickup_addr,
+                        "dropoff_address": _m_dropoff_addr,
+                        "hotel_maps_url": _m_maps_link,
+                    })
+                elif manual_type == "Transport":
+                    new_svc.update({
+                        "departure_city": _m_from,
+                        "arrival_city": _m_to,
+                        "departure_time": _m_start_time,
+                        "arrival_time": _m_arrival_time,
+                    })
+                elif manual_type == "Flight":
+                    new_svc.update({
                         "airline": _m_airline,
                         "flight_number": _m_flight,
-                        "departure_time": _m_pickup,
+                        "departure_city": _m_from,
+                        "arrival_city": _m_to,
+                        "departure_time": _m_start_time,
+                        "arrival_time": _m_arrival_time,
+                        "baggage_allowance": _m_baggage,
+                        "operated_by": _m_operated,
+                    })
+                elif manual_type == "Excursion / Ticket":
+                    new_svc.update({
+                        "start_time": _m_start_time,
+                        "meeting_point": _m_meeting,
+                        "ticket_adults": _m_adults,
+                        "ticket_children": _m_children,
                     })
                 # Enrich with supplier contract info
                 if _m_supplier and _m_supplier in _PROVIDER_TO_SUPPLIER_ID:
