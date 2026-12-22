@@ -2231,8 +2231,18 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     _carrier_code = svc.get("airline", "")
     if not _carrier_code and legs:
         _carrier_code = str(legs[0].get("carrier", ""))
+    # Prefer airline code from flight number (more reliable than TC API carrier field)
+    _fn_for_carrier = svc.get("flight_number", "") or (legs[0].get("flight_no", "") if legs else "")
+    if _fn_for_carrier:
+        _m_fc = re.match(r'^([A-Z]{2})', str(_fn_for_carrier).strip().upper())
+        if _m_fc and _m_fc.group(1) in _AIRLINE_CODES:
+            _carrier_code = _m_fc.group(1)
     lang_code = L.get("_lang", "en")
     checkin_html = _airline_checkin_html(_carrier_code, lang_code)
+    checkin_reminder = ""
+    if checkin_html:
+        _reminder_text = "Bitte vergessen Sie nicht den Online Check-in vor Ihrem Flug." if lang_code == "de" else "Please do not forget to complete your online check-in before your flight."
+        checkin_reminder = f'<div style="font-size:10px;color:#555;font-style:italic;margin-top:2px">{_reminder_text}</div>'
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -2250,6 +2260,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
       <tbody>{rows}</tbody>
     </table>
     {checkin_html}
+    {checkin_reminder}
     {pnr_html}
     {tickets_html}
     {_render_supplier_contract_info(svc)}
@@ -2607,17 +2618,36 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
                     key="voucher_combined_lang", horizontal=True)
     lang_code = "de" if lang == "Deutsch" else "en"
 
-    st.markdown("**Select services to include:**")
+    # Reorderable service list
+    if "vcomb_order" not in st.session_state or len(st.session_state.vcomb_order) != len(services):
+        st.session_state.vcomb_order = list(range(len(services)))
+    order = st.session_state.vcomb_order
+
+    st.markdown("**Select services to include:** *(use ▲ ▼ to reorder)*")
     selected = []
-    for i, svc in enumerate(services):
+    for pos, orig_i in enumerate(order):
+        svc = services[orig_i]
         missing = _service_missing_fields(svc)
+        cols = st.columns([0.6, 0.05, 0.05, 0.3])
         label = f"[{svc['type']}] {svc.get('name', '') or '(unnamed)'} — {_fmt_date(svc.get('date', ''))}"
         if missing:
-            label += f" ⚠ Missing: {', '.join(missing)}"
-        if st.checkbox(label, value=True, key=f"vcomb_{i}"):
-            selected.append((i, svc))
+            label += f" ⚠"
+        with cols[0]:
+            checked = st.checkbox(label, value=True, key=f"vcomb_{orig_i}")
+        with cols[1]:
+            if pos > 0 and st.button("▲", key=f"vcomb_up_{orig_i}"):
+                order[pos], order[pos - 1] = order[pos - 1], order[pos]
+                st.session_state.vcomb_order = order
+                st.rerun()
+        with cols[2]:
+            if pos < len(order) - 1 and st.button("▼", key=f"vcomb_dn_{orig_i}"):
+                order[pos], order[pos + 1] = order[pos + 1], order[pos]
+                st.session_state.vcomb_order = order
+                st.rerun()
+        if checked:
+            selected.append((orig_i, svc))
         if missing:
-            st.markdown(f'<span style="color:#e53935;font-size:12px">⚠ Service {i+1}: missing {", ".join(missing)}</span>', unsafe_allow_html=True)
+            st.markdown(f'<span style="color:#e53935;font-size:12px">⚠ Service {pos+1}: missing {", ".join(missing)}</span>', unsafe_allow_html=True)
 
     if not selected:
         st.warning("Select at least one service.")
