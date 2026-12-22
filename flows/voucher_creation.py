@@ -656,7 +656,7 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             arrival_str += f" {f['arrival_offset']}"
 
         services.append({
-            "type": "Transport",
+            "type": "Flight",
             "name": name,
             "description": "",
             "date": f.get("date_iso", ""),
