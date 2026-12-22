@@ -139,7 +139,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         else:
             hub = from_place.get("name", "") or to_place.get("name", "")
         _t_prov = svc.get("providerDescription") or svc.get("operatorProvider") or ""
-        _t_is_contract = "contract" in _t_prov.lower()
+        _t_is_supplier = _is_momira_supplier(svc)
         results.append({
             "type": "Transfer",
             "name": svc.get("name") or "",
@@ -157,7 +157,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "accommodation": accomm,
             "hub": hub,
             "direction": direction,
-            "provider": "" if _t_is_contract else _t_prov,
+            "provider": "" if _t_is_supplier else _t_prov,
             "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "description": _t_prov,
             "transfer_type": transfer_type,
@@ -288,7 +288,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 or booking.get("ticketServices") or booking.get("ticket") or [])
     for svc in raw_list:
         _tk_prov = svc.get("providerDescription") or svc.get("operatorProvider") or ""
-        _tk_is_contract = "contract" in _tk_prov.lower()
+        _tk_is_supplier = _is_momira_supplier(svc)
         results.append({
             "type": "Excursion / Ticket",
             "name": svc.get("name") or svc.get("ticketName") or "",
@@ -302,7 +302,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "exclusions": svc.get("exclusions") or svc.get("excluded") or "",
             "supplier": svc.get("supplierName") or svc.get("supplier") or "",
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
-            "provider": "" if _tk_is_contract else _tk_prov,
+            "provider": "" if _tk_is_supplier else _tk_prov,
             "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or svc.get("notes") or ""),
             "_raw": svc,
@@ -361,7 +361,7 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         rooms = svc.get("room") or []
         room_desc = ", ".join(r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType") or "" for r in rooms if r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType"))
         _prov = svc.get("operatorProvider") or svc.get("providerDescription") or ""
-        _is_contract = "contract" in _prov.lower()
+        _is_contract = _is_momira_supplier(svc)
         _hdata = svc.get("hotelData") or {}
         _h_addr = _hdata.get("address") or ""
         _h_phone = _hdata.get("phoneNumber") or ""
@@ -423,9 +423,9 @@ def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 pass
         results.append({
             "type": "Accommodation",
-            "name": svc.get("name") or svc.get("description") or svc.get("destination") or "",
+            "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or svc.get("destination") or "",
             "date": date_part,
-            "hotel_name": svc.get("destination") or svc.get("name") or svc.get("description") or "",
+            "hotel_name": svc.get("destination") or _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
             "meal_type": svc.get("mealPlan") or svc.get("mealType") or svc.get("board") or "",
             "hotel_supplier_ref": svc.get("providerBookingReference") or "",
             "accomm_booking_ref": svc.get("bookingReference") or "",
@@ -673,6 +673,12 @@ def _fmt_bnr_html(ref: str) -> str:
     primary = _esc(parts[0])
     extras = ", ".join(_esc(p) for p in parts[1:])
     return f'{primary} <span style="font-size:12px;font-weight:400;color:#666">({extras})</span>'
+
+
+def _is_momira_supplier(svc: Dict) -> bool:
+    pn = (svc.get("providerName") or svc.get("supplierName") or "").upper()
+    pd = (svc.get("providerDescription") or svc.get("operatorProvider") or "").lower()
+    return pn.startswith("MOMIRA_") or "contract" in pd
 
 
 def _strip_html(html: str) -> str:
