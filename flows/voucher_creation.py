@@ -1454,7 +1454,8 @@ table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
 def _generate_combined_document(services_data: List[Dict], booking_ref: str, booking_date: str,
                                  pax_info: Dict, lang: str = "en",
                                  emergency_phone: str = "", remarks: str = "",
-                                 reseller: str = "", include_reseller_logo: bool = False) -> str:
+                                 reseller: str = "", include_reseller_logo: bool = False,
+                                 is_marketplace: bool = False) -> str:
     L = _LABELS.get(lang, _LABELS["en"])
     logo_uri = _logo_data_uri()
     reseller_logo_uri = _dertour_logo_data_uri() if include_reseller_logo else ""
@@ -1552,7 +1553,7 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
   </div>
 </div>
 
-{_generate_sicherungsschein_html(_is_pauschalreise(services_data), lang)}
+{_generate_sicherungsschein_html(_is_pauschalreise(services_data), lang) if not is_marketplace else ''}
 
 <div class="footer" style="margin-top:40px">
   <div class="footer-addr">
@@ -1887,7 +1888,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
   <div class="v-footer-note">Please provide this voucher to your service provider upon arrival.</div>
 </div>
 
-{_generate_sicherungsschein_html(False, lang)}
+{_generate_sicherungsschein_html(False, lang) if not is_marketplace else ''}
 
 </body>
 </html>"""
@@ -2088,6 +2089,7 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
         remarks=remarks,
         reseller=reseller,
         include_reseller_logo=include_reseller_logo,
+        is_marketplace=is_marketplace,
     )
     st.components.v1.html(html, height=2000, scrolling=True)
 
