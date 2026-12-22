@@ -644,7 +644,7 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             if m:
                 airline_code = m.group(1)
 
-        airline_display = f.get("airline", "")
+        airline_display = airline_code or f.get("airline", "")
         operated = f.get("operated_by", "")
         name_parts = [f.get("from_city", ""), f.get("to_city", "")]
         name = " \u2013 ".join(p for p in name_parts if p)
@@ -2023,8 +2023,9 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
 
     # Travelers
     passengers = pax_info.get("passengers") or []
+    travelers = pax_info.get("travelers") or []
     pax_names = pax_info.get("passenger_names") or []
-    contact = pax_info.get("contact_name", "")
+    contact = pax_info.get("contact_name", "") or pax_info.get("contact", "")
     total_pax = pax_info.get("total_pax", 0)
     _title_de = {"Mr": "Herr", "Mrs": "Frau", "Ms": "Frau"}
     travelers_lines = []
@@ -2040,6 +2041,12 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
                 if addr_parts:
                     line += f' <span style="font-size:10px;color:#666">({_esc(", ".join(addr_parts))})</span>'
             travelers_lines.append(line)
+    elif travelers:
+        for i, p in enumerate(travelers, 1):
+            t = p.get("title", "")
+            name = p.get("name", "")
+            full = f"{t} {name}".strip()
+            travelers_lines.append(f"{i}. {_esc(full)}")
     elif pax_names:
         for i, n in enumerate(pax_names, 1):
             travelers_lines.append(f"{i}. {_esc(n)}")
