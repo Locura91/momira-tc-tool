@@ -1049,31 +1049,45 @@ def _resolve_supplier_id(svc: Dict) -> str:
 
 def _enrich_supplier_info(services: List[Dict], client) -> None:
     """Fetch contract supplier details (legalName, emergencyNumber, remarks) from TC API."""
+    import logging
+    _log = logging.getLogger("voucher_enrich")
     if not client:
+        _log.warning("ENRICH: no client provided")
         return
     supplier_cache: Dict[str, Dict] = {}
     for svc in services:
         raw = svc.get("_raw") or {}
         is_contract = _is_momira_supplier(raw) or _is_momira_supplier(svc)
+        svc_name = svc.get("name", "?")[:40]
+        svc_supplier = svc.get("supplier", "")
         if not is_contract:
+            _log.info("ENRICH: skip %s (supplier=%s, not contract)", svc_name, svc_supplier)
             continue
         sid = _resolve_supplier_id(svc)
         if not sid:
+            _log.warning("ENRICH: contract supplier %s but no ID resolved for %s", svc_supplier, svc_name)
             continue
         if sid not in supplier_cache:
             try:
                 data = client.get_supplier(sid)
                 supplier_cache[sid] = data or {}
-            except Exception:
+                _log.info("ENRICH: fetched supplier %s → keys=%s", sid, list((data or {}).keys())[:20])
+                _log.info("ENRICH: emergencyNumber=%r, phoneNumber=%r, mobile=%r, remarks=%r",
+                          (data or {}).get("emergencyNumber"), (data or {}).get("phoneNumber"),
+                          (data or {}).get("mobile"), (data or {}).get("remarks"))
+            except Exception as exc:
+                _log.error("ENRICH: failed to fetch supplier %s: %s", sid, exc)
                 supplier_cache[sid] = {}
         info = supplier_cache[sid]
         if info:
             svc["supplier_legal_name"] = info.get("legalName") or ""
             svc["supplier_emergency_phone"] = (
                 info.get("emergencyNumber") or info.get("emergencyPhone")
-                or info.get("mobile") or info.get("phone") or ""
+                or info.get("mobile") or info.get("phoneNumber") or ""
             )
             svc["supplier_remarks_to_show"] = info.get("remarks") or ""
+            _log.info("ENRICH: set emergency_phone=%r, remarks_to_show=%r for %s",
+                      svc["supplier_emergency_phone"], svc["supplier_remarks_to_show"], svc_name)
 
 
 def _strip_html(html: str) -> str:
