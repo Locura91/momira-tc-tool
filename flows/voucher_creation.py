@@ -1006,7 +1006,7 @@ def _fmt_bnr_html(ref: str) -> str:
 
 
 def _is_momira_supplier(svc: Dict) -> bool:
-    pn = (svc.get("providerName") or svc.get("supplierName") or "").upper()
+    pn = (svc.get("providerName") or svc.get("supplierName") or svc.get("supplier") or "").upper()
     pd = (svc.get("providerDescription") or svc.get("operatorProvider") or "").lower()
     return pn.startswith("MOMIRA_") or "contract" in pd
 
@@ -1038,7 +1038,7 @@ def _resolve_supplier_id(svc: Dict) -> str:
     if sid and sid != "0":
         return sid
     raw = svc.get("_raw") or {}
-    provider_name = (raw.get("providerName") or svc.get("providerName") or "").strip().upper()
+    provider_name = (raw.get("providerName") or svc.get("providerName") or svc.get("supplier") or "").strip().upper()
     if provider_name in _PROVIDER_TO_SUPPLIER_ID:
         return str(_PROVIDER_TO_SUPPLIER_ID[provider_name])
     return ""
