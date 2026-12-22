@@ -1056,11 +1056,13 @@ def _resolve_supplier_id(svc: Dict) -> str:
 
 def _enrich_supplier_info(services: List[Dict], client) -> None:
     """Fetch contract supplier details (legalName, emergencyNumber, remarks) from TC API."""
-    import logging
-    _log = logging.getLogger("voucher_enrich")
+    _dbg: List[str] = []
     if not client:
-        _log.warning("ENRICH: no client provided")
+        _dbg.append("NO_CLIENT")
+        for s in services:
+            s["_enrich_debug"] = _dbg
         return
+    _dbg.append(f"client={type(client).__name__}, has_get_supplier={hasattr(client, 'get_supplier')}")
     supplier_cache: Dict[str, Dict] = {}
     for svc in services:
         raw = svc.get("_raw") or {}
@@ -1068,22 +1070,20 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
         svc_name = svc.get("name", "?")[:40]
         svc_supplier = svc.get("supplier", "")
         if not is_contract:
-            _log.info("ENRICH: skip %s (supplier=%s, not contract)", svc_name, svc_supplier)
             continue
         sid = _resolve_supplier_id(svc)
         if not sid:
-            _log.warning("ENRICH: contract supplier %s but no ID resolved for %s", svc_supplier, svc_name)
+            _dbg.append(f"NO_SID:{svc_name}")
             continue
         if sid not in supplier_cache:
             try:
                 data = client.get_supplier(sid)
                 supplier_cache[sid] = data or {}
-                _log.info("ENRICH: fetched supplier %s → keys=%s", sid, list((data or {}).keys())[:20])
-                _log.info("ENRICH: emergencyNumber=%r, notes=%r, phoneNumber=%r",
-                          (data or {}).get("emergencyNumber"), (data or {}).get("notes"),
-                          (data or {}).get("phoneNumber"))
+                _phone = (data or {}).get("emergencyNumber")
+                _err = (data or {}).get("error")
+                _dbg.append(f"API({sid}):phone={_phone!r},err={_err!r},keys={list((data or {}).keys())[:10]}")
             except Exception as exc:
-                _log.error("ENRICH: failed to fetch supplier %s: %s", sid, exc)
+                _dbg.append(f"EXCEPT({sid}):{exc}")
                 supplier_cache[sid] = {}
         info = supplier_cache[sid]
         if info and "error" not in info:
@@ -1092,11 +1092,15 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
                 info.get("emergencyNumber") or info.get("emergencyPhone")
                 or info.get("mobile") or info.get("phoneNumber") or ""
             )
-            svc["supplier_remarks_to_show"] = info.get("notes") or info.get("remarks") or ""
-            _log.info("ENRICH: set emergency_phone=%r, remarks_to_show=%r for %s",
-                      svc["supplier_emergency_phone"], svc["supplier_remarks_to_show"], svc_name)
+            _notes = (info.get("notes") or "").strip()
+            _remarks = (info.get("remarks") or "").strip()
+            _combined = "\n".join(p for p in [_notes, _remarks] if p)
+            svc["supplier_remarks_to_show"] = _combined
+            _dbg.append(f"SET:{svc_name[:20]}→phone={svc['supplier_emergency_phone']}")
         elif info and "error" in info:
-            _log.error("ENRICH: supplier %s returned error: %s", sid, info)
+            _dbg.append(f"ERR:{svc_name[:20]}→{info.get('error')}")
+    for s in services:
+        s["_enrich_debug"] = _dbg
 
 
 def _filter_hotel_remarks(text: str) -> str:
@@ -2930,31 +2934,12 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Re-enrich in case session_state serialization lost supplier info
     _enrich_supplier_info(gen_services, client)
 
-    # DEBUG: show enrichment results + raw API response (temporary)
-    _debug_lines = []
-    _debug_api_responses: Dict[str, Dict] = {}
-    for _ds in gen_services:
-        _dsup = _ds.get("supplier", "")
-        _dphone = _ds.get("supplier_emergency_phone", "")
-        _dremarks = _ds.get("supplier_remarks_to_show", "")[:60] if _ds.get("supplier_remarks_to_show") else ""
-        _dis_m = _is_momira_supplier(_ds) or _is_momira_supplier(_ds.get("_raw") or {})
-        _dsid = _resolve_supplier_id(_ds)
-        _has_raw = bool(_ds.get("_raw"))
-        _debug_lines.append(f"• {_ds.get('name', '?')[:35]} | sup={_dsup} | momira={_dis_m} | sid={_dsid} | raw={_has_raw} | phone={_dphone} | rem={_dremarks}")
-        if _dis_m and _dsid and _dsid not in _debug_api_responses:
-            try:
-                _api_resp = client.get_supplier(_dsid) if client else {"error": "no client"}
-                _debug_api_responses[_dsid] = _api_resp or {}
-            except Exception as _exc:
-                _debug_api_responses[_dsid] = {"error": str(_exc)}
-    st.warning("🔍 DEBUG Enrichment:\n" + "\n".join(_debug_lines))
-    if _debug_api_responses:
-        with st.expander("🔍 Raw API responses for suppliers", expanded=True):
-            for _sid, _resp in _debug_api_responses.items():
-                st.write(f"**Supplier {_sid}:**")
-                if isinstance(_resp, dict):
-                    _show = {k: v for k, v in _resp.items() if k in ("emergencyNumber", "emergencyPhone", "phoneNumber", "mobile", "notes", "remarks", "legalName", "commercialName", "error", "message")}
-                    st.json(_show if _show else {"_info": "none of the expected fields found", "_all_keys": list(_resp.keys())[:30]})
+    # DEBUG: show enrichment trace (temporary)
+    _enrich_trace = gen_services[0].get("_enrich_debug", []) if gen_services else []
+    if _enrich_trace:
+        st.error("🔍 ENRICH TRACE:\n" + "\n".join(str(x) for x in _enrich_trace))
+    else:
+        st.error("🔍 ENRICH TRACE: (empty — _enrich_supplier_info may not have run)")
 
     st.subheader(L["title"])
 
