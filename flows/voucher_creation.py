@@ -2186,7 +2186,7 @@ def _render_combined_service(svc: Dict, pos: int, L: Dict, lang: str = "en", boo
     else:
         html = _render_combined_ticket(svc, pos, L)
 
-    svc_bnr = svc.get("booking_ref", "") or booking_ref
+    svc_bnr = svc.get("booking_ref") if "booking_ref" in svc else booking_ref
     svc_pnr = svc.get("pnr_code", "") or svc.get("booking_code", "")
     if svc_bnr or svc_pnr:
         bnr_label = "Buchungsnummer" if lang == "de" else "Booking Ref"
@@ -3068,7 +3068,7 @@ def render_voucher_creation_flow(client):
                     "type": manual_type,
                     "name": manual_name,
                     "date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
-                    "booking_ref": bnr,
+                    "booking_ref": "",
                     "supplier": _m_supplier,
                     "providerName": _m_supplier,
                     "supplier_ref": _m_supplier_ref,
@@ -3100,7 +3100,7 @@ def render_voucher_creation_flow(client):
                             new_svc["supplier_legal_name"] = sup_data.get("legalName") or ""
                             new_svc["supplier_emergency_phone"] = (
                                 sup_data.get("emergencyNumber") or sup_data.get("emergencyPhone")
-                                or sup_data.get("mobile") or sup_data.get("phone") or ""
+                                or sup_data.get("mobile") or sup_data.get("phoneNumber") or ""
                             )
                             new_svc["supplier_remarks_to_show"] = sup_data.get("remarks") or ""
                     except Exception:
