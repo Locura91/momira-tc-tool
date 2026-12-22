@@ -450,6 +450,7 @@ body {
 .v-type-badge.transport { background: #fff2e5; color: #c05000 !important; }
 .v-type-badge.flight { background: #eef0ff; color: #3730a3 !important; }
 .v-type-badge.ticket { background: #eaf6ea; color: #256b25 !important; }
+.v-type-badge.accommodation { background: #fef3e2; color: #8b5e14 !important; }
 
 /* Body */
 .v-body { padding: 8px 22px 14px; }
@@ -1024,6 +1025,51 @@ def _make_printable_html(html: str) -> str:
     return html.replace("</body>", script + "</body>")
 
 
+def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
+    logo_uri = _logo_data_uri()
+    cells = []
+    cells.append(("Hotel", d.get("hotel_name", "")))
+    cells.append(("Meal Type", d.get("meal_type", "")))
+    if d.get("checkin_date"):
+        cells.append(("Check-in", _fmt_date(d["checkin_date"])))
+    if d.get("checkout_date"):
+        cells.append(("Check-out", _fmt_date(d["checkout_date"])))
+    if d.get("num_nights"):
+        cells.append(("Nights", str(d["num_nights"])))
+    cells.append(("Passengers", str(d.get("pax_count", ""))))
+    cells.append(("Main Guest", d.get("contact_name", "")))
+    if d.get("reseller"):
+        cells.append(("Reseller", d["reseller"]))
+    cells.append(("Supplier", d.get("supplier", "")))
+    if d.get("hotel_supplier_ref"):
+        cells.append(("Hotel Supplier Ref.", d["hotel_supplier_ref"]))
+    if d.get("accomm_booking_ref"):
+        cells.append(("Booking Ref.", d["accomm_booking_ref"]))
+    if d.get("supplier_ref") and not d.get("is_marketplace"):
+        cells.append(("Supplier Ref.", d["supplier_ref"]))
+
+    cells_html = _build_grid_cells(cells)
+    emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
+    remarks_html = _build_remarks(d.get("remarks", ""))
+    reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
+
+    return _wrap_voucher(
+        logo_uri=logo_uri,
+        booking_ref=d.get("booking_ref", ""),
+        booking_date=d.get("booking_date", ""),
+        badge_class="accommodation",
+        badge_text="Accommodation Voucher",
+        service_name=d.get("service_name", ""),
+        route_html="",
+        cells_html=cells_html,
+        emergency_html=emergency_html,
+        remarks_html=remarks_html,
+        is_marketplace=d.get("is_marketplace", False),
+        supplier_ref=d.get("supplier_ref", ""),
+        reseller_logo_uri=reseller_logo_uri,
+    )
+
+
 def _generate_voucher_html(data: Dict[str, Any]) -> str:
     svc_type = data.get("service_type", "Transfer")
     if svc_type == "Transfer":
@@ -1032,6 +1078,8 @@ def _generate_voucher_html(data: Dict[str, Any]) -> str:
         return _generate_flight_voucher(data)
     elif svc_type == "Transport":
         return _generate_transport_voucher(data)
+    elif svc_type == "Accommodation":
+        return _generate_accommodation_voucher(data)
     else:
         return _generate_ticket_voucher(data)
 
@@ -1068,7 +1116,7 @@ def render_voucher_creation_flow(client):
     st.subheader("Step 1 — Select product type")
     svc_type = st.selectbox(
         "What kind of voucher do you need?",
-        ["Transfer", "Flight", "Transport", "Excursion / Ticket"],
+        ["Transfer", "Flight", "Transport", "Excursion / Ticket", "Accommodation"],
         key="voucher_svc_type",
     )
 
@@ -1165,7 +1213,7 @@ def render_voucher_creation_flow(client):
 
     # Pre-fill from found services of matching type
     # Flight vouchers use Transport services from the booking
-    match_type = "Transport" if svc_type == "Flight" else svc_type
+    match_type = "Transport" if svc_type == "Flight" else "Accommodation" if svc_type == "Accommodation" else svc_type
     matching = [s for s in services if s["type"] == match_type]
     prefill = {}
     if len(matching) == 1:
@@ -1308,6 +1356,43 @@ def render_voucher_creation_flow(client):
             arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
 
         description = st.text_area("Transport description", value=prefill.get("description", ""), key="v_desc")
+
+    elif svc_type == "Accommodation":
+        st.markdown("##### Hotel Details")
+        hotel_name = st.text_input("Hotel name", value=prefill.get("hotel_name", ""), key="v_hotel_name")
+
+        meal_opts = ["Room Only", "Breakfast", "Half Board", "Full Board", "All Inclusive"]
+        pre_meal = prefill.get("meal_type", "")
+        meal_idx = 0
+        for i, m in enumerate(meal_opts):
+            if m.upper() == pre_meal.upper():
+                meal_idx = i
+                break
+        meal_type = st.selectbox("Meal type", meal_opts, index=meal_idx, key="v_meal_type")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            hotel_supplier_ref = st.text_input("Hotel supplier booking reference",
+                                                value=prefill.get("hotel_supplier_ref", ""),
+                                                key="v_hotel_sup_ref",
+                                                help="Optional — the hotel's own confirmation number")
+        with col2:
+            accomm_booking_ref = st.text_input("Booking reference *",
+                                                value=prefill.get("accomm_booking_ref", "") or bnr,
+                                                key="v_accomm_booking_ref")
+
+        col3, col4 = st.columns(2)
+        with col3:
+            checkin_val = None
+            if prefill.get("checkin_date"):
+                try:
+                    checkin_val = datetime.strptime(prefill["checkin_date"], "%Y-%m-%d").date()
+                except Exception:
+                    pass
+            checkin_date = st.date_input("Check-in date", value=checkin_val, key="v_checkin")
+        with col4:
+            num_nights = st.number_input("Number of nights", min_value=1, value=int(prefill.get("num_nights", 1)),
+                                          key="v_nights")
 
     else:  # Excursion / Ticket
         description = st.text_area("Tour description", value=prefill.get("description", ""), key="v_desc")
@@ -1470,6 +1555,21 @@ def render_voucher_creation_flow(client):
             "airline": airline,
             "description": description,
         })
+    elif svc_type == "Accommodation":
+        checkout_date = ""
+        if checkin_date:
+            from datetime import timedelta
+            co = checkin_date + timedelta(days=num_nights)
+            checkout_date = co.strftime("%Y-%m-%d")
+        voucher_data.update({
+            "hotel_name": hotel_name,
+            "meal_type": meal_type,
+            "hotel_supplier_ref": hotel_supplier_ref,
+            "accomm_booking_ref": accomm_booking_ref,
+            "checkin_date": checkin_date.strftime("%Y-%m-%d") if checkin_date else "",
+            "checkout_date": checkout_date,
+            "num_nights": num_nights,
+        })
     else:
         voucher_data.update({
             "description": description,
@@ -1516,6 +1616,13 @@ def render_voucher_creation_flow(client):
             missing.append("Arrival location")
         if not flight_number:
             missing.append("Flight / ferry number")
+    elif svc_type == "Accommodation":
+        if not hotel_name:
+            missing.append("Hotel name")
+        if not accomm_booking_ref:
+            missing.append("Booking reference")
+        if not checkin_date:
+            missing.append("Check-in date")
     else:
         if not start_time:
             missing.append("Start time")
