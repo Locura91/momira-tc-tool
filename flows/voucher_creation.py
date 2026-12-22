@@ -747,10 +747,10 @@ def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         _prov = svc.get("operatorProvider") or svc.get("providerDescription") or ""
         results.append({
             "type": "Accommodation",
-            "name": svc.get("destination") or _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
+            "name": svc.get("hotelName") or svc.get("locationName") or svc.get("name") or svc.get("description") or "",
             "date": date_part,
-            "hotel_name": svc.get("destination") or _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
-            "destination": svc.get("destinationName") or svc.get("destination") or "",
+            "hotel_name": svc.get("hotelName") or svc.get("locationName") or svc.get("name") or "",
+            "destination": svc.get("destination") or svc.get("destinationName") or "",
             "hotel_address": f"{_h_addr}, {_h_postal}" if _h_addr and _h_postal else _h_addr,
             "hotel_phone": _h_phone,
             "room_type": room_desc,
