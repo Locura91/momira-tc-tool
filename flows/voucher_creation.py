@@ -1068,6 +1068,410 @@ def _build_remarks(text: str) -> str:
 </div>"""
 
 
+# ---------------------------------------------------------------------------
+# Combined Travel Document — all services on one page
+# ---------------------------------------------------------------------------
+
+_LABELS = {
+    "en": {
+        "title": "Travel Documents",
+        "booking_ref": "Booking Reference",
+        "booking_date": "Booking Date",
+        "travelers": "Travelers",
+        "pos": "Pos.",
+        "service": "Service",
+        "date": "Date",
+        "from": "From",
+        "to": "To",
+        "departure": "Departure",
+        "arrival": "Arrival",
+        "flight_no": "Flight / No.",
+        "class": "Class",
+        "carrier": "Carrier",
+        "pnr": "Booking Code",
+        "hotel": "Hotel",
+        "room": "Room",
+        "meal": "Meal Plan",
+        "checkin": "Check-in",
+        "checkout": "Check-out",
+        "nights": "Nights",
+        "payable": "Payable at Property",
+        "supplier": "Supplier",
+        "supplier_ref": "Supplier Ref.",
+        "emergency": "Emergency Contact",
+        "remarks": "Remarks",
+        "description": "Description",
+        "pickup_time": "Pickup Time",
+        "flight_time": "Flight Time",
+        "accommodation": "Accommodation",
+        "transfer_hint": "We advise to be 15 minutes prior at the meeting point.",
+        "flight_hint": "Please note that flight times are subject to change.",
+        "meeting_point": "Meeting Point",
+        "start_time": "Start Time",
+        "duration": "Duration",
+        "language": "Language",
+        "included": "Included",
+        "not_included": "Not Included",
+        "pax": "Passengers",
+        "main_guest": "Main Guest",
+    },
+    "de": {
+        "title": "Reiseunterlagen",
+        "booking_ref": "Buchungsnummer",
+        "booking_date": "Buchungsdatum",
+        "travelers": "Reisende",
+        "pos": "Pos.",
+        "service": "Leistung",
+        "date": "Datum",
+        "from": "Von",
+        "to": "Nach",
+        "departure": "Abflug",
+        "arrival": "Ankunft",
+        "flight_no": "Flugnummer",
+        "class": "Klasse",
+        "carrier": "Fluggesellschaft",
+        "pnr": "Buchungscode",
+        "hotel": "Hotel",
+        "room": "Zimmer",
+        "meal": "Verpflegung",
+        "checkin": "Check-in",
+        "checkout": "Check-out",
+        "nights": "Nächte",
+        "payable": "Zahlbar vor Ort",
+        "supplier": "Anbieter",
+        "supplier_ref": "Anbieter-Ref.",
+        "emergency": "Notfallkontakt",
+        "remarks": "Hinweise",
+        "description": "Beschreibung",
+        "pickup_time": "Abholzeit",
+        "flight_time": "Flugzeit",
+        "accommodation": "Unterkunft",
+        "transfer_hint": "Wir empfehlen, 15 Minuten vor dem vereinbarten Zeitpunkt am Treffpunkt zu sein.",
+        "flight_hint": "Bitte beachten Sie, dass es sich um voraussichtliche Flugzeiten handelt.",
+        "meeting_point": "Treffpunkt",
+        "start_time": "Startzeit",
+        "duration": "Dauer",
+        "language": "Sprache",
+        "included": "Inklusive",
+        "not_included": "Nicht inklusive",
+        "pax": "Reisende",
+        "main_guest": "Hauptgast",
+    },
+}
+
+_COMBINED_CSS = """
+@page { size: A4; margin: 15mm 15mm 20mm 15mm; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 11px; color: #222; line-height: 1.45; }
+.doc { max-width: 780px; margin: 0 auto; padding: 16px 24px; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #e53935; padding-bottom: 10px; margin-bottom: 14px; }
+.header img { height: 40px; }
+.header-right { text-align: right; }
+.header-right .ref { font-size: 18px; font-weight: 700; color: #333; }
+.header-right .label { font-size: 9px; color: #888; text-transform: uppercase; }
+.travelers { background: #f8f8f8; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; font-size: 11px; }
+.travelers strong { color: #333; }
+.svc { border: 1px solid #e0e0e0; border-radius: 6px; margin-bottom: 10px; overflow: hidden; page-break-inside: avoid; }
+.svc-header { background: #f5f5f5; padding: 7px 12px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e0e0e0; }
+.svc-pos { font-weight: 700; color: #e53935; font-size: 12px; }
+.svc-type { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; color: #888; background: #fff; border: 1px solid #ddd; border-radius: 3px; padding: 1px 6px; }
+.svc-body { padding: 8px 12px; }
+.svc-name { font-weight: 600; font-size: 12px; color: #333; margin-bottom: 4px; }
+.svc-detail { display: inline-block; margin-right: 16px; margin-bottom: 2px; }
+.svc-detail .dl { font-size: 9px; color: #888; text-transform: uppercase; }
+.svc-detail .dv { font-size: 11px; font-weight: 500; }
+table.legs { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 10px; }
+table.legs th { background: #f0f0f0; text-align: left; padding: 3px 6px; font-weight: 600; font-size: 9px; text-transform: uppercase; color: #555; border-bottom: 1px solid #ddd; }
+table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
+.pnr { font-size: 10px; color: #555; margin-top: 4px; }
+.pnr strong { color: #333; }
+.hint { font-size: 9px; color: #888; font-style: italic; margin-top: 3px; }
+.payable { background: #fff8e1; border: 1px solid #ffe082; border-radius: 4px; padding: 4px 8px; font-size: 10px; margin-top: 4px; }
+.vdesc { font-size: 10px; color: #555; margin-top: 4px; padding: 4px 8px; background: #fafafa; border-radius: 4px; white-space: pre-line; }
+.remarks-section { margin-top: 4px; font-size: 10px; color: #555; }
+.remarks-section strong { color: #333; }
+.emergency { background: #fff3f3; border: 1px solid #ffcdd2; border-radius: 4px; padding: 4px 8px; margin-top: 4px; font-size: 10px; }
+.footer { border-top: 2px solid #e53935; margin-top: 16px; padding-top: 8px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9px; color: #888; }
+.footer img { height: 30px; }
+.footer-addr { line-height: 1.5; }
+@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .doc { padding: 0; } }
+"""
+
+
+def _generate_combined_document(services_data: List[Dict], booking_ref: str, booking_date: str,
+                                 pax_info: Dict, lang: str = "en",
+                                 emergency_phone: str = "", remarks: str = "",
+                                 reseller: str = "", include_reseller_logo: bool = False) -> str:
+    L = _LABELS.get(lang, _LABELS["en"])
+    logo_uri = _logo_data_uri()
+    reseller_logo_uri = _dertour_logo_data_uri() if include_reseller_logo else ""
+
+    # Header
+    momira_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
+    reseller_img = f' <img src="{reseller_logo_uri}" alt="Reseller" style="height:30px;margin-left:8px">' if reseller_logo_uri else ""
+
+    # Travelers
+    pax_names = pax_info.get("passenger_names") or []
+    contact = pax_info.get("contact_name", "")
+    total_pax = pax_info.get("total_pax", 0)
+    travelers_lines = []
+    if pax_names:
+        for i, n in enumerate(pax_names, 1):
+            travelers_lines.append(f"{i}. {_esc(n)}")
+    elif contact:
+        travelers_lines.append(f"1. {_esc(contact)}")
+    travelers_html = "<br>".join(travelers_lines) if travelers_lines else f"{total_pax} {L['pax']}"
+    reseller_line = f" &middot; {_esc(reseller)}" if reseller else ""
+
+    # Services
+    svc_blocks = []
+    for idx, svc in enumerate(services_data, 1):
+        svc_type = svc.get("type", "")
+        svc_html = _render_combined_service(svc, idx, L)
+        svc_blocks.append(svc_html)
+
+    services_html = "\n".join(svc_blocks)
+
+    # Emergency
+    emergency_html = ""
+    if emergency_phone:
+        emergency_html = f'<div class="emergency"><strong>{L["emergency"]}:</strong> {_esc(emergency_phone)} &middot; info@momira.de</div>'
+
+    # Remarks
+    remarks_html = ""
+    if remarks:
+        remarks_html = f'<div class="remarks-section"><strong>{L["remarks"]}:</strong> {_esc(remarks)}</div>'
+
+    return f"""<!DOCTYPE html>
+<html lang="{lang}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{L["title"]} — {_esc(booking_ref)}</title>
+<style>{_COMBINED_CSS}</style>
+</head>
+<body>
+<div class="doc">
+  <div class="header">
+    <div>{momira_img}{reseller_img}</div>
+    <div class="header-right">
+      <div class="ref">{_esc(booking_ref)}</div>
+      <div class="label">{L["booking_ref"]}</div>
+      {f'<div style="font-size:10px;margin-top:2px">{L["booking_date"]}: {_esc(booking_date)}</div>' if booking_date else ''}
+    </div>
+  </div>
+
+  <div class="travelers">
+    <strong>{L["travelers"]}{reseller_line}:</strong><br>
+    {travelers_html}
+  </div>
+
+  {services_html}
+
+  {emergency_html}
+  {remarks_html}
+
+  <div class="footer">
+    <div class="footer-addr">
+      <strong>momira.travel</strong><br>
+      Momira GmbH &middot; info@momira.de<br>
+      www.momira.travel
+    </div>
+    {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
+  </div>
+</div>
+</body>
+</html>"""
+
+
+def _render_combined_service(svc: Dict, pos: int, L: Dict) -> str:
+    svc_type = svc.get("type", "")
+    name = svc.get("name", "") or "(unnamed)"
+
+    if svc_type in ("Flight", "Transport"):
+        return _render_combined_transport(svc, pos, L)
+    elif svc_type == "Transfer":
+        return _render_combined_transfer(svc, pos, L)
+    elif svc_type == "Accommodation":
+        return _render_combined_hotel(svc, pos, L)
+    else:
+        return _render_combined_ticket(svc, pos, L)
+
+
+def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
+    name = _esc(svc.get("name", "") or "(unnamed)")
+    date = _fmt_date(svc.get("date", ""))
+    pnr = svc.get("supplier_ref", "") or svc.get("pnr", "")
+
+    # Build legs table from raw data or single row
+    legs = svc.get("legs") or []
+    if not legs:
+        legs = [{
+            "date": date,
+            "from": svc.get("departure_location", ""),
+            "to": svc.get("arrival_location", ""),
+            "departure": svc.get("departure_time", ""),
+            "arrival": svc.get("arrival_time", ""),
+            "flight_no": svc.get("flight_number", ""),
+            "class": svc.get("cabin_class", ""),
+            "carrier": svc.get("airline", ""),
+        }]
+
+    rows = ""
+    for leg in legs:
+        rows += f"""<tr>
+            <td>{_esc(str(leg.get('date', '')))}</td>
+            <td>{_esc(str(leg.get('from', '')))}</td>
+            <td>{_esc(str(leg.get('to', '')))}</td>
+            <td>{_esc(str(leg.get('departure', '')))}</td>
+            <td>{_esc(str(leg.get('arrival', '')))}</td>
+            <td>{_esc(str(leg.get('flight_no', '')))}</td>
+            <td>{_esc(str(leg.get('class', '')))}</td>
+            <td>{_esc(str(leg.get('carrier', '')))}</td>
+        </tr>"""
+
+    type_label = "Flight" if svc.get("type") == "Flight" else "Transport"
+    pnr_html = f'<div class="pnr"><strong>{L["pnr"]}:</strong> {_esc(pnr)}</div>' if pnr else ""
+    vdesc = svc.get("voucher_description", "")
+    vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
+    hint = L.get("flight_hint", "")
+
+    return f"""<div class="svc">
+  <div class="svc-header">
+    <span class="svc-pos">{pos}</span>
+    <span class="svc-type">{type_label}</span>
+  </div>
+  <div class="svc-body">
+    <div class="svc-name">{name}</div>
+    <table class="legs">
+      <thead><tr>
+        <th>{L["date"]}</th><th>{L["from"]}</th><th>{L["to"]}</th>
+        <th>{L["departure"]}</th><th>{L["arrival"]}</th>
+        <th>{L["flight_no"]}</th><th>{L["class"]}</th><th>{L["carrier"]}</th>
+      </tr></thead>
+      <tbody>{rows}</tbody>
+    </table>
+    {pnr_html}
+    <div class="hint">{_esc(hint)}</div>
+    {vdesc_html}
+  </div>
+</div>"""
+
+
+def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
+    name = _esc(svc.get("name", "") or "(unnamed)")
+    date = _fmt_date(svc.get("date", ""))
+    pickup = svc.get("pickup_location", "") or svc.get("accommodation", "")
+    dropoff = svc.get("dropoff_location", "") or svc.get("hub", "")
+    pickup_time = svc.get("pickup_time", "")
+    flight_time = svc.get("flight_time", "")
+    flight_number = svc.get("flight_number", "")
+    supplier = svc.get("supplier", "")
+    vdesc = svc.get("voucher_description", "")
+    vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
+
+    details = []
+    if date:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["date"]}</span><br><span class="dv">{_esc(date)}</span></span>')
+    if pickup:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["from"]}</span><br><span class="dv">{_esc(pickup)}</span></span>')
+    if dropoff:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["to"]}</span><br><span class="dv">{_esc(dropoff)}</span></span>')
+    if pickup_time:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["pickup_time"]}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
+    if flight_time:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
+    if flight_number:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["flight_no"]}</span><br><span class="dv">{_esc(flight_number)}</span></span>')
+
+    return f"""<div class="svc">
+  <div class="svc-header">
+    <span class="svc-pos">{pos}</span>
+    <span class="svc-type">Transfer</span>
+  </div>
+  <div class="svc-body">
+    <div class="svc-name">{name}</div>
+    <div>{"".join(details)}</div>
+    <div class="hint">{_esc(L["transfer_hint"])}</div>
+    {vdesc_html}
+  </div>
+</div>"""
+
+
+def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
+    name = _esc(svc.get("hotel_name", "") or svc.get("name", "") or "(unnamed)")
+    room = svc.get("room_type", "")
+    meal = svc.get("meal_type", "")
+    checkin = _fmt_date(svc.get("checkin_date", "") or svc.get("date", ""))
+    checkout = _fmt_date(svc.get("checkout_date", ""))
+    nights = svc.get("num_nights", "")
+    payable = svc.get("payable_at_property", "")
+    vdesc = svc.get("voucher_description", "")
+    vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
+
+    details = []
+    if checkin:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["checkin"]}</span><br><span class="dv">{_esc(checkin)}</span></span>')
+    if checkout:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["checkout"]}</span><br><span class="dv">{_esc(checkout)}</span></span>')
+    if nights:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["nights"]}</span><br><span class="dv">{nights}</span></span>')
+    if meal:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["meal"]}</span><br><span class="dv">{_esc(meal)}</span></span>')
+    if room:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["room"]}</span><br><span class="dv">{_esc(room)}</span></span>')
+
+    payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
+
+    return f"""<div class="svc">
+  <div class="svc-header">
+    <span class="svc-pos">{pos}</span>
+    <span class="svc-type">{L["hotel"]}</span>
+  </div>
+  <div class="svc-body">
+    <div class="svc-name">{name}</div>
+    <div>{"".join(details)}</div>
+    {payable_html}
+    {vdesc_html}
+  </div>
+</div>"""
+
+
+def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
+    name = _esc(svc.get("name", "") or "(unnamed)")
+    date = _fmt_date(svc.get("date", ""))
+    start_time = svc.get("start_time", "")
+    meeting = svc.get("meeting_point", "")
+    duration = svc.get("duration", "")
+    language = svc.get("language", "")
+    vdesc = svc.get("voucher_description", "")
+    vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
+
+    details = []
+    if date:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["date"]}</span><br><span class="dv">{_esc(date)}</span></span>')
+    if start_time:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["start_time"]}</span><br><span class="dv">{_esc(start_time)}</span></span>')
+    if meeting:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["meeting_point"]}</span><br><span class="dv">{_esc(meeting)}</span></span>')
+    if duration:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["duration"]}</span><br><span class="dv">{_esc(duration)}</span></span>')
+    if language:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["language"]}</span><br><span class="dv">{_esc(language)}</span></span>')
+
+    return f"""<div class="svc">
+  <div class="svc-header">
+    <span class="svc-pos">{pos}</span>
+    <span class="svc-type">Excursion / Ticket</span>
+  </div>
+  <div class="svc-body">
+    <div class="svc-name">{name}</div>
+    <div>{"".join(details)}</div>
+    {vdesc_html}
+  </div>
+</div>"""
+
+
 def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_text,
                   service_name, route_html, cells_html, emergency_html, remarks_html,
                   is_marketplace=False, supplier_ref="", reseller_logo_uri="",
@@ -1207,6 +1611,78 @@ def _get_booking_client():
     return TravelCompositorAPI()
 
 
+def _render_combined_mode(services, pax, bnr, booking):
+    """UI for combined travel document — all services on one page."""
+    lang = st.radio("Language / Sprache", ["English", "Deutsch"],
+                    key="voucher_combined_lang", horizontal=True)
+    lang_code = "de" if lang == "Deutsch" else "en"
+
+    st.markdown("**Select services to include:**")
+    selected = []
+    for i, svc in enumerate(services):
+        label = f"[{svc['type']}] {svc.get('name', '') or '(unnamed)'} — {_fmt_date(svc.get('date', ''))}"
+        if st.checkbox(label, value=True, key=f"vcomb_{i}"):
+            selected.append(svc)
+
+    if not selected:
+        st.warning("Select at least one service.")
+        return
+
+    # Common fields
+    st.markdown("---")
+    col1, col2 = st.columns(2)
+    with col1:
+        reseller = st.text_input("Reseller", value=pax.get("reseller", ""), key="vcomb_reseller")
+    with col2:
+        include_reseller_logo = st.checkbox("Include DerTour logo", value=False, key="vcomb_dertour")
+
+    emergency_phone = st.text_input("Emergency phone", value="", key="vcomb_emergency")
+    remarks = st.text_area("General remarks", value="", key="vcomb_remarks", height=80)
+
+    # Generate
+    st.divider()
+    L = _LABELS.get(lang_code, _LABELS["en"])
+    st.subheader(L["title"])
+
+    html = _generate_combined_document(
+        services_data=selected,
+        booking_ref=bnr,
+        booking_date=_fmt_date(pax.get("booking_date", "")),
+        pax_info=pax,
+        lang=lang_code,
+        emergency_phone=emergency_phone,
+        remarks=remarks,
+        reseller=reseller,
+        include_reseller_logo=include_reseller_logo,
+    )
+    st.components.v1.html(html, height=700, scrolling=True)
+
+    # Print / PDF button
+    printable = _make_printable_html(html)
+    b64 = base64.b64encode(printable.encode("utf-8")).decode()
+    print_button = f"""
+<script>
+function openPrint() {{
+  var html = atob("{b64}");
+  var w = window.open("", "_blank", "width=820,height=960");
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}}
+</script>
+<button onclick="openPrint()" style="
+  width:100%; padding:14px 0; font-size:16px; font-weight:600;
+  background:#e53935; color:#fff; border:none; border-radius:8px;
+  cursor:pointer; letter-spacing:0.3px;">
+  ⬇ Download as PDF
+</button>
+<p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
+  A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
+</p>
+"""
+    st.components.v1.html(print_button, height=90)
+
+
 def render_voucher_creation_flow(client):
     st.header("Voucher Creation")
 
@@ -1328,6 +1804,15 @@ def render_voucher_creation_flow(client):
 
     # ── Step 2: Select service / product type ──
     st.subheader("Step 2 — Select service")
+
+    # Combined document option when multiple services exist
+    if services and len(services) >= 2:
+        doc_mode = st.radio("Document mode", ["Single voucher", "Combined travel document"],
+                            key="voucher_doc_mode", horizontal=True,
+                            help="Combined: all services on one page (like DerTour confirmation)")
+        if doc_mode == "Combined travel document":
+            _render_combined_mode(services, pax, bnr, booking)
+            return
 
     prefill = {}
     if services:
