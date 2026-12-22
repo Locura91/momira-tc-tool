@@ -320,9 +320,10 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "language": svc.get("language") or "",
             "inclusions": svc.get("inclusions") or "",
             "exclusions": svc.get("exclusions") or "",
-            "supplier": svc.get("supplierName") or "",
-            "supplier_ref": svc.get("providerBookingReference") or "",
+            "supplier": svc.get("providerName") or svc.get("supplierName") or "",
+            "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or ""),
+            "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
             "_raw": svc,
         })
     return results
@@ -1384,7 +1385,7 @@ _COMBINED_CSS = """
 body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 11px; color: #222; line-height: 1.45; }
 .doc { max-width: 780px; margin: 0 auto; padding: 16px 24px; }
 .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #e53935; padding-bottom: 10px; margin-bottom: 14px; }
-.header img { height: 40px; }
+.header img { height: 60px; }
 .header-right { text-align: right; }
 .header-right .ref { font-size: 18px; font-weight: 700; color: #333; }
 .header-right .label { font-size: 9px; color: #888; text-transform: uppercase; }
@@ -1411,7 +1412,7 @@ table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
 .remarks-section strong { color: #333; }
 .emergency { background: #fff3f3; border: 1px solid #ffcdd2; border-radius: 4px; padding: 4px 8px; margin-top: 4px; font-size: 10px; }
 .footer { border-top: 2px solid #e53935; margin-top: 16px; padding-top: 8px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9px; color: #888; }
-.footer img { height: 30px; }
+.footer img { height: 45px; }
 .footer-addr { line-height: 1.5; }
 @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .doc { padding: 0; } @page { @bottom-center { content: counter(page) " / " counter(pages); font-size: 9px; color: #888; } } }
 """
@@ -1430,11 +1431,25 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
     reseller_img = f' <img src="{reseller_logo_uri}" alt="Reseller" style="height:30px;margin-left:8px">' if reseller_logo_uri else ""
 
     # Travelers
+    passengers = pax_info.get("passengers") or []
     pax_names = pax_info.get("passenger_names") or []
     contact = pax_info.get("contact_name", "")
     total_pax = pax_info.get("total_pax", 0)
+    _title_de = {"Mr": "Herr", "Mrs": "Frau", "Ms": "Frau"}
     travelers_lines = []
-    if pax_names:
+    if passengers:
+        for i, p in enumerate(passengers, 1):
+            t = p.get("title", "")
+            if lang == "de":
+                t = _title_de.get(t, t)
+            full = f"{t} {p.get('first_name', '')} {p.get('last_name', '')}".strip()
+            line = f"{i}. {_esc(full)}"
+            if i == 1:
+                addr_parts = [x for x in [p.get("street", ""), f"{p.get('postal_code', '')} {p.get('city', '')}".strip()] if x]
+                if addr_parts:
+                    line += f' <span style="font-size:10px;color:#666">({_esc(", ".join(addr_parts))})</span>'
+            travelers_lines.append(line)
+    elif pax_names:
         for i, n in enumerate(pax_names, 1):
             travelers_lines.append(f"{i}. {_esc(n)}")
     elif contact:
@@ -1506,6 +1521,14 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
 
 {_generate_sicherungsschein_html(_is_pauschalreise(services_data), lang)}
 
+<div class="footer" style="margin-top:40px">
+  <div class="footer-addr">
+    <strong>momira.travel</strong><br>
+    Momira Travel GmbH &middot; info@momira.de
+  </div>
+  {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
+</div>
+
 </body>
 </html>"""
 
@@ -1566,6 +1589,8 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
     hint = L.get("flight_hint", "")
+    supplier = svc.get("supplier", "")
+    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -1584,6 +1609,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     </table>
     {pnr_html}
     {tickets_html}
+    {sup_html}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
   </div>
@@ -1669,7 +1695,9 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
 
     provider = svc.get("provider", "")
     booking_ref = svc.get("accomm_booking_ref", "") or svc.get("supplier_ref", "")
+    supplier = svc.get("supplier", "")
     provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
+    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier and supplier != provider else ""
     ref_html = f'<div class="pnr"><strong>{L["supplier_ref"]}:</strong> {_esc(booking_ref)}</div>' if booking_ref else ""
     payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
     h_addr = svc.get("hotel_address", "")
@@ -1690,6 +1718,7 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     {addr_html}
     <div>{"".join(details)}</div>
     {provider_html}
+    {sup_html}
     {ref_html}
     {payable_html}
     {vdesc_html}
@@ -1727,6 +1756,8 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
 
     remarks_raw = svc.get("remarks", "")
     remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
+    supplier = svc.get("supplier", "")
+    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier else ""
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -1736,6 +1767,7 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
+    {sup_html}
     {vdesc_html}
     {remarks_html}
   </div>
@@ -2007,18 +2039,21 @@ def _render_combined_mode(services, pax, bnr, booking):
     print_button = f"""
 <script>
 function openPrint() {{
-  var html = atob("{b64}");
-  var w = window.open("", "_blank", "width=820,height=960");
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+  try {{
+    var html = atob("{b64}");
+    var w = window.open("about:blank", "_blank");
+    if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  }} catch(e) {{ alert("Could not open print window: " + e.message); }}
 }}
 </script>
 <button onclick="openPrint()" style="
   width:100%; padding:14px 0; font-size:16px; font-weight:600;
   background:#e53935; color:#fff; border:none; border-radius:8px;
   cursor:pointer; letter-spacing:0.3px;">
-  ⬇ Download as PDF
+  Download as PDF
 </button>
 <p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
   A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
@@ -2809,18 +2844,21 @@ def render_voucher_creation_flow(client):
     print_button = f"""
 <script>
 function openPrint() {{
-  var html = atob("{b64}");
-  var w = window.open("", "_blank", "width=820,height=960");
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+  try {{
+    var html = atob("{b64}");
+    var w = window.open("about:blank", "_blank");
+    if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  }} catch(e) {{ alert("Could not open print window: " + e.message); }}
 }}
 </script>
 <button onclick="openPrint()" style="
   width:100%; padding:14px 0; font-size:16px; font-weight:600;
   background:#e53935; color:#fff; border:none; border-radius:8px;
   cursor:pointer; letter-spacing:0.3px;">
-  ⬇ Download Voucher as PDF
+  Download Voucher as PDF
 </button>
 <p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
   A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
