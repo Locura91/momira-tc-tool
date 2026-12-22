@@ -175,7 +175,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         arr_hour = (svc.get("arrivalHour") or "")[:5]
         results.append({
             "type": "Transfer",
-            "name": svc.get("name") or svc.get("description") or "",
+            "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
             "date": date_part or svc.get("date") or "",
             "pickup_location": svc.get("origin") or svc.get("pickupLocation") or "",
             "dropoff_location": svc.get("destination") or svc.get("dropoffLocation") or "",
@@ -260,7 +260,7 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         arr_hour = (svc.get("arrivalHour") or "")[:5]
         results.append({
             "type": "Transport",
-            "name": svc.get("name") or svc.get("description") or "",
+            "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
             "description": svc.get("description") or "",
             "date": date_part or svc.get("date") or "",
             "departure_location": svc.get("origin") or "",
@@ -311,7 +311,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     for svc in manual.get("ticket") or []:
         results.append({
             "type": "Excursion / Ticket",
-            "name": svc.get("name") or svc.get("description") or "",
+            "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
             "description": svc.get("description") or "",
             "date": svc.get("date") or "",
             "meeting_point": svc.get("meetingPoint") or "",
@@ -456,7 +456,7 @@ def _extract_manual_other(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             svc_type_raw = svc.get("type") or key
             results.append({
                 "type": "Excursion / Ticket",
-                "name": svc.get("name") or svc.get("description") or f"Manual {svc_type_raw}",
+                "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or f"Manual {svc_type_raw}",
                 "date": date_part or svc.get("date") or "",
                 "description": svc.get("description") or "",
                 "meeting_point": "",
@@ -1898,11 +1898,71 @@ def _render_combined_mode(services, pax, bnr, booking):
     for i, svc in enumerate(services):
         label = f"[{svc['type']}] {svc.get('name', '') or '(unnamed)'} — {_fmt_date(svc.get('date', ''))}"
         if st.checkbox(label, value=True, key=f"vcomb_{i}"):
-            selected.append(svc)
+            selected.append((i, svc))
 
     if not selected:
         st.warning("Select at least one service.")
         return
+
+    # Editable fields per service
+    st.markdown("---")
+    st.markdown("**Edit service details** *(adjust before generating)*")
+    edited_services = []
+    for idx, (orig_i, svc) in enumerate(selected):
+        svc_type = svc.get("type", "")
+        svc_name = svc.get("name", "") or svc.get("hotel_name", "") or "(unnamed)"
+        with st.expander(f"{idx+1}. [{svc_type}] {svc_name}", expanded=False):
+            ed = dict(svc)
+            if svc_type == "Accommodation":
+                ed["hotel_name"] = st.text_input("Hotel name", value=svc.get("hotel_name", "") or svc.get("name", ""), key=f"vce_hn_{orig_i}")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    ed["checkin_date"] = st.text_input("Check-in", value=svc.get("checkin_date", "") or svc.get("date", ""), key=f"vce_ci_{orig_i}")
+                with c2:
+                    ed["checkout_date"] = st.text_input("Check-out", value=svc.get("checkout_date", ""), key=f"vce_co_{orig_i}")
+                with c3:
+                    ed["num_nights"] = st.text_input("Nights", value=str(svc.get("num_nights", "")), key=f"vce_ni_{orig_i}")
+                ed["room_type"] = st.text_input("Room", value=svc.get("room_type", ""), key=f"vce_rm_{orig_i}")
+                ed["meal_type"] = st.text_input("Meal plan", value=svc.get("meal_type", ""), key=f"vce_ml_{orig_i}")
+                ed["hotel_address"] = st.text_input("Address", value=svc.get("hotel_address", ""), key=f"vce_ha_{orig_i}")
+                ed["hotel_phone"] = st.text_input("Phone", value=svc.get("hotel_phone", ""), key=f"vce_hp_{orig_i}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=100)
+            elif svc_type == "Transfer":
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
+                c1, c2 = st.columns(2)
+                with c1:
+                    ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
+                with c2:
+                    ed["transfer_type"] = st.text_input("Type", value=svc.get("transfer_type", "") or svc.get("vehicle_type", ""), key=f"vce_tt_{orig_i}")
+                c3, c4 = st.columns(2)
+                with c3:
+                    ed["pickup_location"] = st.text_input("From", value=svc.get("pickup_location", ""), key=f"vce_fr_{orig_i}")
+                with c4:
+                    ed["dropoff_location"] = st.text_input("To", value=svc.get("dropoff_location", ""), key=f"vce_to_{orig_i}")
+                c5, c6, c7 = st.columns(3)
+                with c5:
+                    ed["pickup_time"] = st.text_input("Pickup time", value=svc.get("pickup_time", ""), key=f"vce_pt_{orig_i}")
+                with c6:
+                    ed["flight_time"] = st.text_input("Flight time", value=svc.get("flight_time", ""), key=f"vce_ft_{orig_i}")
+                with c7:
+                    ed["flight_number"] = st.text_input("Flight no.", value=svc.get("flight_number", ""), key=f"vce_fn_{orig_i}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
+            elif svc_type in ("Flight", "Transport"):
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
+                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
+                c1, c2 = st.columns(2)
+                with c1:
+                    ed["departure_location"] = st.text_input("From", value=svc.get("departure_location", ""), key=f"vce_fr_{orig_i}")
+                with c2:
+                    ed["arrival_location"] = st.text_input("To", value=svc.get("arrival_location", ""), key=f"vce_to_{orig_i}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
+            else:
+                ed["name"] = st.text_input("Name", value=svc.get("name", ""), key=f"vce_nm_{orig_i}")
+                ed["date"] = st.text_input("Date", value=svc.get("date", ""), key=f"vce_dt_{orig_i}")
+                ed["remarks"] = st.text_area("Remarks", value=svc.get("remarks", ""), key=f"vce_rk_{orig_i}", height=60)
+            ed["voucher_description"] = st.text_area("Voucher description", value=svc.get("voucher_description", ""), key=f"vce_vd_{orig_i}", height=60)
+            edited_services.append(ed)
+    selected = edited_services
 
     # Common fields
     st.markdown("---")
@@ -2063,27 +2123,33 @@ def render_voucher_creation_flow(client):
     add_col1, add_col2 = st.columns(2)
     with add_col1:
         with st.expander("Add another booking number", expanded=False):
-            extra_bnr = st.text_input("Additional booking number", value="BNR-", key="v_extra_bnr",
+            _bnr_counter = st.session_state.get("_bnr_input_counter", 0)
+            extra_bnr = st.text_input("Additional booking number", value="BNR-",
+                                       key=f"v_extra_bnr_{_bnr_counter}",
                                        placeholder="BNR-1042").strip()
             if st.button("Fetch & add services", key="v_extra_fetch", disabled=not extra_bnr or extra_bnr == "BNR-"):
-                with st.spinner(f"Fetching {extra_bnr}..."):
-                    try:
-                        booking_client = _get_booking_client()
-                        extra_result = booking_client.get_booking("momiratravel", extra_bnr)
-                        if isinstance(extra_result, dict) and "error" in extra_result:
-                            st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
-                        else:
-                            extra_services = _extract_all_services(extra_result)
-                            for es in extra_services:
-                                es["_from_bnr"] = extra_bnr
-                            st.session_state["voucher_services"] = services + extra_services
-                            if extra_bnr not in st.session_state["voucher_extra_bnrs"]:
+                if extra_bnr in st.session_state.get("voucher_extra_bnrs", []) or extra_bnr == bnr.split(",")[0].strip():
+                    st.warning(f"{extra_bnr} already added.")
+                else:
+                    with st.spinner(f"Fetching {extra_bnr}..."):
+                        try:
+                            booking_client = _get_booking_client()
+                            extra_result = booking_client.get_booking("momiratravel", extra_bnr)
+                            if isinstance(extra_result, dict) and "error" in extra_result:
+                                st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
+                            else:
+                                extra_services = _extract_all_services(extra_result)
+                                for es in extra_services:
+                                    es["_from_bnr"] = extra_bnr
+                                st.session_state["voucher_services"] = services + extra_services
                                 st.session_state["voucher_extra_bnrs"].append(extra_bnr)
-                            all_bnrs = [bnr] + st.session_state["voucher_extra_bnrs"]
-                            st.session_state["voucher_booking_ref"] = ", ".join(all_bnrs)
-                            st.rerun()
-                    except Exception as e:
-                        st.error(f"Failed: {e}")
+                                _base = bnr.split(",")[0].strip()
+                                all_bnrs = [_base] + st.session_state["voucher_extra_bnrs"]
+                                st.session_state["voucher_booking_ref"] = ", ".join(dict.fromkeys(all_bnrs))
+                                st.session_state["_bnr_input_counter"] = _bnr_counter + 1
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"Failed: {e}")
 
     with add_col2:
         with st.expander("Add manual service", expanded=False):
