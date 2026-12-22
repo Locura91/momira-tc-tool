@@ -2928,6 +2928,16 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Re-enrich in case session_state serialization lost supplier info
     _enrich_supplier_info(gen_services, client)
 
+    # DEBUG: show enrichment results (temporary)
+    with st.expander("🔍 Supplier enrichment debug (temporary)", expanded=False):
+        for _ds in gen_services:
+            _dsup = _ds.get("supplier", "")
+            _dphone = _ds.get("supplier_emergency_phone", "")
+            _dremarks = _ds.get("supplier_remarks_to_show", "")[:80] if _ds.get("supplier_remarks_to_show") else ""
+            _dis_m = _is_momira_supplier(_ds) or _is_momira_supplier(_ds.get("_raw") or {})
+            _dsid = _resolve_supplier_id(_ds)
+            st.text(f"{_ds.get('name', '?')[:40]} | supplier={_dsup} | is_momira={_dis_m} | sid={_dsid} | phone={_dphone} | remarks={_dremarks}")
+
     st.subheader(L["title"])
 
     html = _generate_combined_document(
