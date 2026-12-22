@@ -430,13 +430,34 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
     booking_date = booking.get("creationDate") or booking.get("bookingDate") or ""
     if booking_date and "T" in booking_date:
         booking_date = booking_date[:10]
-    passengers = []
+    passengers = []  # list of dicts with full person data
+    passenger_names = []  # backwards-compat list of name strings
     dist_list = booking.get("distribution") or []
     for dist in dist_list:
         for p in (dist.get("person") or []):
             name = f"{p.get('name', '')} {p.get('lastName', '')}".strip()
-            if name:
-                passengers.append(name)
+            if not name:
+                continue
+            title_raw = p.get("courtesyTitle", "") or ""
+            title_map = {"MISTER": "Mr", "MRS": "Mrs", "MS": "Ms"}
+            title = title_map.get(title_raw.upper(), title_raw)
+            addr = p.get("address") or {}
+            phone_p = p.get("phone", "") or ""
+            if p.get("phoneCountryCode") and phone_p and not phone_p.startswith("+"):
+                phone_p = f"{p['phoneCountryCode']}{phone_p}"
+            passengers.append({
+                "title": title,
+                "first_name": p.get("name", ""),
+                "last_name": p.get("lastName", ""),
+                "phone": phone_p,
+                "nationality": p.get("country", "") or p.get("countryId", ""),
+                "street": addr.get("street", ""),
+                "postal_code": addr.get("postCode", ""),
+                "city": addr.get("city", ""),
+                "birth_date": p.get("birthDate", ""),
+                "age": p.get("requestedAge", ""),
+            })
+            passenger_names.append(name)
     if not passengers:
         for p in (booking.get("passengers") or []):
             name = ""
@@ -447,7 +468,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
             elif isinstance(p, str):
                 name = p
             if name:
-                passengers.append(name)
+                passenger_names.append(name)
     user_data = booking.get("user") or {}
     agency = user_data.get("agency") or ""
     if isinstance(agency, dict):
@@ -467,7 +488,8 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "contact_name": contact,
         "contact_phone": phone,
         "contact_email": email,
-        "passenger_names": passengers,
+        "passengers": passengers,
+        "passenger_names": passenger_names or [f"{p['first_name']} {p['last_name']}".strip() for p in passengers],
         "reseller": reseller,
         "booking_date": booking_date,
         "sales_channel": booking.get("salesChannel") or "",
@@ -834,12 +856,17 @@ def _build_change_cell(label: str, original: str, new_val: str) -> str:
     return f'<div class="v-cell"><div class="v-cell-label">{_esc(label)}</div><div class="v-cell-value">{_esc(original)}</div></div>'
 
 
-def _build_passenger_table(passengers: List[str]) -> str:
-    """Build an HTML table listing all passengers."""
+def _build_passenger_table(passengers) -> str:
+    """Build an HTML table listing all passengers. Accepts list of strings or list of dicts."""
     if not passengers:
         return ""
     rows = []
-    for i, name in enumerate(passengers, 1):
+    for i, p in enumerate(passengers, 1):
+        if isinstance(p, dict):
+            title = p.get("title", "")
+            name = f"{title} {p.get('first_name', '')} {p.get('last_name', '')}".strip()
+        else:
+            name = str(p)
         rows.append(f'<tr><td style="padding:4px 10px;font-size:12px;color:#9aaabb;width:30px;text-align:center">{i}</td>'
                      f'<td style="padding:4px 10px;font-size:12px;font-weight:500;color:#1c2b40">{_esc(name)}</td></tr>')
     return f"""<div style="margin-bottom:10px">
@@ -908,7 +935,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
 
     route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
 
-    passengers = d.get("passenger_names") or []
+    passengers = d.get("passengers") or d.get("passenger_names") or []
     passenger_html = _build_passenger_table(passengers)
 
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
@@ -2032,35 +2059,81 @@ def render_voucher_creation_flow(client):
         height=120,
     )
 
-    # --- Common bottom fields ---
+    # --- Passenger list ---
     st.markdown("---")
+    st.markdown("##### Travelers")
 
-    # For flights: editable passenger list (all names)
-    passenger_names_list = []
-    if svc_type == "Flight":
-        st.markdown("##### Passengers")
-        raw_passengers = pax.get("passenger_names") or []
-        if not raw_passengers and pax.get("contact_name"):
-            raw_passengers = [pax["contact_name"]]
-        default_pax_text = "\n".join(raw_passengers)
-        pax_text = st.text_area(
-            "All passengers (one per line — first name and surname)",
-            value=default_pax_text, key="v_passengers",
-            help="Each line = one passenger. These names appear on the voucher.",
-            height=max(80, len(raw_passengers) * 28),
-        )
-        passenger_names_list = [n.strip() for n in pax_text.split("\n") if n.strip()]
-        pax_count = len(passenger_names_list)
-        contact_name = passenger_names_list[0] if passenger_names_list else pax.get("contact_name", "")
-        st.caption(f"{pax_count} passenger(s)")
-    else:
-        col_p1, col_p2 = st.columns(2)
-        with col_p1:
-            pax_count = st.number_input("Number of passengers", min_value=0,
-                                         value=pax.get("total_pax", 0), key="v_pax")
-        with col_p2:
-            contact_name = st.text_input("Main guest name",
-                                          value=pax.get("contact_name", ""), key="v_lead")
+    # Build default passengers from API data
+    raw_pax_list = pax.get("passengers") or []
+    if not raw_pax_list:
+        # Fallback: build from names list
+        for pname in (pax.get("passenger_names") or []):
+            parts = pname.split(" ", 1)
+            raw_pax_list.append({
+                "title": "", "first_name": parts[0] if parts else "",
+                "last_name": parts[1] if len(parts) > 1 else "",
+                "phone": "", "nationality": "", "street": "", "postal_code": "", "city": "",
+            })
+    if not raw_pax_list and pax.get("contact_name"):
+        parts = pax["contact_name"].split(" ", 1)
+        raw_pax_list.append({
+            "title": "", "first_name": parts[0] if parts else "",
+            "last_name": parts[1] if len(parts) > 1 else "",
+            "phone": pax.get("contact_phone", ""), "nationality": "", "street": "", "postal_code": "", "city": "",
+        })
+
+    # Session state for dynamic passenger count
+    if "v_pax_count" not in st.session_state:
+        st.session_state["v_pax_count"] = max(len(raw_pax_list), 1)
+    num_pax = st.session_state["v_pax_count"]
+
+    title_opts = ["", "Mr", "Mrs", "Ms"]
+    edited_passengers = []
+    for i in range(num_pax):
+        defaults = raw_pax_list[i] if i < len(raw_pax_list) else {}
+        is_main = (i == 0)
+        label = f"**Main contact** (Traveler {i+1})" if is_main else f"Traveler {i+1}"
+        st.markdown(label)
+        c1, c2, c3, c4 = st.columns([1, 2, 2, 2])
+        with c1:
+            pre_title = defaults.get("title", "")
+            t_idx = 0
+            for ti, t in enumerate(title_opts):
+                if t.upper() == pre_title.upper():
+                    t_idx = ti
+                    break
+            title = st.selectbox("Title", title_opts, index=t_idx, key=f"v_pax_title_{i}", label_visibility="collapsed")
+        with c2:
+            first_name = st.text_input("First name", value=defaults.get("first_name", ""), key=f"v_pax_fn_{i}")
+        with c3:
+            last_name = st.text_input("Last name", value=defaults.get("last_name", ""), key=f"v_pax_ln_{i}")
+        with c4:
+            pax_phone = st.text_input("Phone", value=defaults.get("phone", ""), key=f"v_pax_ph_{i}")
+        c5, c6, c7 = st.columns(3)
+        with c5:
+            nationality = st.text_input("Nationality", value=defaults.get("nationality", ""), key=f"v_pax_nat_{i}")
+        with c6:
+            city = st.text_input("City", value=defaults.get("city", ""), key=f"v_pax_city_{i}")
+        with c7:
+            country = st.text_input("Country", value=defaults.get("nationality", ""), key=f"v_pax_country_{i}")
+        edited_passengers.append({
+            "title": title, "first_name": first_name, "last_name": last_name,
+            "phone": pax_phone, "nationality": nationality, "city": city, "country": country,
+        })
+
+    col_add, col_rem = st.columns(2)
+    with col_add:
+        if st.button("+ Add traveler", key="v_add_pax"):
+            st.session_state["v_pax_count"] = num_pax + 1
+            st.rerun()
+    with col_rem:
+        if num_pax > 1 and st.button("- Remove last", key="v_rem_pax"):
+            st.session_state["v_pax_count"] = num_pax - 1
+            st.rerun()
+
+    passenger_names_list = [f"{p['first_name']} {p['last_name']}".strip() for p in edited_passengers if p['first_name'] or p['last_name']]
+    pax_count = len(edited_passengers)
+    contact_name = passenger_names_list[0] if passenger_names_list else pax.get("contact_name", "")
 
     col_s1, col_s2 = st.columns(2)
     with col_s1:
@@ -2133,6 +2206,8 @@ def render_voucher_creation_flow(client):
         "emergency_email": "info@momira.de",
         "remarks": remarks,
         "voucher_description": voucher_description,
+        "passengers": edited_passengers,
+        "passenger_names": passenger_names_list,
     }
     if svc_type == "Transfer":
         voucher_data.update({
@@ -2159,7 +2234,6 @@ def render_voucher_creation_flow(client):
             "cabin_class": cabin_class,
             "baggage_allowance": baggage_allowance,
             "ticket_numbers": ticket_numbers,
-            "passenger_names": passenger_names_list,
         })
     elif svc_type == "Transport":
         voucher_data.update({
