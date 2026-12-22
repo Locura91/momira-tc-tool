@@ -1055,45 +1055,29 @@ def _resolve_supplier_id(svc: Dict) -> str:
 
 
 def _enrich_supplier_info(services: List[Dict], client=None) -> None:
-    """Fetch contract supplier details (legalName, emergencyNumber, remarks) from TC API."""
-    _dbg: List[str] = []
-    # Always use _get_booking_client() which has get_supplier method
-    # The client from app.py (api_client.TravelCompositorAPI) does NOT have get_supplier
-    _client = None
-    if client and hasattr(client, "get_supplier"):
-        _client = client
-    else:
+    """Fetch contract supplier details (emergencyNumber, remarks) from TC supplier API."""
+    # app.py passes a client from api_client which lacks get_supplier;
+    # always fall back to travelcompositor_api which has the method
+    _client = client if client and hasattr(client, "get_supplier") else None
+    if not _client:
         try:
             _client = _get_booking_client()
-        except Exception as _e:
-            _dbg.append(f"FALLBACK_CLIENT_FAIL:{_e}")
-    if not _client:
-        _dbg.append("NO_CLIENT_WITH_GET_SUPPLIER")
-        for s in services:
-            s["_enrich_debug"] = _dbg
+        except Exception:
+            return
+    if not _client or not hasattr(_client, "get_supplier"):
         return
-    _dbg.append(f"client={type(_client).__name__}, has_get_supplier=True")
     supplier_cache: Dict[str, Dict] = {}
     for svc in services:
         raw = svc.get("_raw") or {}
-        is_contract = _is_momira_supplier(raw) or _is_momira_supplier(svc)
-        svc_name = svc.get("name", "?")[:40]
-        svc_supplier = svc.get("supplier", "")
-        if not is_contract:
+        if not (_is_momira_supplier(raw) or _is_momira_supplier(svc)):
             continue
         sid = _resolve_supplier_id(svc)
         if not sid:
-            _dbg.append(f"NO_SID:{svc_name}")
             continue
         if sid not in supplier_cache:
             try:
-                data = _client.get_supplier(sid)
-                supplier_cache[sid] = data or {}
-                _phone = (data or {}).get("emergencyNumber")
-                _err = (data or {}).get("error")
-                _dbg.append(f"API({sid}):phone={_phone!r},err={_err!r},keys={list((data or {}).keys())[:10]}")
-            except Exception as exc:
-                _dbg.append(f"EXCEPT({sid}):{exc}")
+                supplier_cache[sid] = _client.get_supplier(sid) or {}
+            except Exception:
                 supplier_cache[sid] = {}
         info = supplier_cache[sid]
         if info and "error" not in info:
@@ -1102,15 +1086,7 @@ def _enrich_supplier_info(services: List[Dict], client=None) -> None:
                 info.get("emergencyNumber") or info.get("emergencyPhone")
                 or info.get("mobile") or info.get("phoneNumber") or ""
             )
-            _notes = (info.get("notes") or "").strip()
-            _remarks = (info.get("remarks") or "").strip()
-            _combined = "\n".join(p for p in [_notes, _remarks] if p)
-            svc["supplier_remarks_to_show"] = _combined
-            _dbg.append(f"SET:{svc_name[:20]}→phone={svc['supplier_emergency_phone']}")
-        elif info and "error" in info:
-            _dbg.append(f"ERR:{svc_name[:20]}→{info.get('error')}")
-    for s in services:
-        s["_enrich_debug"] = _dbg
+            svc["supplier_remarks_to_show"] = (info.get("remarks") or "").strip()
 
 
 def _filter_hotel_remarks(text: str) -> str:
@@ -2278,8 +2254,7 @@ def _render_supplier_contract_info(svc: Dict, lang: str = "en") -> str:
         elabel = "Notfallkontakt" if lang == "de" else "Emergency Contact"
         html += (f'<div style="background:#fff3f3;border:1px solid #ffcdd2;border-radius:4px;'
                  f'padding:6px 10px;margin-top:4px;font-size:11px">'
-                 f'<strong>&#128222; {elabel}:</strong> {_esc(emergency)}'
-                 f' &middot; info@momira.de</div>')
+                 f'<strong>&#128222; {elabel}:</strong> {_esc(emergency)}</div>')
     if rts:
         html += f'<div style="font-size:10px;color:#555;margin-top:2px;font-style:italic">{_esc(rts)}</div>'
     return html
@@ -2414,13 +2389,17 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["from"]}</span><br><span class="dv">{_esc(pickup)}</span></span>')
     if dropoff:
         details.append(f'<span class="svc-detail"><span class="dl">{L["to"]}</span><br><span class="dv">{_esc(dropoff)}</span></span>')
-    if pickup_time:
-        details.append(f'<span class="svc-detail"><span class="dl">{L["pickup_time"]}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
+    if pickup_time and flight_time and pickup_time == flight_time:
+        _time_lbl = "Abholzeit / Flugzeit" if L.get("_lang") == "de" else "Pickup / Flight time"
+        details.append(f'<span class="svc-detail"><span class="dl">{_time_lbl}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
     else:
-        _missing_lbl = "Abholzeit fehlt!" if L.get("_lang") == "de" else "Pickup time missing!"
-        details.append(f'<span class="svc-detail"><span class="dl" style="color:#e53935">{L["pickup_time"]}</span><br><span class="dv" style="color:#e53935;font-weight:700">{_missing_lbl}</span></span>')
-    if flight_time:
-        details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
+        if pickup_time:
+            details.append(f'<span class="svc-detail"><span class="dl">{L["pickup_time"]}</span><br><span class="dv">{_esc(pickup_time)}</span></span>')
+        else:
+            _missing_lbl = "Abholzeit fehlt!" if L.get("_lang") == "de" else "Pickup time missing!"
+            details.append(f'<span class="svc-detail"><span class="dl" style="color:#e53935">{L["pickup_time"]}</span><br><span class="dv" style="color:#e53935;font-weight:700">{_missing_lbl}</span></span>')
+        if flight_time:
+            details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
 
     remarks_raw = svc.get("remarks", "")
     _remarks_label = "Hinweise" if L.get("_lang") == "de" else "Remarks"
@@ -2943,13 +2922,6 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
 
     # Re-enrich in case session_state serialization lost supplier info
     _enrich_supplier_info(gen_services, client)
-
-    # DEBUG: show enrichment trace (temporary)
-    _enrich_trace = gen_services[0].get("_enrich_debug", []) if gen_services else []
-    if _enrich_trace:
-        st.error("🔍 ENRICH TRACE:\n" + "\n".join(str(x) for x in _enrich_trace))
-    else:
-        st.error("🔍 ENRICH TRACE: (empty — _enrich_supplier_info may not have run)")
 
     st.subheader(L["title"])
 
