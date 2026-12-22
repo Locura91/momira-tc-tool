@@ -537,6 +537,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "reseller": reseller,
         "booking_date": booking_date,
         "sales_channel": booking.get("salesChannel") or "",
+        "payment": booking.get("payment") or booking.get("paymentType") or "",
     }
 
 
@@ -615,6 +616,7 @@ def _generate_sicherungsschein_html(is_pauschalreise: bool, lang: str = "de") ->
         <p style="margin:0"><strong>R+V Allgemeine Versicherung AG</strong><br>Raiffeisenplatz 1<br>65189 Wiesbaden<br>Tel: +49 611 533-5859<br>www.reiseschaden.ruv.de</p>
       </div>
     </div>
+    <div style="background:#fff3cd;border:1px solid #e0c56a;padding:6px 10px;margin-top:12px;font-size:11px">{lbl_note}</div>
   </div>
 </div>"""
 
@@ -1966,6 +1968,38 @@ def render_voucher_creation_flow(client):
     pax = st.session_state.get("voucher_pax") or {}
     bnr = st.session_state.get("voucher_booking_ref", booking_ref)
 
+    # --- Add additional booking numbers ---
+    if "voucher_extra_bnrs" not in st.session_state:
+        st.session_state["voucher_extra_bnrs"] = []
+
+    with st.expander("Add another booking number", expanded=False):
+        extra_bnr = st.text_input("Additional booking number", value="BNR-", key="v_extra_bnr",
+                                   placeholder="BNR-1042").strip()
+        if st.button("Fetch & add services", key="v_extra_fetch", disabled=not extra_bnr or extra_bnr == "BNR-"):
+            with st.spinner(f"Fetching {extra_bnr}..."):
+                try:
+                    booking_client = _get_booking_client()
+                    extra_result = booking_client.get_booking("momiratravel", extra_bnr)
+                    if isinstance(extra_result, dict) and "error" in extra_result:
+                        st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
+                    else:
+                        extra_services = _extract_all_services(extra_result)
+                        for es in extra_services:
+                            es["_from_bnr"] = extra_bnr
+                        st.session_state["voucher_services"] = services + extra_services
+                        if extra_bnr not in st.session_state["voucher_extra_bnrs"]:
+                            st.session_state["voucher_extra_bnrs"].append(extra_bnr)
+                        # Merge BNR display
+                        all_bnrs = [bnr] + st.session_state["voucher_extra_bnrs"]
+                        st.session_state["voucher_booking_ref"] = ", ".join(all_bnrs)
+                        st.rerun()
+                except Exception as e:
+                    st.error(f"Failed: {e}")
+
+    if st.session_state["voucher_extra_bnrs"]:
+        st.info(f"Combined bookings: **{bnr}**")
+        bnr = st.session_state.get("voucher_booking_ref", bnr)
+
     if booking:
         st.success(f"Booking **{booking.get('bookingReference', bnr)}** loaded — "
                    f"{pax.get('adults', 0)} adults, {pax.get('children', 0)} children, "
@@ -2392,7 +2426,10 @@ def render_voucher_creation_flow(client):
     else:
         supplier = st.text_input("Supplier name (manual)", value=pre_supplier, key="v_supplier_manual")
 
-    is_marketplace = (pax.get("sales_channel") or "").upper() == "MARKETPLACE"
+    _sc = (pax.get("sales_channel") or "").upper()
+    _pay = (pax.get("payment") or "").upper()
+    _res = (pax.get("reseller") or "").upper()
+    is_marketplace = ("MARKETPLACE" in _sc or "MARKETPLACE" in _pay or "DERTOUR" in _res.replace(" ", ""))
     default_reseller = pax.get("reseller", "")
     if not default_reseller and is_marketplace:
         default_reseller = "DER Touristik Deutschland GmbH"
