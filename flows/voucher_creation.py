@@ -1054,15 +1054,25 @@ def _resolve_supplier_id(svc: Dict) -> str:
     return ""
 
 
-def _enrich_supplier_info(services: List[Dict], client) -> None:
+def _enrich_supplier_info(services: List[Dict], client=None) -> None:
     """Fetch contract supplier details (legalName, emergencyNumber, remarks) from TC API."""
     _dbg: List[str] = []
-    if not client:
-        _dbg.append("NO_CLIENT")
+    # Always use _get_booking_client() which has get_supplier method
+    # The client from app.py (api_client.TravelCompositorAPI) does NOT have get_supplier
+    _client = None
+    if client and hasattr(client, "get_supplier"):
+        _client = client
+    else:
+        try:
+            _client = _get_booking_client()
+        except Exception as _e:
+            _dbg.append(f"FALLBACK_CLIENT_FAIL:{_e}")
+    if not _client:
+        _dbg.append("NO_CLIENT_WITH_GET_SUPPLIER")
         for s in services:
             s["_enrich_debug"] = _dbg
         return
-    _dbg.append(f"client={type(client).__name__}, has_get_supplier={hasattr(client, 'get_supplier')}")
+    _dbg.append(f"client={type(_client).__name__}, has_get_supplier=True")
     supplier_cache: Dict[str, Dict] = {}
     for svc in services:
         raw = svc.get("_raw") or {}
@@ -1077,7 +1087,7 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
             continue
         if sid not in supplier_cache:
             try:
-                data = client.get_supplier(sid)
+                data = _client.get_supplier(sid)
                 supplier_cache[sid] = data or {}
                 _phone = (data or {}).get("emergencyNumber")
                 _err = (data or {}).get("error")
