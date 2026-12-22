@@ -2357,8 +2357,34 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
 </div>"""
 
 
+_TRANSFER_NAME_DE = [
+    ("One-way transfer", "Einweg-Transfer"),
+    ("One way transfer", "Einweg-Transfer"),
+    ("Round-trip transfer", "Hin- und Rücktransfer"),
+    ("Round trip transfer", "Hin- und Rücktransfer"),
+    ("Return transfer", "Rücktransfer"),
+    ("Private transfer", "Privater Transfer"),
+    ("Shared transfer", "Sammeltransfer"),
+    ("Shuttle transfer", "Shuttle-Transfer"),
+    ("Transfer from", "Transfer von"),
+    ("Transfer to", "Transfer nach"),
+    ("Transfer", "Transfer"),
+]
+
+
+def _translate_transfer_name(name: str, lang: str) -> str:
+    if lang != "de" or not name:
+        return name
+    for en, de in _TRANSFER_NAME_DE:
+        if name.lower().startswith(en.lower()):
+            return de + name[len(en):]
+    return name
+
+
 def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
-    name = _esc(svc.get("name", "") or "(unnamed)")
+    _raw_name = svc.get("name", "") or "(unnamed)"
+    _raw_name = _translate_transfer_name(_raw_name, L.get("_lang", "en"))
+    name = _esc(_raw_name)
     date = _fmt_date(svc.get("date", ""))
     pickup = svc.get("pickup_location", "") or svc.get("accommodation", "")
     dropoff = svc.get("dropoff_location", "") or svc.get("hub", "")
