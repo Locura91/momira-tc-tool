@@ -716,6 +716,8 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     direction = d.get("direction", "")
     cells = []
     cells.append(("Date", d.get("service_date", "")))
+    if d.get("transfer_type"):
+        cells.append(("Transfer Type", d["transfer_type"]))
     if direction == "outbound":
         cells.append(("Pickup Time", d.get("pickup_time", "") or "—"))
         if d.get("flight_time"):
@@ -1373,9 +1375,13 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
 
+    transfer_type = svc.get("transfer_type", "") or svc.get("vehicle_type", "")
+
     details = []
     if date:
         details.append(f'<span class="svc-detail"><span class="dl">{L["date"]}</span><br><span class="dv">{_esc(date)}</span></span>')
+    if transfer_type:
+        details.append(f'<span class="svc-detail"><span class="dl">Type</span><br><span class="dv">{_esc(transfer_type)}</span></span>')
     if pickup:
         details.append(f'<span class="svc-detail"><span class="dl">{L["from"]}</span><br><span class="dv">{_esc(pickup)}</span></span>')
     if dropoff:
@@ -1899,6 +1905,16 @@ def render_voucher_creation_flow(client):
         with col2:
             hub = st.text_input("Airport / Station", value=prefill.get("hub", ""), key="v_hub")
 
+        # Transfer type (private/shared)
+        transfer_type_opts = ["Private", "Shared", "Shuttle"]
+        pre_vtype = prefill.get("vehicle_type", "") or prefill.get("transfer_type", "")
+        vt_idx = 0
+        for vi, vt in enumerate(transfer_type_opts):
+            if vt.upper() == pre_vtype.upper():
+                vt_idx = vi
+                break
+        transfer_type = st.selectbox("Transfer type", transfer_type_opts, index=vt_idx, key="v_transfer_type")
+
         def _parse_time(t: str):
             if not t:
                 return None
@@ -2147,11 +2163,60 @@ def render_voucher_creation_flow(client):
     pax_count = len(edited_passengers)
     contact_name = passenger_names_list[0] if passenger_names_list else pax.get("contact_name", "")
 
+    # --- Supplier selection (dropdown from TC API) ---
+    # Cache supplier list in session
+    if "voucher_supplier_list" not in st.session_state:
+        try:
+            _client = _get_booking_client()
+            _all_sup = _client.get_all_suppliers()
+            if isinstance(_all_sup, list):
+                st.session_state["voucher_supplier_list"] = sorted(
+                    [s for s in _all_sup if s.get("commercialName") or s.get("legalName")],
+                    key=lambda s: (s.get("commercialName") or s.get("legalName") or "").lower()
+                )
+            else:
+                st.session_state["voucher_supplier_list"] = []
+        except Exception:
+            st.session_state["voucher_supplier_list"] = []
+
+    supplier_list = st.session_state["voucher_supplier_list"]
+    supplier_names = ["(manual entry)"] + [s.get("commercialName") or s.get("legalName") or s.get("id", "") for s in supplier_list]
+    pre_supplier = prefill.get("supplier", "")
+    sup_idx = 0
+    for si, sn in enumerate(supplier_names):
+        if sn and pre_supplier and sn.lower() == pre_supplier.lower():
+            sup_idx = si
+            break
+
     col_s1, col_s2 = st.columns(2)
     with col_s1:
-        supplier = st.text_input("Supplier name", value=prefill.get("supplier", ""), key="v_supplier")
+        supplier_pick = st.selectbox("Supplier", supplier_names, index=sup_idx, key="v_supplier_pick",
+                                      help="Select from TC suppliers or choose manual entry")
     with col_s2:
         supplier_ref = st.text_input("Supplier reference", value=prefill.get("supplier_ref", ""), key="v_sup_ref")
+
+    # Load supplier data when selected from dropdown
+    sup_data = st.session_state.get("voucher_supplier_data") or {}
+    if supplier_pick != "(manual entry)":
+        supplier = supplier_pick
+        # Find supplier in list and load full data if changed
+        prev_sup_pick = st.session_state.get("_voucher_prev_supplier")
+        if prev_sup_pick != supplier_pick:
+            st.session_state["_voucher_prev_supplier"] = supplier_pick
+            for s in supplier_list:
+                s_name = s.get("commercialName") or s.get("legalName") or ""
+                if s_name == supplier_pick:
+                    try:
+                        _client = _get_booking_client()
+                        _sup_detail = _client.get_supplier(str(s.get("id", "")))
+                        if isinstance(_sup_detail, dict) and "error" not in _sup_detail:
+                            st.session_state["voucher_supplier_data"] = _sup_detail
+                            sup_data = _sup_detail
+                    except Exception:
+                        pass
+                    break
+    else:
+        supplier = st.text_input("Supplier name (manual)", value=pre_supplier, key="v_supplier_manual")
 
     is_marketplace = (pax.get("sales_channel") or "").upper() == "MARKETPLACE"
     default_reseller = pax.get("reseller", "")
@@ -2166,32 +2231,22 @@ def render_voucher_creation_flow(client):
         help="Off by default — tick to add the DerTour logo next to the Momira logo in the voucher header.",
     )
 
-    # Pre-fill from supplier data if fetched
-    sup_data = st.session_state.get("voucher_supplier_data") or {}
-    # Try many possible key names for emergency phone
+    # Emergency phone + Remarks from supplier data (auto-filled when supplier selected)
     default_emergency_phone = (
         sup_data.get("emergencyPhone") or sup_data.get("emergencyTelephone")
         or sup_data.get("emergencyMobile") or sup_data.get("emergencyContact")
         or sup_data.get("mobile") or sup_data.get("phone") or sup_data.get("telephone")
         or sup_data.get("contactPhone") or sup_data.get("contactMobile") or ""
     )
-    default_emergency_email = "info@momira.de"
-    # Use supplier's "Remarks To Show" as default remarks (contains hotline numbers etc.)
     default_remarks_to_show = (
         sup_data.get("remarksToShow") or sup_data.get("remarkstoshow")
         or sup_data.get("remarks_to_show") or sup_data.get("remarks")
         or prefill.get("remarks", "") or ""
     )
 
-    col_e1, col_e2 = st.columns(2)
-    with col_e1:
-        emergency_phone = st.text_input("Supplier emergency phone", value=default_emergency_phone,
-                                         key="v_emergency",
-                                         help="Emergency contact number from the supplier contract")
-    with col_e2:
-        emergency_email = st.text_input("Supplier email", value=default_emergency_email,
-                                         key="v_emergency_email",
-                                         help="Supplier contact email")
+    emergency_phone = st.text_input("Supplier emergency phone", value=default_emergency_phone,
+                                     key="v_emergency",
+                                     help="Auto-filled from supplier contract. Edit if needed.")
 
     remarks = st.text_area(
         "Remarks (from supplier — hotline numbers, meeting instructions etc.)",
@@ -2232,6 +2287,7 @@ def render_voucher_creation_flow(client):
             "accommodation": accommodation,
             "hub": hub,
             "direction": direction,
+            "transfer_type": transfer_type,
         })
     elif svc_type == "Flight":
         voucher_data.update({
