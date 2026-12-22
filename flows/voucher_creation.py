@@ -674,7 +674,8 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             "option_name": "",
             "supplier": "",
             "supplier_ref": pnr,
-            "remarks": f"PNR: {pnr}" + (f" | Tickets: {tickets}" if tickets else ""),
+            "ticket_numbers": f.get("ticket_numbers", "") or tickets,
+            "remarks": "",
             "supplier_id": "",
             "_raw": {},
             "_from_flight_doc": True,
@@ -2232,6 +2233,12 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     pnr_html = f'<div class="pnr"><strong>{L["pnr"]}:</strong> {_esc(pnr)}</div>' if pnr else ""
     tickets = svc.get("ticket_numbers", "")
     tickets_html = f'<div class="pnr"><strong>Ticket(s):</strong> {_esc(tickets)}</div>' if tickets else ""
+    baggage = svc.get("baggage_allowance", "")
+    baggage_label = "Freigepäck" if L.get("_lang") == "de" else "Baggage"
+    baggage_html = f'<div class="pnr"><strong>{baggage_label}:</strong> {_esc(baggage)}</div>' if baggage else ""
+    operated = svc.get("operated_by", "")
+    operated_label = "Durchgeführt von" if L.get("_lang") == "de" else "Operated by"
+    operated_html = f'<div class="pnr"><strong>{operated_label}:</strong> {_esc(operated)}</div>' if operated else ""
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
     hint = L.get("flight_hint", "")
@@ -2270,6 +2277,8 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     {checkin_reminder}
     {pnr_html}
     {tickets_html}
+    {baggage_html}
+    {operated_html}
     {_render_supplier_contract_info(svc)}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
