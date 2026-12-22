@@ -148,7 +148,7 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "dropoff_location": to_place.get("name", ""),
             "pickup_time": pickup_time,
             "vehicle_type": svc.get("vehicleType") or "",
-            "supplier": _t_prov if _t_is_contract else (svc.get("supplierName") or ""),
+            "supplier": svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
             "remarks": remarks_str,
             "flight_number": flight_num,
@@ -300,7 +300,7 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "language": svc.get("language") or "",
             "inclusions": svc.get("inclusions") or svc.get("included") or "",
             "exclusions": svc.get("exclusions") or svc.get("excluded") or "",
-            "supplier": _tk_prov if _tk_is_contract else (svc.get("supplierName") or svc.get("supplier") or ""),
+            "supplier": svc.get("supplierName") or svc.get("supplier") or "",
             "supplier_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
             "provider": "" if _tk_is_contract else _tk_prov,
             "provider_ref": svc.get("providerBookingReference") or svc.get("bookingReference") or "",
@@ -362,19 +362,25 @@ def _extract_hotels(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
         room_desc = ", ".join(r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType") or "" for r in rooms if r.get("roomTypeDescription") or r.get("roomDescription") or r.get("roomType"))
         _prov = svc.get("operatorProvider") or svc.get("providerDescription") or ""
         _is_contract = "contract" in _prov.lower()
+        _hdata = svc.get("hotelData") or {}
+        _h_addr = _hdata.get("address") or ""
+        _h_phone = _hdata.get("phoneNumber") or ""
+        _h_postal = _hdata.get("postalCode") or ""
         results.append({
             "type": "Accommodation",
             "name": svc.get("hotelName") or svc.get("locationName") or "",
             "date": date_part,
             "hotel_name": svc.get("hotelName") or "",
             "destination": svc.get("destinationName") or svc.get("locationName") or "",
+            "hotel_address": f"{_h_addr}, {_h_postal}" if _h_addr and _h_postal else _h_addr,
+            "hotel_phone": _h_phone,
             "room_type": room_desc,
             "meal_type": svc.get("mealPlan") or "",
             "category": svc.get("category") or "",
             "checkin_date": date_part,
             "checkout_date": end_part,
             "num_nights": nights if nights > 0 else 1,
-            "supplier": _prov if _is_contract else (svc.get("supplierName") or ""),
+            "supplier": svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
             "provider": "" if _is_contract else _prov,
             "provider_ref": svc.get("providerBookingReference") or "",
@@ -2313,6 +2319,11 @@ def render_voucher_creation_flow(client):
 
     elif svc_type == "Accommodation":
         hotel_name = st.text_input("Hotel name *", value=prefill.get("hotel_name", ""), key="v_hotel_name")
+        ha_col1, ha_col2 = st.columns([3, 1])
+        with ha_col1:
+            hotel_address = st.text_input("Hotel address", value=prefill.get("hotel_address", ""), key="v_hotel_addr")
+        with ha_col2:
+            hotel_phone = st.text_input("Hotel phone", value=prefill.get("hotel_phone", ""), key="v_hotel_phone")
 
         col1, col2 = st.columns(2)
         with col1:
