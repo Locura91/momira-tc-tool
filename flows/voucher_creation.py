@@ -783,9 +783,6 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
-    desc_html = ""
-    if d.get("description"):
-        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
     hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
@@ -799,7 +796,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=hint_html + desc_html + remarks_html,
+        remarks_html=hint_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -937,9 +934,6 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
 
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
-    desc_html = ""
-    if d.get("description"):
-        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
     hint_html = '<div class="v-hint">Please be at the airport at least 2 hours before departure for international flights.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
@@ -953,7 +947,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=change_warning + passenger_html + manage_html + hint_html + desc_html + remarks_html,
+        remarks_html=change_warning + passenger_html + manage_html + hint_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -985,10 +979,6 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
 
-    desc_html = ""
-    if d.get("description"):
-        desc_html = f'<div class="v-remarks"><div class="v-remarks-label">Tour Description</div><div class="v-remarks-text">{_esc(d["description"])}</div></div>'
-
     # Inclusions / exclusions
     incl_html = ""
     if d.get("inclusions"):
@@ -1015,7 +1005,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         route_html="",
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=hint_html + desc_html + incl_html + remarks_html,
+        remarks_html=hint_html + incl_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -1482,7 +1472,6 @@ def render_voucher_creation_flow(client):
         with col_n4:
             new_airline = st.text_input("New airline", value="", key="v_new_airline")
 
-        description = st.text_area("Additional notes", value=prefill.get("description", ""), key="v_desc")
 
     elif svc_type == "Transport":
         col1, col2 = st.columns(2)
@@ -1503,7 +1492,6 @@ def render_voucher_creation_flow(client):
         with col6:
             arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
 
-        description = st.text_area("Transport description", value=prefill.get("description", ""), key="v_desc")
 
     elif svc_type == "Accommodation":
         st.markdown("##### Hotel Details")
@@ -1543,8 +1531,6 @@ def render_voucher_creation_flow(client):
                                           key="v_nights")
 
     else:  # Excursion / Ticket
-        description = st.text_area("Tour description", value=prefill.get("description", ""), key="v_desc")
-
         col1, col2 = st.columns(2)
         with col1:
             start_time = st.text_input("Start time", value=prefill.get("start_time", ""), key="v_start")
@@ -1561,7 +1547,7 @@ def render_voucher_creation_flow(client):
         exclusions = st.text_area("Exclusions (one per line)", value=prefill.get("exclusions", ""), key="v_excl")
 
     # --- Voucher description (from TC voucherDescription, editable) ---
-    default_vdesc = _strip_html(prefill.get("voucher_description", ""))
+    default_vdesc = _strip_html(prefill.get("voucher_description", "") or prefill.get("description", ""))
     voucher_description = st.text_area(
         "Voucher description",
         value=default_vdesc,
@@ -1702,7 +1688,6 @@ def render_voucher_creation_flow(client):
             "new_flight_number": new_flight_number,
             "new_airline": new_airline,
             "passenger_names": passenger_names_list,
-            "description": description,
         })
     elif svc_type == "Transport":
         voucher_data.update({
@@ -1712,7 +1697,6 @@ def render_voucher_creation_flow(client):
             "arrival_time": arr_time,
             "flight_number": flight_number,
             "airline": airline,
-            "description": description,
         })
     elif svc_type == "Accommodation":
         checkout_date = ""
@@ -1731,7 +1715,6 @@ def render_voucher_creation_flow(client):
         })
     else:
         voucher_data.update({
-            "description": description,
             "start_time": start_time,
             "meeting_point": meeting_point,
             "duration": duration,
