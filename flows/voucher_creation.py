@@ -764,20 +764,25 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     cells = []
     cells.append(("Date", d.get("service_date", "")))
     if d.get("flight_number"):
-        cells.append(("Flight / Ferry Number", d["flight_number"]))
+        cells.append(("Train/Bus/Ferry No.", d["flight_number"]))
     if d.get("airline"):
-        cells.append(("Airline / Carrier", d["airline"]))
+        cells.append(("Carrier", d["airline"]))
     if d.get("departure_time"):
         cells.append(("Departure Time", d["departure_time"]))
     if d.get("arrival_time"):
         cells.append(("Arrival Time", d["arrival_time"]))
+    if d.get("cabin_class"):
+        cells.append(("Class", d["cabin_class"]))
+    pnr = d.get("pnr", "") or d.get("supplier_ref", "")
+    if pnr:
+        cells.append(("Booking Code", pnr))
+    if d.get("ticket_numbers"):
+        cells.append(("Ticket Number(s)", d["ticket_numbers"]))
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
-    if d.get("supplier_ref") and not d.get("is_marketplace"):
-        cells.append(("Supplier Ref.", d["supplier_ref"]))
 
     cells_html = _build_grid_cells(cells)
     route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
@@ -869,68 +874,42 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
     """Generate a flight-specific voucher with passenger list, baggage, change tracking, manage-booking link."""
     logo_uri = _logo_data_uri()
 
-    # Flight details grid with change tracking
     cells_parts = []
     cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Date</div><div class="v-cell-value">{_esc(d.get("service_date", ""))}</div></div>')
-    cells_parts.append(_build_change_cell("Airline", d.get("airline", ""), d.get("new_airline", "")))
-    cells_parts.append(_build_change_cell("Flight Number", d.get("flight_number", ""), d.get("new_flight_number", "")))
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Airline</div><div class="v-cell-value">{_esc(d.get("airline", ""))}</div></div>')
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Flight Number</div><div class="v-cell-value">{_esc(d.get("flight_number", ""))}</div></div>')
 
-    # PNR / File Key — prominently displayed
     pnr = d.get("pnr", "") or d.get("supplier_ref", "")
     if pnr:
-        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">PNR / File Key</div>'
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">PNR / Booking Code</div>'
                            f'<div class="v-cell-value" style="font-weight:700;font-size:14px;letter-spacing:0.5px">{_esc(pnr)}</div></div>')
 
-    cells_parts.append(_build_change_cell("Departure Time", d.get("departure_time", ""), d.get("new_departure_time", "")))
-    cells_parts.append(_build_change_cell("Arrival Time", d.get("arrival_time", ""), d.get("new_arrival_time", "")))
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Departure Time</div><div class="v-cell-value">{_esc(d.get("departure_time", ""))}</div></div>')
+    cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Arrival Time</div><div class="v-cell-value">{_esc(d.get("arrival_time", ""))}</div></div>')
 
-    # Cabin class
     cabin = d.get("cabin_class", "")
     if cabin:
-        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Cabin Class</div><div class="v-cell-value">{_esc(cabin)}</div></div>')
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Class</div><div class="v-cell-value">{_esc(cabin)}</div></div>')
 
-    # Baggage
-    baggage_text = d.get("baggage_display", "") or _fmt_baggage(d.get("baggage_allowance", ""), d.get("baggage_type", ""))
-    if baggage_text:
-        cells_parts.append(f'<div class="v-cell full"><div class="v-cell-label">Baggage Included</div>'
-                           f'<div class="v-cell-value" style="font-weight:600">&#128188; {_esc(baggage_text)}</div></div>')
+    baggage = d.get("baggage_allowance", "")
+    if baggage:
+        cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Baggage</div><div class="v-cell-value">{_esc(baggage)}</div></div>')
+
+    tickets = d.get("ticket_numbers", "")
+    if tickets:
+        cells_parts.append(f'<div class="v-cell full"><div class="v-cell-label">Ticket Number(s)</div><div class="v-cell-value">{_esc(tickets)}</div></div>')
 
     if d.get("reseller"):
         cells_parts.append(f'<div class="v-cell"><div class="v-cell-label">Reseller</div><div class="v-cell-value">{_esc(d["reseller"])}</div></div>')
 
-    # Pad to even
     if len(cells_parts) % 2 == 1:
         cells_parts.append('<div class="v-cell"></div>')
     cells_html = "\n".join(cells_parts)
 
     route_html = _build_route(d.get("departure_location", ""), d.get("arrival_location", ""), from_label="DEPARTURE", to_label="ARRIVAL")
 
-    # Schedule change warning
-    change_warning = ""
-    changes = []
-    if d.get("new_departure_time") and d["new_departure_time"].strip() != d.get("departure_time", "").strip():
-        changes.append(f"Departure: {d['departure_time']} → {d['new_departure_time']}")
-    if d.get("new_arrival_time") and d["new_arrival_time"].strip() != d.get("arrival_time", "").strip():
-        changes.append(f"Arrival: {d['arrival_time']} → {d['new_arrival_time']}")
-    if d.get("new_flight_number") and d["new_flight_number"].strip() != d.get("flight_number", "").strip():
-        changes.append(f"Flight: {d['flight_number']} → {d['new_flight_number']}")
-    if d.get("new_airline") and d["new_airline"].strip() != d.get("airline", "").strip():
-        changes.append(f"Airline: {d['airline']} → {d['new_airline']}")
-    if changes:
-        items = "<br>".join(f"&bull; {_esc(c)}" for c in changes)
-        change_warning = (f'<div style="background:#fff7ed;border:1px solid #fed7aa;border-left:3px solid #c05000;'
-                          f'border-radius:7px;padding:8px 12px;margin-bottom:10px">'
-                          f'<div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#c05000;margin-bottom:3px">'
-                          f'&#9888; Schedule Change</div>'
-                          f'<div style="font-size:12px;color:#92400e;line-height:1.6">{items}</div></div>')
-
-    # Passenger table
     passengers = d.get("passenger_names") or []
     passenger_html = _build_passenger_table(passengers)
-
-    # Manage booking button
-    airline_code = d.get("airline_iata", "") or d.get("airline", "")
-    manage_html = _build_manage_booking_button(airline_code, pnr)
 
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
@@ -947,7 +926,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=change_warning + passenger_html + manage_html + hint_html + remarks_html,
+        remarks_html=passenger_html + hint_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -963,11 +942,18 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         cells.append(("Start Time", d["start_time"]))
     if d.get("meeting_point"):
         cells.append(("Meeting Point", d["meeting_point"]))
-    if d.get("duration"):
-        cells.append(("Duration", d["duration"]))
-    if d.get("language"):
-        cells.append(("Language", d["language"]))
-    cells.append(("Passengers", str(d.get("pax_count", ""))))
+    # Ticket counts
+    t_adults = d.get("ticket_adults", 0)
+    t_children = d.get("ticket_children", 0)
+    pax_parts = []
+    if t_adults:
+        pax_parts.append(f"{t_adults} {'Adult' if int(t_adults) == 1 else 'Adults'}")
+    if t_children:
+        pax_parts.append(f"{t_children} {'Child' if int(t_children) == 1 else 'Children'}")
+    if pax_parts:
+        cells.append(("Tickets", ", ".join(pax_parts)))
+    else:
+        cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
@@ -978,19 +964,6 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
     cells_html = _build_grid_cells(cells)
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
-
-    # Inclusions / exclusions
-    incl_html = ""
-    if d.get("inclusions"):
-        items = [i.strip() for i in d["inclusions"].split("\n") if i.strip()]
-        if items:
-            li = "".join(f'<li><span class="icon">&#10003;</span> {_esc(i)}</li>' for i in items)
-            incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Included</div><ul class="v-incl-list included">{li}</ul></div>'
-    if d.get("exclusions"):
-        items = [i.strip() for i in d["exclusions"].split("\n") if i.strip()]
-        if items:
-            li = "".join(f'<li><span class="icon">&#10007;</span> {_esc(i)}</li>' for i in items)
-            incl_html += f'<div class="v-incl-section"><div class="v-incl-title">Not Included</div><ul class="v-incl-list excluded">{li}</ul></div>'
 
     hint_html = '<div class="v-hint">We advise to be 15 minutes prior at the meeting point.</div>'
     reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
@@ -1005,7 +978,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         route_html="",
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=hint_html + incl_html + remarks_html,
+        remarks_html=hint_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -1332,6 +1305,8 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
 
     type_label = "Flight" if svc.get("type") == "Flight" else "Transport"
     pnr_html = f'<div class="pnr"><strong>{L["pnr"]}:</strong> {_esc(pnr)}</div>' if pnr else ""
+    tickets = svc.get("ticket_numbers", "")
+    tickets_html = f'<div class="pnr"><strong>Ticket(s):</strong> {_esc(tickets)}</div>' if tickets else ""
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
     hint = L.get("flight_hint", "")
@@ -1352,6 +1327,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
       <tbody>{rows}</tbody>
     </table>
     {pnr_html}
+    {tickets_html}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
   </div>
@@ -1421,6 +1397,10 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
     if room:
         details.append(f'<span class="svc-detail"><span class="dl">{L["room"]}</span><br><span class="dv">{_esc(room)}</span></span>')
 
+    provider = svc.get("provider", "")
+    booking_ref = svc.get("accomm_booking_ref", "") or svc.get("supplier_ref", "")
+    provider_html = f'<div class="pnr"><strong>{L["supplier"]}:</strong> {_esc(provider)}</div>' if provider else ""
+    ref_html = f'<div class="pnr"><strong>{L["supplier_ref"]}:</strong> {_esc(booking_ref)}</div>' if booking_ref else ""
     payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
 
     return f"""<div class="svc">
@@ -1431,6 +1411,8 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict) -> str:
   <div class="svc-body">
     <div class="svc-name">{name}</div>
     <div>{"".join(details)}</div>
+    {provider_html}
+    {ref_html}
     {payable_html}
     {vdesc_html}
   </div>
@@ -1442,8 +1424,8 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
     date = _fmt_date(svc.get("date", ""))
     start_time = svc.get("start_time", "")
     meeting = svc.get("meeting_point", "")
-    duration = svc.get("duration", "")
-    language = svc.get("language", "")
+    ticket_adults = svc.get("ticket_adults", 0)
+    ticket_children = svc.get("ticket_children", 0)
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
 
@@ -1454,10 +1436,15 @@ def _render_combined_ticket(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["start_time"]}</span><br><span class="dv">{_esc(start_time)}</span></span>')
     if meeting:
         details.append(f'<span class="svc-detail"><span class="dl">{L["meeting_point"]}</span><br><span class="dv">{_esc(meeting)}</span></span>')
-    if duration:
-        details.append(f'<span class="svc-detail"><span class="dl">{L["duration"]}</span><br><span class="dv">{_esc(duration)}</span></span>')
-    if language:
-        details.append(f'<span class="svc-detail"><span class="dl">{L["language"]}</span><br><span class="dv">{_esc(language)}</span></span>')
+
+    pax_parts = []
+    if ticket_adults:
+        pax_parts.append(f"{ticket_adults} {'Adult' if int(ticket_adults) == 1 else 'Adults'}")
+    if ticket_children:
+        pax_parts.append(f"{ticket_children} {'Child' if int(ticket_children) == 1 else 'Children'}")
+    pax_str = ", ".join(pax_parts)
+    if pax_str:
+        details.append(f'<span class="svc-detail"><span class="dl">{L["pax"]}</span><br><span class="dv">{_esc(pax_str)}</span></span>')
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -1546,6 +1533,8 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
     logo_uri = _logo_data_uri()
     cells = []
     cells.append(("Hotel", d.get("hotel_name", "")))
+    if d.get("room_type"):
+        cells.append(("Room Type", d["room_type"]))
     cells.append(("Meal Type", d.get("meal_type", "")))
     if d.get("checkin_date"):
         cells.append(("Check-in", _fmt_date(d["checkin_date"])))
@@ -1557,11 +1546,12 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
         cells.append(("Reseller", d["reseller"]))
-    cells.append(("Supplier", d.get("supplier", "")))
-    if d.get("hotel_supplier_ref"):
-        cells.append(("Hotel Supplier Ref.", d["hotel_supplier_ref"]))
+    if d.get("provider"):
+        cells.append(("Provider", d["provider"]))
     if d.get("accomm_booking_ref"):
         cells.append(("Booking Ref.", d["accomm_booking_ref"]))
+    if d.get("payable_at_property"):
+        cells.append(("Payable at Property", d["payable_at_property"]))
     if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
 
@@ -1897,34 +1887,26 @@ def render_voucher_creation_flow(client):
             airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
 
     elif svc_type == "Flight":
-        st.markdown("##### Flight Details")
         col1, col2 = st.columns(2)
         with col1:
-            dep_loc = st.text_input("Departure airport", value=prefill.get("departure_location", ""), key="v_dep")
+            dep_loc = st.text_input("From (airport code) *", value=prefill.get("departure_location", ""), key="v_dep")
         with col2:
-            arr_loc = st.text_input("Arrival airport", value=prefill.get("arrival_location", ""), key="v_arr")
+            arr_loc = st.text_input("To (airport code) *", value=prefill.get("arrival_location", ""), key="v_arr")
 
         col3, col4 = st.columns(2)
         with col3:
-            airline = st.text_input("Airline", value=prefill.get("airline", ""), key="v_airline")
+            dep_time = st.text_input("Departure time *", value=prefill.get("departure_time", ""), key="v_dep_time")
         with col4:
-            flight_number = st.text_input("Flight number", value=prefill.get("flight_number", ""), key="v_flight")
+            arr_time = st.text_input("Arrival time *", value=prefill.get("arrival_time", ""), key="v_arr_time")
 
         col5, col6 = st.columns(2)
         with col5:
-            dep_time = st.text_input("Departure time", value=prefill.get("departure_time", ""), key="v_dep_time")
+            flight_number = st.text_input("Flight number *", value=prefill.get("flight_number", ""), key="v_flight")
         with col6:
-            arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
+            airline = st.text_input("Airline *", value=prefill.get("airline", ""), key="v_airline")
 
-        # PNR / File Key
-        pnr = st.text_input("PNR / File Key (airline booking reference)",
-                             value=prefill.get("supplier_ref", ""), key="v_pnr",
-                             help="The airline reservation code — needed for Manage My Booking")
-
-        # Baggage & cabin
-        st.markdown("##### Baggage & Cabin")
-        col_b1, col_b2, col_b3 = st.columns(3)
-        with col_b1:
+        col7, col8 = st.columns(2)
+        with col7:
             pre_cabin = prefill.get("cabin_class", "")
             cabin_opts = ["Economy", "Premium Economy", "Business", "First"]
             cabin_idx = 0
@@ -1932,75 +1914,69 @@ def render_voucher_creation_flow(client):
                 if c.upper().replace(" ", "_") == pre_cabin.upper().replace(" ", "_") or c.upper() == pre_cabin.upper():
                     cabin_idx = i
                     break
-            cabin_class = st.selectbox("Cabin class", cabin_opts, index=cabin_idx, key="v_cabin")
-        with col_b2:
-            pre_bag = prefill.get("baggage_allowance", "1")
-            baggage_allowance = st.text_input("Baggage allowance", value=pre_bag, key="v_baggage",
-                                               help="Number of pieces or kg")
-        with col_b3:
-            pre_bag_type = prefill.get("baggage_type", "PC")
-            bag_type_opts = ["PC (pieces)", "KG (kilograms)"]
-            bag_idx = 0 if pre_bag_type.upper() != "KG" else 1
-            baggage_type_sel = st.selectbox("Type", bag_type_opts, index=bag_idx, key="v_baggage_type")
-            baggage_type = "PC" if "PC" in baggage_type_sel else "KG"
+            cabin_class = st.selectbox("Class *", cabin_opts, index=cabin_idx, key="v_cabin")
+        with col8:
+            pnr = st.text_input("PNR / Booking code *", value=prefill.get("supplier_ref", ""), key="v_pnr")
 
-        # Schedule changes
-        st.markdown("##### Schedule Changes *(leave empty if no change)*")
-        col_n1, col_n2 = st.columns(2)
-        with col_n1:
-            new_dep_time = st.text_input("New departure time", value="", key="v_new_dep_time")
-        with col_n2:
-            new_arr_time = st.text_input("New arrival time", value="", key="v_new_arr_time")
-        col_n3, col_n4 = st.columns(2)
-        with col_n3:
-            new_flight_number = st.text_input("New flight number", value="", key="v_new_flight")
-        with col_n4:
-            new_airline = st.text_input("New airline", value="", key="v_new_airline")
-
+        col9, col10 = st.columns(2)
+        with col9:
+            ticket_numbers = st.text_input("Ticket number(s)", value=prefill.get("ticket_numbers", ""), key="v_tickets",
+                                            help="Optional — comma-separated if multiple")
+        with col10:
+            baggage_allowance = st.text_input("Baggage", value=prefill.get("baggage_allowance", ""), key="v_baggage",
+                                               help="Optional — e.g. 1PC or 23KG")
 
     elif svc_type == "Transport":
         col1, col2 = st.columns(2)
         with col1:
-            dep_loc = st.text_input("Departure location", value=prefill.get("departure_location", ""), key="v_dep")
+            dep_loc = st.text_input("From (station/city) *", value=prefill.get("departure_location", ""), key="v_dep")
         with col2:
-            arr_loc = st.text_input("Arrival location", value=prefill.get("arrival_location", ""), key="v_arr")
+            arr_loc = st.text_input("To (station/city) *", value=prefill.get("arrival_location", ""), key="v_arr")
 
         col3, col4 = st.columns(2)
         with col3:
-            flight_number = st.text_input("Flight / ferry number", value=prefill.get("flight_number", ""), key="v_flight")
+            dep_time = st.text_input("Departure time *", value=prefill.get("departure_time", ""), key="v_dep_time")
         with col4:
-            airline = st.text_input("Airline / carrier", value=prefill.get("airline", ""), key="v_airline")
+            arr_time = st.text_input("Arrival time *", value=prefill.get("arrival_time", ""), key="v_arr_time")
 
         col5, col6 = st.columns(2)
         with col5:
-            dep_time = st.text_input("Departure time", value=prefill.get("departure_time", ""), key="v_dep_time")
+            flight_number = st.text_input("Train/bus/ferry number *", value=prefill.get("flight_number", ""), key="v_flight")
         with col6:
-            arr_time = st.text_input("Arrival time", value=prefill.get("arrival_time", ""), key="v_arr_time")
+            airline = st.text_input("Carrier *", value=prefill.get("airline", ""), key="v_airline")
 
+        col7, col8 = st.columns(2)
+        with col7:
+            pre_cabin = prefill.get("cabin_class", "")
+            cabin_opts = ["Economy", "Business", "First"]
+            cabin_idx = 0
+            for i, c in enumerate(cabin_opts):
+                if c.upper() == pre_cabin.upper():
+                    cabin_idx = i
+                    break
+            cabin_class = st.selectbox("Class *", cabin_opts, index=cabin_idx, key="v_cabin")
+        with col8:
+            pnr = st.text_input("Booking code *", value=prefill.get("supplier_ref", ""), key="v_pnr")
+
+        ticket_numbers = st.text_input("Ticket number(s)", value=prefill.get("ticket_numbers", ""), key="v_tickets",
+                                        help="Optional — if ticket numbers are provided")
 
     elif svc_type == "Accommodation":
-        st.markdown("##### Hotel Details")
-        hotel_name = st.text_input("Hotel name", value=prefill.get("hotel_name", ""), key="v_hotel_name")
-
-        meal_opts = ["Room Only", "Breakfast", "Half Board", "Full Board", "All Inclusive"]
-        pre_meal = prefill.get("meal_type", "")
-        meal_idx = 0
-        for i, m in enumerate(meal_opts):
-            if m.upper() == pre_meal.upper():
-                meal_idx = i
-                break
-        meal_type = st.selectbox("Meal type", meal_opts, index=meal_idx, key="v_meal_type")
+        hotel_name = st.text_input("Hotel name *", value=prefill.get("hotel_name", ""), key="v_hotel_name")
 
         col1, col2 = st.columns(2)
         with col1:
-            hotel_supplier_ref = st.text_input("Hotel supplier booking reference",
-                                                value=prefill.get("hotel_supplier_ref", ""),
-                                                key="v_hotel_sup_ref",
-                                                help="Optional — the hotel's own confirmation number")
+            room_type = st.text_input("Room type *", value=prefill.get("room_type", ""), key="v_room_type",
+                                       help="e.g. Deluxe King Room, Double Non Smoking")
         with col2:
-            accomm_booking_ref = st.text_input("Booking reference *",
-                                                value=prefill.get("accomm_booking_ref", "") or bnr,
-                                                key="v_accomm_booking_ref")
+            meal_opts = ["Room Only", "Breakfast", "Half Board", "Full Board", "All Inclusive"]
+            pre_meal = prefill.get("meal_type", "")
+            meal_idx = 0
+            for i, m in enumerate(meal_opts):
+                if m.upper() == pre_meal.upper():
+                    meal_idx = i
+                    break
+            meal_type = st.selectbox("Meal type *", meal_opts, index=meal_idx, key="v_meal_type")
 
         col3, col4 = st.columns(2)
         with col3:
@@ -2010,26 +1986,41 @@ def render_voucher_creation_flow(client):
                     checkin_val = datetime.strptime(prefill["checkin_date"], "%Y-%m-%d").date()
                 except Exception:
                     pass
-            checkin_date = st.date_input("Check-in date", value=checkin_val, key="v_checkin")
+            checkin_date = st.date_input("Check-in date *", value=checkin_val, key="v_checkin")
         with col4:
-            num_nights = st.number_input("Number of nights", min_value=1, value=int(prefill.get("num_nights", 1)),
+            num_nights = st.number_input("Number of nights *", min_value=1, value=int(prefill.get("num_nights", 1)),
                                           key="v_nights")
+
+        col5, col6 = st.columns(2)
+        with col5:
+            hotel_provider = st.text_input("Provider *", value=prefill.get("provider", ""), key="v_hotel_provider",
+                                            help="e.g. DIDA DERTOUR DE, Hotelbeds")
+        with col6:
+            accomm_booking_ref = st.text_input("Booking reference *",
+                                                value=prefill.get("accomm_booking_ref", "") or bnr,
+                                                key="v_accomm_booking_ref")
+
+        payable_at_property = st.text_input("Payable at Property",
+                                             value=prefill.get("payable_at_property", ""),
+                                             key="v_payable",
+                                             help="Optional — amount payable directly at the hotel")
 
     else:  # Excursion / Ticket
         col1, col2 = st.columns(2)
         with col1:
-            start_time = st.text_input("Start time", value=prefill.get("start_time", ""), key="v_start")
+            start_time = st.text_input("Start time *", value=prefill.get("start_time", ""), key="v_start")
         with col2:
-            meeting_point = st.text_input("Meeting point / address", value=prefill.get("meeting_point", ""), key="v_meet")
+            meeting_point = st.text_input("Meeting point *", value=prefill.get("meeting_point", ""), key="v_meet")
 
         col3, col4 = st.columns(2)
         with col3:
-            duration = st.text_input("Duration", value=prefill.get("duration", ""), key="v_duration")
+            ticket_adults = st.number_input("Tickets — Adults *", min_value=0,
+                                             value=int(prefill.get("ticket_adults", pax.get("adults", 0))),
+                                             key="v_ticket_adults")
         with col4:
-            language = st.text_input("Language", value=prefill.get("language", ""), key="v_lang")
-
-        inclusions = st.text_area("Inclusions (one per line)", value=prefill.get("inclusions", ""), key="v_incl")
-        exclusions = st.text_area("Exclusions (one per line)", value=prefill.get("exclusions", ""), key="v_excl")
+            ticket_children = st.number_input("Tickets — Children", min_value=0,
+                                               value=int(prefill.get("ticket_children", pax.get("children", 0))),
+                                               key="v_ticket_children")
 
     # --- Voucher description (from TC voucherDescription, editable) ---
     default_vdesc = _strip_html(prefill.get("voucher_description", "") or prefill.get("description", ""))
@@ -2167,11 +2158,7 @@ def render_voucher_creation_flow(client):
             "pnr": pnr,
             "cabin_class": cabin_class,
             "baggage_allowance": baggage_allowance,
-            "baggage_type": baggage_type,
-            "new_departure_time": new_dep_time,
-            "new_arrival_time": new_arr_time,
-            "new_flight_number": new_flight_number,
-            "new_airline": new_airline,
+            "ticket_numbers": ticket_numbers,
             "passenger_names": passenger_names_list,
         })
     elif svc_type == "Transport":
@@ -2182,6 +2169,9 @@ def render_voucher_creation_flow(client):
             "arrival_time": arr_time,
             "flight_number": flight_number,
             "airline": airline,
+            "cabin_class": cabin_class,
+            "pnr": pnr,
+            "ticket_numbers": ticket_numbers,
         })
     elif svc_type == "Accommodation":
         checkout_date = ""
@@ -2191,21 +2181,21 @@ def render_voucher_creation_flow(client):
             checkout_date = co.strftime("%Y-%m-%d")
         voucher_data.update({
             "hotel_name": hotel_name,
+            "room_type": room_type,
             "meal_type": meal_type,
-            "hotel_supplier_ref": hotel_supplier_ref,
+            "provider": hotel_provider,
             "accomm_booking_ref": accomm_booking_ref,
             "checkin_date": checkin_date.strftime("%Y-%m-%d") if checkin_date else "",
             "checkout_date": checkout_date,
             "num_nights": num_nights,
+            "payable_at_property": payable_at_property,
         })
     else:
         voucher_data.update({
             "start_time": start_time,
             "meeting_point": meeting_point,
-            "duration": duration,
-            "language": language,
-            "inclusions": inclusions,
-            "exclusions": exclusions,
+            "ticket_adults": ticket_adults,
+            "ticket_children": ticket_children,
         })
 
     # ── Missing fields warning ──
@@ -2227,25 +2217,33 @@ def render_voucher_creation_flow(client):
             missing.append("Pickup time")
     elif svc_type == "Flight":
         if not dep_loc:
-            missing.append("Departure airport")
+            missing.append("From (airport)")
         if not arr_loc:
-            missing.append("Arrival airport")
+            missing.append("To (airport)")
         if not airline:
             missing.append("Airline")
         if not flight_number:
             missing.append("Flight number")
+        if not pnr:
+            missing.append("PNR / Booking code")
         if not passenger_names_list:
             missing.append("At least one passenger")
     elif svc_type == "Transport":
         if not dep_loc:
-            missing.append("Departure location")
+            missing.append("From (station/city)")
         if not arr_loc:
-            missing.append("Arrival location")
+            missing.append("To (station/city)")
         if not flight_number:
-            missing.append("Flight / ferry number")
+            missing.append("Train/bus/ferry number")
+        if not pnr:
+            missing.append("Booking code")
     elif svc_type == "Accommodation":
         if not hotel_name:
             missing.append("Hotel name")
+        if not room_type:
+            missing.append("Room type")
+        if not hotel_provider:
+            missing.append("Provider")
         if not accomm_booking_ref:
             missing.append("Booking reference")
         if not checkin_date:
