@@ -1072,9 +1072,9 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
                 data = client.get_supplier(sid)
                 supplier_cache[sid] = data or {}
                 _log.info("ENRICH: fetched supplier %s → keys=%s", sid, list((data or {}).keys())[:20])
-                _log.info("ENRICH: emergencyNumber=%r, phoneNumber=%r, mobile=%r, remarks=%r",
-                          (data or {}).get("emergencyNumber"), (data or {}).get("phoneNumber"),
-                          (data or {}).get("mobile"), (data or {}).get("remarks"))
+                _log.info("ENRICH: emergencyNumber=%r, notes=%r, phoneNumber=%r",
+                          (data or {}).get("emergencyNumber"), (data or {}).get("notes"),
+                          (data or {}).get("phoneNumber"))
             except Exception as exc:
                 _log.error("ENRICH: failed to fetch supplier %s: %s", sid, exc)
                 supplier_cache[sid] = {}
@@ -1085,7 +1085,7 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
                 info.get("emergencyNumber") or info.get("emergencyPhone")
                 or info.get("mobile") or info.get("phoneNumber") or ""
             )
-            svc["supplier_remarks_to_show"] = info.get("remarks") or ""
+            svc["supplier_remarks_to_show"] = info.get("notes") or info.get("remarks") or ""
             _log.info("ENRICH: set emergency_phone=%r, remarks_to_show=%r for %s",
                       svc["supplier_emergency_phone"], svc["supplier_remarks_to_show"], svc_name)
 
@@ -3254,7 +3254,7 @@ def render_voucher_creation_flow(client):
                                 sup_data.get("emergencyNumber") or sup_data.get("emergencyPhone")
                                 or sup_data.get("mobile") or sup_data.get("phoneNumber") or ""
                             )
-                            new_svc["supplier_remarks_to_show"] = sup_data.get("remarks") or ""
+                            new_svc["supplier_remarks_to_show"] = sup_data.get("notes") or sup_data.get("remarks") or ""
                     except Exception:
                         pass
                 st.session_state["voucher_services"] = services + [new_svc]
@@ -3765,16 +3765,12 @@ def render_voucher_creation_flow(client):
 
     # Emergency phone + Remarks from supplier data (auto-filled when supplier selected)
     default_emergency_phone = (
-        sup_data.get("emergencyNumber") or sup_data.get("emergencyPhone")
-        or sup_data.get("emergencyTelephone") or sup_data.get("emergencyMobile")
-        or sup_data.get("emergencyContact") or sup_data.get("mobile")
-        or sup_data.get("phone") or sup_data.get("telephone")
-        or sup_data.get("contactPhone") or sup_data.get("contactMobile") or ""
+        sup_data.get("emergencyNumber") or sup_data.get("phoneNumber")
+        or sup_data.get("mobile") or ""
     )
     _raw_remarks = (
-        sup_data.get("remarksToShow") or sup_data.get("remarkstoshow")
-        or sup_data.get("remarks_to_show") or sup_data.get("remarks")
-        or prefill.get("remarks", "") or ""
+        sup_data.get("notes") or sup_data.get("remarksToShow")
+        or sup_data.get("remarks") or prefill.get("remarks", "") or ""
     )
     default_remarks_to_show = _strip_html(_raw_remarks)
 
