@@ -1009,9 +1009,14 @@ def _fmt_bnr_html(ref: str) -> str:
 
 
 def _is_momira_supplier(svc: Dict) -> bool:
-    pn = (svc.get("providerName") or svc.get("supplierName") or svc.get("supplier") or "").upper()
-    pd = (svc.get("providerDescription") or svc.get("operatorProvider") or "").lower()
-    return pn.startswith("MOMIRA_") or "contract" in pd
+    import re
+    _fields = [svc.get("providerName"), svc.get("supplierName"), svc.get("supplier")]
+    raw = svc.get("_raw") or {}
+    _fields.extend([raw.get("providerName"), raw.get("supplierName")])
+    for f in _fields:
+        if f and re.match(r"MOMIRA_[A-Z]{2}_[A-Z]{2}", str(f).strip().upper()):
+            return True
+    return False
 
 
 # providerName → supplierId mapping (from TC contract supplier list)
@@ -1041,9 +1046,10 @@ def _resolve_supplier_id(svc: Dict) -> str:
     if sid and sid != "0":
         return sid
     raw = svc.get("_raw") or {}
-    provider_name = (raw.get("providerName") or svc.get("providerName") or svc.get("supplier") or "").strip().upper()
-    if provider_name in _PROVIDER_TO_SUPPLIER_ID:
-        return str(_PROVIDER_TO_SUPPLIER_ID[provider_name])
+    for field in [raw.get("providerName"), raw.get("supplierName"), svc.get("providerName"), svc.get("supplierName"), svc.get("supplier")]:
+        name = (field or "").strip().upper()
+        if name in _PROVIDER_TO_SUPPLIER_ID:
+            return str(_PROVIDER_TO_SUPPLIER_ID[name])
     return ""
 
 
