@@ -1223,6 +1223,8 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
     emergency_html = _build_emergency(d.get("emergency_phone", ""), d.get("emergency_email", ""))
     remarks_html = _build_remarks(d.get("remarks", ""))
     hint_html = '<div class="v-hint">Please be at the airport at least 2 hours before departure for international flights.</div>'
+    _fl_lang = d.get("lang", "de")
+    checkin_html = _airline_checkin_html(d.get("airline", ""), _fl_lang)
     reseller_logo_uri = _dertour_logo_data_uri() if d.get("include_reseller_logo") else ""
 
     return _wrap_voucher(
@@ -1235,7 +1237,7 @@ def _generate_flight_voucher(d: Dict[str, Any]) -> str:
         route_html=route_html,
         cells_html=cells_html,
         emergency_html=emergency_html,
-        remarks_html=passenger_html + hint_html + remarks_html,
+        remarks_html=passenger_html + hint_html + checkin_html + remarks_html,
         is_marketplace=d.get("is_marketplace", False),
         supplier_ref=d.get("supplier_ref", ""),
         reseller_logo_uri=reseller_logo_uri,
@@ -1397,6 +1399,121 @@ _AIRLINE_CODES = {
 }
 
 
+_AIRLINE_CHECKIN_URLS: Dict[str, str] = {
+    "SQ": "https://www.singaporeair.com/en_UK/plan-and-book/your-booking/managebooking/",
+    "QR": "https://www.qatarairways.com/en/manage-booking.html",
+    "CX": "https://www.cathaypacific.com/mb/",
+    "NH": "https://www.ana.co.jp/en/es/help/",
+    "TK": "https://www.turkishairlines.com/en-int/flights/manage-booking/",
+    "EK": "https://www.emirates.com/es/english/manage-booking/",
+    "AF": "https://wwws.airfrance.es/en/trip",
+    "HU": "https://www.hainanairlines.com/MY/GB/Bookings",
+    "JL": "https://www.jal.co.jp/en-us/my-booking.html",
+    "KE": "https://www.koreanair.com/contents/booking/book-and-manage",
+    "BR": "https://booking.evaair.com/flyeva/eva/b2c/manage-your-trip/log_in.aspx",
+    "QF": "https://www.qantas.com/en-es/manage-booking",
+    "JX": "https://www.starlux-airlines.com/en-JP/booking/manage-my-trip/manage-my-trip",
+    "LH": "https://www.lufthansa.com/ch/en/book-and-manage/booking-services/manage-my-bookings",
+    "SV": "https://www.saudia.com/managing-your-booking",
+    "IB": "https://www.iberia.com/es/manage-my-booking/",
+    "AC": "https://www.aircanada.com/ca/en/aco/home/book/manage-bookings.html",
+    "VS": "https://www.virginatlantic.com/mybooking",
+    "LX": "https://www.swiss.com/ch/en/book-and-manage/booking-services/manage-my-bookings",
+    "TG": "https://www.thaiairways.com/en_TH/manage/my_booking.page",
+    "MH": "https://www.malaysiaairlines.com/hq/en/plan-trip/booking-and-services.html",
+    "EY": "https://www.etihad.com/en-es/manage",
+    "BA": "https://www.britishairways.com/travel/managebooking/public/en_us",
+    "KL": "https://www.klm.com/trip",
+    "DL": "https://www.delta.com/my-trips/search",
+    "AK": "https://www.airasia.com/account/",
+    "OS": "https://www.austrian.com/xx/en/book/overview-manage",
+    "TR": "https://www.flyscoot.com/en/manage-my-booking",
+    "PG": "https://www.bangkokair.com/manage-booking",
+    "CI": "https://booking.china-airlines.com/ManageBookingPortal/Login",
+    "CZ": "https://oversea.csair.com/tka/us/en/my/order/",
+    "NZ": "https://www.airnewzealand.com/en-nz/my-trip/manage-bookings",
+    "AY": "https://www.finnair.com/es-en/manage",
+    "PD": "https://www.flyporter.com/en/manage-my-bookings",
+    "KC": "https://airastana.com/global-en/mmb/landing-page",
+    "ET": "https://www.ethiopianairlines.com/es/en/book/manage/manage-booking",
+    "VA": "https://www.virginaustralia.com/au/en/bookings/manage-booking/",
+    "FJ": "https://www.fijiairways.com/en-fj/manage",
+    "VY": "https://www.vueling.com/en/manage-your-booking",
+    "A3": "https://en.aegeanair.com/plan/my-booking/",
+    "J2": "https://www.azal.az/en/#booking",
+    "LA": "https://www.latamairlines.com/es/en/my-trips",
+    "EW": "https://www.eurowings.com/en/my-trip/checkin.html",
+    "LO": "https://www.lot.com/pl/en/my-reservation",
+    "UA": "https://www.united.com/en/us/manageres/mytrips",
+    "MS": "https://www.egyptair.com/en/fly/Pages/my-booking.aspx",
+    "I2": "https://www.iberiaexpress.com/en/manage-my-booking",
+    "V7": "https://www.volotea.com/en/your-bookings/",
+    "AZ": "https://www.ita-airways.com/en_en/fly-ita/check-in-and-manage-booking/manage-booking.html",
+    "TO": "https://www.transavia.com/en-EU/my-transavia/booking/login/",
+    "AS": "https://www.alaskaair.com/booking/reservation-lookup",
+    "MK": "https://www.airmauritius.com/manage/manage-booking",
+    "HX": "https://www.hongkongairlines.com/en_HK/booking/manage",
+    "B6": "https://www.jetblue.com/manage-trips",
+    "VN": "https://www.vietnamairlines.com/en/manage-booking",
+    "XY": "https://www.flynas.com/en/manage-my-booking",
+    "AI": "https://www.airindia.com/in/en/manage.html",
+    "AT": "https://www.royalairmaroc.com/int-en/manage-booking",
+    "TS": "https://www.airtransat.com/en-CA/manage-my-booking",
+    "WY": "https://www.omanair.com/en/manage-booking",
+    "6E": "https://www.goindigo.in/edit-booking.html",
+    "WB": "https://www.rwandair.com/manage-booking/",
+    "G4": "https://www.allegiantair.com/manage-travel",
+    "FR": "https://www.ryanair.com/gb/en/trip/manage",
+    "AA": "https://www.aa.com/reservation/view/find-your-reservation",
+    "GA": "https://www.garuda-indonesia.com/id/en/manage-my-booking",
+    "LS": "https://www.jet2.com/manage-my-booking",
+    "U2": "https://www.easyjet.com/en/managebookings",
+    "EI": "https://www.aerlingus.com/html/trip-management.html",
+    "AD": "https://www.voeazul.com.br/us/en/your-trip/manage-your-booking",
+    "UO": "https://www.hkexpress.com/en-hk/manage/manage-my-booking/",
+    "SA": "https://www.flysaa.com/manage-booking",
+    "TP": "https://www.flytap.com/en-pt/manage-booking",
+    "MX": "https://www.flybreeze.com/trips",
+    "GF": "https://www.gulfair.com/manage-my-booking",
+    "SK": "https://www.flysas.com/en/managemybooking/",
+    "MM": "https://www.flypeach.com/en/lm/ai/manage_booking",
+    "JA": "https://jetsmart.com/cl/en/minisitios/administra-tu-vuelo",
+    "FS": "https://flyarystan.com/en/manage-booking",
+    "FZ": "https://www.flydubai.com/en/manage/manage-booking",
+    "XQ": "https://www.sunexpress.com/en-gb/manage-booking/",
+    "SY": "https://www.suncountry.com/manage-trips",
+    "BY": "https://www.tui.co.uk/flight/manage-booking",
+    "7G": "https://www.starflyer.jp/en/reservation/",
+    "WS": "https://www.westjet.com/en-ca/manage",
+    "EN": "https://www.airdolomiti.eu/manage-booking",
+    "BT": "https://www.airbaltic.com/en/manage-booking",
+    "JQ": "https://www.jetstar.com/au/en/manage-booking",
+    "WN": "https://www.southwest.com/air/manage-reservation/",
+    "KQ": "https://www.kenya-airways.com/en/book-manage/manage-booking/",
+    "H2": "https://www.skyairline.com/en/manage-your-trip",
+    "BI": "https://www.flyroyalbrunei.com/brunei/en/manage/manage-booking/",
+    "CM": "https://www.copaair.com/en-gs/manage-your-booking/",
+    "PC": "https://www.flypgs.com/en/manage-my-booking",
+    "LV": "https://www.flylevel.com/en/manage-booking/",
+    "4Y": "https://www.discover-airlines.com/en/manage-booking",
+    "RJ": "https://www.rj.com/en/plan-and-book/manage-booking",
+    "RV": "https://www.aircanada.com/ca/en/aco/home/book/manage-bookings.html",
+    "SM": "https://www.flyaircairo.com/",
+    "DE": "https://www.condor.com/de/mein-condor/meine-buchung.jsp",
+    "W6": "https://wizzair.com/#/booking/manage",
+    "NK": "https://www.spirit.com/manage-travel",
+    "F9": "https://www.flyfrontier.com/my-trips/manage-trip/",
+    "FI": "https://www.icelandair.com/support/manage-booking/",
+    "HA": "https://www.hawaiianairlines.com/manage",
+    "PR": "https://www.philippineairlines.com/manage-booking",
+    "PK": "https://www.piac.com.pk/manage-booking",
+    "UL": "https://www.srilankan.com/en/manage-booking",
+    "UX": "https://www.aireuropa.com/en/flights/manage-booking",
+    "X3": "https://www.tuifly.com/de/service/buchung-verwalten/",
+    "DY": "https://www.norwegian.com/en/booking/my-trips/",
+}
+
+
 def _expand_airline(code: str) -> str:
     """Expand 2-letter IATA code to 'CODE — Airline Name', or return as-is."""
     if not code:
@@ -1406,6 +1523,26 @@ def _expand_airline(code: str) -> str:
     if name:
         return f"{key} \u2014 {name}"
     return code
+
+
+def _airline_checkin_html(code: str, lang: str = "en") -> str:
+    """Return HTML link to manage booking / online check-in for given airline code."""
+    if not code:
+        return ""
+    key = code.strip().upper()[:2]
+    url = _AIRLINE_CHECKIN_URLS.get(key)
+    if not url:
+        info = _lookup_airline(key)
+        url = info.get("manage_booking_url", "")
+    if not url:
+        return ""
+    label = "Online Check-in / Buchung verwalten" if lang == "de" else "Online Check-in / Manage Booking"
+    name = _AIRLINE_CODES.get(key, "")
+    if name:
+        label = f"{label} \u2014 {name}"
+    return (f'<div style="margin-top:4px;font-size:10px">'
+            f'<a href="{url}" target="_blank" style="color:#0066cc;text-decoration:none">'
+            f'&#9992; {label}</a></div>')
 
 
 _MEAL_PLAN_LABELS = {
@@ -1569,7 +1706,7 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
                                  emergency_phone: str = "", remarks: str = "",
                                  reseller: str = "", include_reseller_logo: bool = False,
                                  is_marketplace: bool = False) -> str:
-    L = _LABELS.get(lang, _LABELS["en"])
+    L = {**_LABELS.get(lang, _LABELS["en"]), "_lang": lang}
     logo_uri = _logo_data_uri()
     reseller_logo_uri = _dertour_logo_data_uri() if include_reseller_logo else ""
 
@@ -1759,6 +1896,11 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     hint = L.get("flight_hint", "")
     supplier = svc.get("supplier", "")
     sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier else ""
+    _carrier_code = svc.get("airline", "")
+    if not _carrier_code and legs:
+        _carrier_code = str(legs[0].get("carrier", ""))
+    lang_code = L.get("_lang", "en")
+    checkin_html = _airline_checkin_html(_carrier_code, lang_code)
 
     return f"""<div class="svc">
   <div class="svc-header">
@@ -1775,6 +1917,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
       </tr></thead>
       <tbody>{rows}</tbody>
     </table>
+    {checkin_html}
     {pnr_html}
     {tickets_html}
     {sup_html}
@@ -1814,6 +1957,9 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_time"]}</span><br><span class="dv">{_esc(flight_time)}</span></span>')
     if flight_number:
         details.append(f'<span class="svc-detail"><span class="dl">{L["flight_no"]}</span><br><span class="dv">{_esc(flight_number)}</span></span>')
+    _tf_airline = svc.get("airline", "")
+    if _tf_airline:
+        details.append(f'<span class="svc-detail"><span class="dl">Airline</span><br><span class="dv">{_esc(_expand_airline(_tf_airline))}</span></span>')
 
     remarks_raw = svc.get("remarks", "")
     remarks_html = f'<div style="font-size:11px;color:#444;margin-top:6px;white-space:pre-line"><strong>Remarks:</strong><br>{_esc(remarks_raw)}</div>' if remarks_raw else ""
