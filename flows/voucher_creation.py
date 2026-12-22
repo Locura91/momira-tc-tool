@@ -2275,7 +2275,7 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     date = _fmt_date(svc.get("date", ""))
     pickup = svc.get("pickup_location", "") or svc.get("accommodation", "")
     dropoff = svc.get("dropoff_location", "") or svc.get("hub", "")
-    pickup_time = svc.get("pickup_time", "")
+    pickup_time = svc.get("pickup_time", "") or svc.get("departure_time", "")
     flight_time = svc.get("flight_time", "")
     flight_number = svc.get("flight_number", "")
     supplier = svc.get("supplier", "")
