@@ -1988,29 +1988,46 @@ def render_voucher_creation_flow(client):
     if "voucher_extra_bnrs" not in st.session_state:
         st.session_state["voucher_extra_bnrs"] = []
 
-    with st.expander("Add another booking number", expanded=False):
-        extra_bnr = st.text_input("Additional booking number", value="BNR-", key="v_extra_bnr",
-                                   placeholder="BNR-1042").strip()
-        if st.button("Fetch & add services", key="v_extra_fetch", disabled=not extra_bnr or extra_bnr == "BNR-"):
-            with st.spinner(f"Fetching {extra_bnr}..."):
-                try:
-                    booking_client = _get_booking_client()
-                    extra_result = booking_client.get_booking("momiratravel", extra_bnr)
-                    if isinstance(extra_result, dict) and "error" in extra_result:
-                        st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
-                    else:
-                        extra_services = _extract_all_services(extra_result)
-                        for es in extra_services:
-                            es["_from_bnr"] = extra_bnr
-                        st.session_state["voucher_services"] = services + extra_services
-                        if extra_bnr not in st.session_state["voucher_extra_bnrs"]:
-                            st.session_state["voucher_extra_bnrs"].append(extra_bnr)
-                        # Merge BNR display
-                        all_bnrs = [bnr] + st.session_state["voucher_extra_bnrs"]
-                        st.session_state["voucher_booking_ref"] = ", ".join(all_bnrs)
-                        st.rerun()
-                except Exception as e:
-                    st.error(f"Failed: {e}")
+    add_col1, add_col2 = st.columns(2)
+    with add_col1:
+        with st.expander("Add another booking number", expanded=False):
+            extra_bnr = st.text_input("Additional booking number", value="BNR-", key="v_extra_bnr",
+                                       placeholder="BNR-1042").strip()
+            if st.button("Fetch & add services", key="v_extra_fetch", disabled=not extra_bnr or extra_bnr == "BNR-"):
+                with st.spinner(f"Fetching {extra_bnr}..."):
+                    try:
+                        booking_client = _get_booking_client()
+                        extra_result = booking_client.get_booking("momiratravel", extra_bnr)
+                        if isinstance(extra_result, dict) and "error" in extra_result:
+                            st.error(f"Could not fetch: {extra_result.get('message', extra_result)}")
+                        else:
+                            extra_services = _extract_all_services(extra_result)
+                            for es in extra_services:
+                                es["_from_bnr"] = extra_bnr
+                            st.session_state["voucher_services"] = services + extra_services
+                            if extra_bnr not in st.session_state["voucher_extra_bnrs"]:
+                                st.session_state["voucher_extra_bnrs"].append(extra_bnr)
+                            all_bnrs = [bnr] + st.session_state["voucher_extra_bnrs"]
+                            st.session_state["voucher_booking_ref"] = ", ".join(all_bnrs)
+                            st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed: {e}")
+
+    with add_col2:
+        with st.expander("Add manual service", expanded=False):
+            manual_type = st.selectbox("Service type", ["Transfer", "Flight", "Transport",
+                                        "Excursion / Ticket", "Accommodation"], key="v_manual_add_type")
+            manual_name = st.text_input("Service name", key="v_manual_add_name", placeholder="e.g. Airport Transfer Bangkok")
+            manual_date = st.date_input("Date", value=None, key="v_manual_add_date")
+            if st.button("Add to voucher", key="v_manual_add_btn", disabled=not manual_name):
+                new_svc = {
+                    "type": manual_type,
+                    "name": manual_name,
+                    "date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
+                    "_manual": True,
+                }
+                st.session_state["voucher_services"] = services + [new_svc]
+                st.rerun()
 
     if st.session_state["voucher_extra_bnrs"]:
         st.info(f"Combined bookings: **{bnr}**")
@@ -2060,10 +2077,23 @@ def render_voucher_creation_flow(client):
 
     prefill = {}
     if services:
-        svc_opts = [f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}" for s in services]
+        svc_opts = []
+        for _si, s in enumerate(services):
+            _lbl = f"[{s['type']}] {s.get('name', '') or '(unnamed)'} — {_fmt_date(s.get('date', ''))}"
+            if s.get("_from_bnr"):
+                _lbl += f" ({s['_from_bnr']})"
+            elif s.get("_manual"):
+                _lbl += " (manual)"
+            svc_opts.append(_lbl)
         svc_opts.append("+ Manual entry (new voucher)")
         pick = st.selectbox("Which service do you want to create a voucher for?",
                             svc_opts, key="voucher_pick_svc")
+        if pick != "+ Manual entry (new voucher)" and len(services) > 1:
+            _rm_idx = svc_opts.index(pick)
+            if st.button(f"Remove this service from list", key="v_remove_svc"):
+                services.pop(_rm_idx)
+                st.session_state["voucher_services"] = services
+                st.rerun()
         # Clear field values when user switches service
         prev_pick = st.session_state.get("_voucher_prev_pick")
         if prev_pick is not None and prev_pick != pick:
