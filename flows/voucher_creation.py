@@ -690,17 +690,51 @@ def _is_momira_supplier(svc: Dict) -> bool:
     return pn.startswith("MOMIRA_") or "contract" in pd
 
 
+# providerName → supplierId mapping (from TC contract supplier list)
+_PROVIDER_TO_SUPPLIER_ID: Dict[str, int] = {
+    "MOMIRA_EG_MT": 48940, "MOMIRA_CN_SC": 49015, "MOMIRA_ZA_SA": 49638,
+    "MOMIRA_JP_RP": 49838, "MOMIRA_TH_AT": 49844, "MOMIRA_SG_AT": 50015,
+    "MOMIRA_SC_MT": 50048, "MOMIRA_JP_JE": 50075, "MOMIRA_HK_VI": 50211,
+    "MOMIRA_MG_LV": 50370, "MOMIRA_MY_AT": 50421, "MOMIRA_ID_AT": 50687,
+    "MOMIRA_EG_DS": 50696, "MOMIRA_EG_SA": 50951, "MOMIRA_EG_FN": 50972,
+    "MOMIRA_EG_AD": 51216, "MOMIRA_EG_LF": 51230, "MOMIRA_SG_TT": 51239,
+    "MOMIRA_VN_AT": 51332, "MOMIRA_EG_AT": 51617, "MOMIRA_EG_MA": 51716,
+    "MOMIRA_EG_FT": 51758, "MOMIRA_MA_MD": 51806, "MOMIRA_MA_AV": 51917,
+    "MOMIRA_SC_FS": 52003, "MOMIRA_MG_MF": 52045, "MOMIRA_TEST": 52315,
+    "MOMIRA_EG_MO": 52948, "MOMIRA_EG_SN": 53053, "MOMIRA_TH_EH": 53911,
+    "MOMIRA_TH_KS": 54127, "MOMIRA_GR_SG": 54456, "MOMIRA_KH_AT": 54957,
+    "MOMIRA_LA_AT": 55128, "MOMIRA_MY_AO": 55200, "MOMIRA_PH_BT": 56307,
+    "MOMIRA_JO_TJ": 56445, "MOMIRA_TH_GV": 56475, "MOMIRA_OM_ET": 57675,
+    "MOMIRA_AE_DG": 57726, "MOMIRA_MU_FL": 57744, "MOMIRA_PH_TL": 57855,
+    "MOMIRA_MX_CT": 57963, "MOMIRA_LK_GV": 58071, "MOMIRA_ID_GV": 58143,
+    "MOMIRA_CO_NE": 58473,
+}
+
+
+def _resolve_supplier_id(svc: Dict) -> str:
+    """Resolve supplier ID: first try supplier_id field, then providerName mapping."""
+    sid = str(svc.get("supplier_id", "") or "")
+    if sid and sid != "0":
+        return sid
+    raw = svc.get("_raw") or {}
+    provider_name = (raw.get("providerName") or svc.get("providerName") or "").strip().upper()
+    if provider_name in _PROVIDER_TO_SUPPLIER_ID:
+        return str(_PROVIDER_TO_SUPPLIER_ID[provider_name])
+    return ""
+
+
 def _enrich_supplier_info(services: List[Dict], client) -> None:
-    """Fetch contract supplier details (legalName, emergencyPhone, remarksToShow) from TC API."""
+    """Fetch contract supplier details (legalName, emergencyNumber, remarks) from TC API."""
     if not client:
         return
     supplier_cache: Dict[str, Dict] = {}
     for svc in services:
-        sid = str(svc.get("supplier_id", "") or "")
-        supplier_name = svc.get("supplier", "")
         raw = svc.get("_raw") or {}
         is_contract = _is_momira_supplier(raw) or _is_momira_supplier(svc)
-        if not is_contract or not sid:
+        if not is_contract:
+            continue
+        sid = _resolve_supplier_id(svc)
+        if not sid:
             continue
         if sid not in supplier_cache:
             try:
@@ -713,10 +747,9 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
             svc["supplier_legal_name"] = info.get("legalName") or ""
             svc["supplier_emergency_phone"] = (
                 info.get("emergencyNumber") or info.get("emergencyPhone")
-                or info.get("emergencyTelephone") or info.get("mobile")
-                or info.get("phone") or ""
+                or info.get("mobile") or info.get("phone") or ""
             )
-            svc["supplier_remarks_to_show"] = info.get("remarksToShow") or ""
+            svc["supplier_remarks_to_show"] = info.get("remarks") or ""
 
 
 def _strip_html(html: str) -> str:
@@ -2757,6 +2790,21 @@ def render_voucher_creation_flow(client):
                     break
     else:
         supplier = st.text_input("Supplier name (manual)", value=pre_supplier, key="v_supplier_manual")
+
+    # Auto-resolve supplier data from providerName mapping if not loaded yet
+    if not sup_data and prefill:
+        _auto_sid = _resolve_supplier_id(prefill)
+        if not _auto_sid and prefill.get("_raw"):
+            _auto_sid = _resolve_supplier_id({"_raw": prefill.get("_raw")})
+        if _auto_sid:
+            try:
+                _client = _get_booking_client()
+                _auto_sup = _client.get_supplier(_auto_sid)
+                if isinstance(_auto_sup, dict) and "error" not in _auto_sup:
+                    st.session_state["voucher_supplier_data"] = _auto_sup
+                    sup_data = _auto_sup
+            except Exception:
+                pass
 
     _sc = (pax.get("sales_channel") or "").upper()
     _pay_raw = pax.get("payment") or ""
