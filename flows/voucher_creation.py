@@ -633,7 +633,7 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
         airline_display = f.get("airline", "")
         operated = f.get("operated_by", "")
         name_parts = [f.get("from_city", ""), f.get("to_city", "")]
-        name = " → ".join(p for p in name_parts if p)
+        name = " \u2013 ".join(p for p in name_parts if p)
         if fn:
             name = f"{fn} {name}"
 
@@ -1821,9 +1821,9 @@ _MEAL_PLAN_LABELS = {
         "ROOM ONLY": "Room Only", "ULTRA ALL INCLUSIVE": "Ultra All Inclusive",
     },
     "de": {
-        "RO": "Nur Zimmer", "BB": "Mit Fr&uuml;hst&uuml;ck", "HB": "Halbpension",
+        "RO": "Nur Zimmer", "BB": "Mit Fr\u00fchst\u00fcck", "HB": "Halbpension",
         "FB": "Vollpension", "AI": "All Inclusive", "UAI": "Ultra All Inclusive",
-        "WITH BREAKFAST": "Mit Fr&uuml;hst&uuml;ck", "HALF BOARD": "Halbpension",
+        "WITH BREAKFAST": "Mit Fr\u00fchst\u00fcck", "HALF BOARD": "Halbpension",
         "FULL BOARD": "Vollpension", "ALL INCLUSIVE": "All Inclusive",
         "ROOM ONLY": "Nur Zimmer", "ULTRA ALL INCLUSIVE": "Ultra All Inclusive",
     },
@@ -1906,7 +1906,7 @@ _LABELS = {
         "meal": "Verpflegung",
         "checkin": "Check-in",
         "checkout": "Check-out",
-        "nights": "N&auml;chte",
+        "nights": "N\u00e4chte",
         "payable": "Zahlbar vor Ort",
         "supplier": "Anbieter",
         "supplier_ref": "Anbieter-Ref.",
@@ -1930,7 +1930,7 @@ _LABELS = {
 }
 
 _COMBINED_CSS = """
-@page { size: A4; margin: 15mm 15mm 20mm 15mm; }
+@page { size: A4; margin: 15mm 15mm 30mm 15mm; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 11px; color: #222; line-height: 1.45; }
 .doc { max-width: 780px; margin: 0 auto; padding: 16px 24px; }
@@ -1964,7 +1964,15 @@ table.legs td { padding: 3px 6px; border-bottom: 1px solid #f0f0f0; }
 .footer { border-top: 2px solid #e53935; margin-top: 16px; padding-top: 8px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9px; color: #888; }
 .footer img { height: 45px; }
 .footer-addr { line-height: 1.5; }
-@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .doc { padding: 0; } @page { @bottom-center { content: counter(page) " / " counter(pages); font-size: 9px; color: #888; } } }
+.print-footer { display: none; }
+@media print {
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .doc { padding: 0; padding-bottom: 50px; }
+  .footer { display: none; }
+  .print-footer { display: flex; position: fixed; bottom: 0; left: 0; right: 0; justify-content: space-between; align-items: flex-end; padding: 6px 24px; border-top: 2px solid #e53935; font-size: 9px; color: #888; background: #fff; }
+  .print-footer img { height: 45px; }
+  .print-footer .footer-addr { line-height: 1.5; }
+}
 """
 
 
@@ -2080,6 +2088,14 @@ def _generate_combined_document(services_data: List[Dict], booking_ref: str, boo
   {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
 </div>
 
+<div class="print-footer">
+  <div class="footer-addr">
+    <strong>momira.travel</strong><br>
+    Momira Travel GmbH &middot; info@momira.de
+  </div>
+  {f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else ''}
+</div>
+
 </body>
 </html>"""
 
@@ -2161,8 +2177,6 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
     hint = L.get("flight_hint", "")
-    supplier = svc.get("supplier", "")
-    sup_html = f'<div class="pnr"><strong>Supplier:</strong> {_esc(supplier)}</div>' if supplier else ""
     _carrier_code = svc.get("airline", "")
     if not _carrier_code and legs:
         _carrier_code = str(legs[0].get("carrier", ""))
@@ -2187,7 +2201,6 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     {checkin_html}
     {pnr_html}
     {tickets_html}
-    {sup_html}
     {_render_supplier_contract_info(svc)}
     <div class="hint">{_esc(hint)}</div>
     {vdesc_html}
@@ -2665,7 +2678,8 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
 <script>
 function openPrint() {{
   try {{
-    var html = atob("{b64}");
+    var bytes = Uint8Array.from(atob("{b64}"), function(c){{ return c.charCodeAt(0); }});
+    var html = new TextDecoder("utf-8").decode(bytes);
     var w = window.open("about:blank", "_blank");
     if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
     w.document.open();
@@ -2681,7 +2695,7 @@ function openPrint() {{
   Download as PDF
 </button>
 <p style="font-size:11px;color:#888;margin-top:6px;text-align:center">
-  A new tab opens — select <strong>Save as PDF</strong> in the print dialog.
+  A new tab opens &mdash; select <strong>Save as PDF</strong> in the print dialog.
 </p>
 """
     st.components.v1.html(print_button, height=90)
@@ -3573,7 +3587,8 @@ def render_voucher_creation_flow(client):
 <script>
 function openPrint() {{
   try {{
-    var html = atob("{b64}");
+    var bytes = Uint8Array.from(atob("{b64}"), function(c){{ return c.charCodeAt(0); }});
+    var html = new TextDecoder("utf-8").decode(bytes);
     var w = window.open("about:blank", "_blank");
     if (!w) {{ alert("Pop-up blocked. Please allow pop-ups for this site."); return; }}
     w.document.open();
