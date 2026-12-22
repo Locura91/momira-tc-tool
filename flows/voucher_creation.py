@@ -2773,18 +2773,18 @@ def render_voucher_creation_flow(client):
                 st.error(f"Failed to fetch booking: {e}")
                 return
 
+    # Always initialize so the add-options work independently
     if "voucher_booking" not in st.session_state:
-        st.info("Enter a booking number and click **Fetch**, or click **Skip** for manual entry.")
-        return
+        st.session_state["voucher_booking"] = {}
+        st.session_state["voucher_services"] = []
+        st.session_state["voucher_pax"] = {}
+    if "voucher_extra_bnrs" not in st.session_state:
+        st.session_state["voucher_extra_bnrs"] = []
 
     booking = st.session_state.get("voucher_booking")
     services = st.session_state.get("voucher_services") or []
     pax = st.session_state.get("voucher_pax") or {}
     bnr = st.session_state.get("voucher_booking_ref", booking_ref)
-
-    # --- Add additional booking numbers ---
-    if "voucher_extra_bnrs" not in st.session_state:
-        st.session_state["voucher_extra_bnrs"] = []
 
     add_col1, add_col2 = st.columns(2)
     with add_col1:
