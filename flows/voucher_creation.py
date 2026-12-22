@@ -1086,7 +1086,7 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
                 _log.error("ENRICH: failed to fetch supplier %s: %s", sid, exc)
                 supplier_cache[sid] = {}
         info = supplier_cache[sid]
-        if info:
+        if info and "error" not in info:
             svc["supplier_legal_name"] = info.get("legalName") or ""
             svc["supplier_emergency_phone"] = (
                 info.get("emergencyNumber") or info.get("emergencyPhone")
@@ -1095,6 +1095,8 @@ def _enrich_supplier_info(services: List[Dict], client) -> None:
             svc["supplier_remarks_to_show"] = info.get("notes") or info.get("remarks") or ""
             _log.info("ENRICH: set emergency_phone=%r, remarks_to_show=%r for %s",
                       svc["supplier_emergency_phone"], svc["supplier_remarks_to_show"], svc_name)
+        elif info and "error" in info:
+            _log.error("ENRICH: supplier %s returned error: %s", sid, info)
 
 
 def _filter_hotel_remarks(text: str) -> str:
@@ -2928,15 +2930,17 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Re-enrich in case session_state serialization lost supplier info
     _enrich_supplier_info(gen_services, client)
 
-    # DEBUG: show enrichment results (temporary)
-    with st.expander("🔍 Supplier enrichment debug (temporary)", expanded=False):
-        for _ds in gen_services:
-            _dsup = _ds.get("supplier", "")
-            _dphone = _ds.get("supplier_emergency_phone", "")
-            _dremarks = _ds.get("supplier_remarks_to_show", "")[:80] if _ds.get("supplier_remarks_to_show") else ""
-            _dis_m = _is_momira_supplier(_ds) or _is_momira_supplier(_ds.get("_raw") or {})
-            _dsid = _resolve_supplier_id(_ds)
-            st.text(f"{_ds.get('name', '?')[:40]} | supplier={_dsup} | is_momira={_dis_m} | sid={_dsid} | phone={_dphone} | remarks={_dremarks}")
+    # DEBUG: show enrichment results (temporary) — visible as warnings
+    _debug_lines = []
+    for _ds in gen_services:
+        _dsup = _ds.get("supplier", "")
+        _dphone = _ds.get("supplier_emergency_phone", "")
+        _dremarks = _ds.get("supplier_remarks_to_show", "")[:60] if _ds.get("supplier_remarks_to_show") else ""
+        _dis_m = _is_momira_supplier(_ds) or _is_momira_supplier(_ds.get("_raw") or {})
+        _dsid = _resolve_supplier_id(_ds)
+        _has_raw = bool(_ds.get("_raw"))
+        _debug_lines.append(f"• {_ds.get('name', '?')[:35]} | sup={_dsup} | momira={_dis_m} | sid={_dsid} | raw={_has_raw} | phone={_dphone} | rem={_dremarks}")
+    st.warning("🔍 DEBUG Enrichment:\n" + "\n".join(_debug_lines))
 
     st.subheader(L["title"])
 
