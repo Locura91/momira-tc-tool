@@ -181,7 +181,8 @@ def _extract_transfers(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             "dropoff_location": svc.get("destination") or svc.get("dropoffLocation") or "",
             "pickup_time": dep_hour or svc.get("pickupTime") or "",
             "flight_time": arr_hour,
-            "vehicle_type": svc.get("vehicleType") or svc.get("transferType") or "",
+            "vehicle_type": svc.get("vehicleType") or "",
+            "service_type": svc.get("serviceType") or svc.get("transferType") or "",
             "supplier": svc.get("providerName") or svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
             "remarks": _strip_html(str(svc.get("remarks") or "")),
@@ -2410,22 +2411,33 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     vdesc = _translate_transfer_name(svc.get("voucher_description", ""), L.get("_lang", "en"))
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
 
-    transfer_type = svc.get("vehicle_type", "") or svc.get("service_type", "") or svc.get("transfer_type", "")
-    # Skip direction values (IN/OUT) — not useful as display type
-    if transfer_type.upper() in ("IN", "OUT"):
-        transfer_type = svc.get("vehicle_type", "") or svc.get("service_type", "")
-    # Translate to German if needed
-    if L.get("_lang") == "de" and transfer_type:
-        _tt_de = {"Private": "Privat", "Shared": "Shared", "Shuttle": "Shuttle",
-                  "PRIVATE": "Privat", "SHARED": "Shared", "SHUTTLE": "Shuttle"}
-        transfer_type = _tt_de.get(transfer_type, transfer_type)
+    _svc_type = svc.get("service_type", "") or svc.get("transfer_type", "")
+    if _svc_type.upper() in ("IN", "OUT"):
+        _svc_type = svc.get("service_type", "")
+    _vehicle = svc.get("vehicle_type", "")
+    if _vehicle.upper() in ("IN", "OUT"):
+        _vehicle = ""
+    _svc_type_de = {"PRIVATE": "Privat", "Private": "Privat",
+                    "SHARED": "Sammeltransfer", "Shared": "Sammeltransfer",
+                    "SHUTTLE": "Shuttle", "Shuttle": "Shuttle"}
+    _vehicle_de = {"CAR": "PKW", "MINIVAN": "Minivan", "MINIBUS": "Minibus", "BUS": "Bus",
+                   "Car": "PKW", "Minivan": "Minivan", "Minibus": "Minibus", "Bus": "Bus"}
+    if L.get("_lang") == "de":
+        _svc_type = _svc_type_de.get(_svc_type, _svc_type.capitalize() if _svc_type else "")
+        _vehicle = _vehicle_de.get(_vehicle, _vehicle.capitalize() if _vehicle else "")
+    else:
+        _svc_type = _svc_type.capitalize() if _svc_type else ""
+        _vehicle = _vehicle.capitalize() if _vehicle else ""
 
     details = []
     if date:
         details.append(f'<span class="svc-detail"><span class="dl">{L["date"]}</span><br><span class="dv">{_esc(date)}</span></span>')
-    if transfer_type:
-        _type_lbl = "Typ" if L.get("_lang") == "de" else "Type"
-        details.append(f'<span class="svc-detail"><span class="dl">{_type_lbl}</span><br><span class="dv">{_esc(transfer_type)}</span></span>')
+    if _svc_type:
+        _type_lbl = "Serviceart" if L.get("_lang") == "de" else "Service type"
+        details.append(f'<span class="svc-detail"><span class="dl">{_type_lbl}</span><br><span class="dv">{_esc(_svc_type)}</span></span>')
+    if _vehicle:
+        _veh_lbl = "Fahrzeug" if L.get("_lang") == "de" else "Vehicle"
+        details.append(f'<span class="svc-detail"><span class="dl">{_veh_lbl}</span><br><span class="dv">{_esc(_vehicle)}</span></span>')
     if pickup:
         details.append(f'<span class="svc-detail"><span class="dl">{L["from"]}</span><br><span class="dv">{_esc(pickup)}</span></span>')
     if dropoff:
