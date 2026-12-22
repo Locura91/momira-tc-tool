@@ -658,7 +658,7 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             "baggage_type": "",
             "cabin_class": f.get("cabin_class", ""),
             "option_name": "",
-            "supplier": "DerTour",
+            "supplier": "",
             "supplier_ref": pnr,
             "remarks": f"PNR: {pnr}" + (f" | Tickets: {tickets}" if tickets else ""),
             "supplier_id": "",
@@ -666,6 +666,17 @@ def _dertour_flights_to_services(parsed: Dict[str, Any]) -> List[Dict[str, Any]]
             "_from_flight_doc": True,
         })
     return services
+
+
+def _clean_text(text: str) -> str:
+    """Fix common encoding artifacts in TC API text fields."""
+    if not text:
+        return text
+    text = text.replace("\u2192", " \u2013 ")  # → to –
+    text = text.replace("\u2794", " \u2013 ")  # ➔ to –
+    text = text.replace("\u279c", " \u2013 ")  # ➜ to –
+    text = text.replace("  ", " ")
+    return text.strip()
 
 
 def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -676,6 +687,11 @@ def _extract_all_services(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     all_svcs.extend(_extract_tickets(booking))
     all_svcs.extend(_extract_manual_hotel(booking))
     all_svcs.extend(_extract_manual_other(booking))
+    for svc in all_svcs:
+        for k in ("name", "hotel_name", "pickup_location", "dropoff_location",
+                   "departure_location", "arrival_location", "airline"):
+            if svc.get(k):
+                svc[k] = _clean_text(svc[k])
     return all_svcs
 
 
@@ -1782,14 +1798,14 @@ _AIRLINE_CHECKIN_URLS: Dict[str, str] = {
 
 
 def _expand_airline(code: str) -> str:
-    """Expand 2-letter IATA code to 'CODE — Airline Name', or return as-is."""
+    """Expand 2-letter IATA code to 'CODE - Airline Name', or return as-is."""
     if not code:
         return ""
     key = code.strip().upper()[:2]
     name = _AIRLINE_CODES.get(key)
     if name:
-        return f"{key} \u2014 {name}"
-    return code
+        return f"{key} - {name}"
+    return _clean_text(code)
 
 
 def _airline_checkin_html(code: str, lang: str = "en") -> str:
