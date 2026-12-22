@@ -212,17 +212,31 @@ def _extract_transports(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
             baggage = seg.get("baggageAllowance") or svc_baggage
             baggage_type = seg.get("baggageAllowanceType") or svc_baggage_type
             cabin = seg.get("cabinClassType") or seg.get("cabinClass") or svc_cabin
+            _fn = seg.get("flightNumber") or seg.get("transportNumber") or ""
+            _airline_from_fn = ""
+            if _fn:
+                _m = re.match(r'^([A-Z]{2})', _fn.strip().upper())
+                if _m:
+                    _airline_from_fn = _m.group(1)
+            _dep_code = seg.get("departureAirport") or ""
+            _dep_name = seg.get("departureAirportName") or _dep_code
+            _arr_code = seg.get("arrivalAirport") or ""
+            _arr_name = seg.get("arrivalAirportName") or _arr_code
+            if _dep_code and _dep_code.upper() not in _dep_name.upper():
+                _dep_name = f"({_dep_code}) {_dep_name}" if _dep_name else _dep_code
+            if _arr_code and _arr_code.upper() not in _arr_name.upper():
+                _arr_name = f"({_arr_code}) {_arr_name}" if _arr_name else _arr_code
             results.append({
                 "type": "Transport",
                 "name": svc.get("name") or svc.get("transportName") or "",
                 "description": svc.get("description") or "",
                 "date": seg.get("departureDate") or svc.get("date") or "",
-                "departure_location": seg.get("departureAirportName") or seg.get("departureAirport") or "",
-                "arrival_location": seg.get("arrivalAirportName") or seg.get("arrivalAirport") or "",
+                "departure_location": _dep_name,
+                "arrival_location": _arr_name,
                 "departure_time": seg.get("departureTime") or seg.get("departureDate") or "",
                 "arrival_time": seg.get("arrivalTime") or "",
-                "flight_number": seg.get("flightNumber") or seg.get("transportNumber") or "",
-                "airline": seg.get("airline") or seg.get("carrier") or svc.get("supplierName") or "",
+                "flight_number": _fn,
+                "airline": _airline_from_fn or seg.get("airline") or seg.get("carrier") or "",
                 "baggage_allowance": str(baggage),
                 "baggage_type": str(baggage_type),
                 "cabin_class": str(cabin),
