@@ -2899,6 +2899,8 @@ def render_voucher_creation_flow(client):
                 st.session_state["voucher_booking"] = result
                 st.session_state["voucher_booking_ref"] = booking_ref
                 services = _extract_all_services(result)
+                for svc in services:
+                    svc["booking_ref"] = booking_ref
                 st.session_state["voucher_services"] = services
                 pax = _pax_info(result)
                 st.session_state["voucher_pax"] = pax
@@ -2960,6 +2962,7 @@ def render_voucher_creation_flow(client):
                                 extra_services = _extract_all_services(extra_result)
                                 for es in extra_services:
                                     es["_from_bnr"] = extra_bnr
+                                    es["booking_ref"] = extra_bnr
                                 st.session_state["voucher_services"] = services + extra_services
                                 st.session_state["voucher_extra_bnrs"].append(extra_bnr)
                                 _base = bnr.split(",")[0].strip()
