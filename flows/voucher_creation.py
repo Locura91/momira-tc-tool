@@ -2330,7 +2330,15 @@ def _render_combined_transfer(svc: Dict, pos: int, L: Dict) -> str:
     vdesc = svc.get("voucher_description", "")
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
 
-    transfer_type = svc.get("transfer_type", "") or svc.get("vehicle_type", "")
+    transfer_type = svc.get("vehicle_type", "") or svc.get("service_type", "") or svc.get("transfer_type", "")
+    # Skip direction values (IN/OUT) — not useful as display type
+    if transfer_type.upper() in ("IN", "OUT"):
+        transfer_type = svc.get("vehicle_type", "") or svc.get("service_type", "")
+    # Translate to German if needed
+    if L.get("_lang") == "de" and transfer_type:
+        _tt_de = {"Private": "Privat", "Shared": "Shared", "Shuttle": "Shuttle",
+                  "PRIVATE": "Privat", "SHARED": "Shared", "SHUTTLE": "Shuttle"}
+        transfer_type = _tt_de.get(transfer_type, transfer_type)
 
     details = []
     if date:
@@ -2405,7 +2413,20 @@ def _render_combined_hotel(svc: Dict, pos: int, L: Dict, lang: str = "en") -> st
     payable_html = f'<div class="payable"><strong>{L["payable"]}:</strong> {_esc(payable)}</div>' if payable else ""
     h_addr = svc.get("hotel_address", "")
     h_phone = svc.get("hotel_phone", "")
-    addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{_esc(h_addr)}{" &middot; Tel: " + _esc(h_phone) if h_phone else ""}</div>' if h_addr or h_phone else ""
+    h_maps = svc.get("hotel_maps_url", "")
+    if not h_maps and h_addr:
+        import urllib.parse as _up
+        _q = f"{svc.get('name', '')} {h_addr}".strip()
+        h_maps = f"https://www.google.com/maps/search/?api=1&query={_up.quote(_q)}"
+    _addr_parts = []
+    if h_addr:
+        if h_maps:
+            _addr_parts.append(f'<a href="{_esc(h_maps)}" target="_blank" style="color:#1a73e8;text-decoration:none">{_esc(h_addr)}</a>')
+        else:
+            _addr_parts.append(_esc(h_addr))
+    if h_phone:
+        _addr_parts.append(f"Tel: {_esc(h_phone)}")
+    addr_html = f'<div style="font-size:11px;color:#555;margin:2px 0">{" &middot; ".join(_addr_parts)}</div>' if _addr_parts else ""
     remarks_raw = svc.get("remarks", "")
     comments_raw = svc.get("comments", "")
     all_remarks = "\n".join(filter(None, [remarks_raw, comments_raw]))
@@ -3038,10 +3059,19 @@ def render_voucher_creation_flow(client):
             _m_room = ""
             _m_meal = ""
             _m_nights = 0
+            _m_hotel_addr = ""
+            _m_hotel_phone = ""
+            _m_hotel_maps = ""
             if manual_type == "Accommodation":
                 _m_end_date = st.date_input("Check-out date", value=None, key="v_manual_add_end_date")
                 _m_room = st.text_input("Rooms", key="v_manual_add_room", placeholder="e.g. Grand Deluxe Double")
                 _m_meal = st.selectbox("Meal plan", _MEAL_OPTIONS, key="v_manual_add_meal")
+                _m_hotel_addr = st.text_input("Hotel address", key="v_manual_add_addr",
+                                              placeholder="e.g. 119 Moo 6, Haad Rin, Baan Tai, 84280")
+                _m_hotel_phone = st.text_input("Hotel phone", key="v_manual_add_phone",
+                                               placeholder="e.g. 66-77-375170")
+                _m_hotel_maps = st.text_input("Google Maps link", key="v_manual_add_maps",
+                                              placeholder="Paste Google Maps URL here")
                 if manual_date and _m_end_date and _m_end_date > manual_date:
                     _m_nights = (_m_end_date - manual_date).days
 
@@ -3077,6 +3107,9 @@ def render_voucher_creation_flow(client):
                         "checkin_date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
                         "checkout_date": _m_end_date.strftime("%Y-%m-%d") if _m_end_date else "",
                         "num_nights": _m_nights if _m_nights > 0 else 1,
+                        "hotel_address": _m_hotel_addr,
+                        "hotel_phone": _m_hotel_phone,
+                        "hotel_maps_url": _m_hotel_maps,
                     })
                 elif manual_type == "Transfer":
                     new_svc.update({
