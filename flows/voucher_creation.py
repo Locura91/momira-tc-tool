@@ -2262,7 +2262,9 @@ def _render_supplier_contract_info(svc: Dict, lang: str = "en") -> str:
 
 
 def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
-    name = _esc(svc.get("name", "") or "(unnamed)")
+    _raw_name = svc.get("name", "") or "(unnamed)"
+    _raw_name = _translate_transfer_name(_raw_name, L.get("_lang", "en"))
+    name = _esc(_raw_name)
     date = _fmt_date(svc.get("date", ""))
     pnr = svc.get("supplier_ref", "") or svc.get("pnr", "")
 
@@ -2311,7 +2313,7 @@ def _render_combined_transport(svc: Dict, pos: int, L: Dict) -> str:
     operated = svc.get("operated_by", "")
     operated_label = "Durchgeführt von" if L.get("_lang") == "de" else "Operated by"
     operated_html = f'<div class="pnr"><strong>{operated_label}:</strong> {_esc(operated)}</div>' if operated else ""
-    vdesc = svc.get("voucher_description", "")
+    vdesc = _translate_transfer_name(svc.get("voucher_description", ""), L.get("_lang", "en"))
     vdesc_html = f'<div class="vdesc">{_esc(vdesc)}</div>' if vdesc else ""
     hint = L.get("flight_hint", "")
     _carrier_code = svc.get("airline", "")
@@ -2373,13 +2375,19 @@ _TRANSFER_NAME_PREFIX_DE = [
 ]
 
 _TRANSFER_WORDS_DE = {
-    "harbour": "Hafen", "harbor": "Hafen", "port": "Hafen",
-    "hotel": "Hotel", "airport": "Flughafen",
-    "to": "zum", "from": "vom",
-    "with": "mit", "and": "und", "or": "oder",
     "child seat": "Kindersitz", "baby seat": "Babysitz",
     "one-way": "Einweg", "round-trip": "Hin- und Rückfahrt",
+    "year old": "Jahre alt", "years old": "Jahre alt",
+    "y old": "Jahre alt",
+    "harbour": "Hafen", "harbor": "Hafen", "port": "Hafen",
+    "pier": "Pier", "island": "Insel",
+    "hotel": "Hotel", "airport": "Flughafen", "station": "Bahnhof",
+    "city center": "Stadtzentrum", "city centre": "Stadtzentrum",
+    "downtown": "Stadtzentrum",
     "private": "Privat", "shared": "Sammel",
+    "with": "mit", "without": "ohne",
+    "and": "und", "or": "oder", "for": "für",
+    "from": "von", "to": "nach",
 }
 
 
