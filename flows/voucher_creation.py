@@ -3006,14 +3006,18 @@ def render_voucher_creation_flow(client):
                         else:
                             new_flights = _dertour_flights_to_services(parsed)
                             st.session_state["voucher_services"] = services + new_flights
-                            if parsed["passengers"] and not st.session_state.get("voucher_pax", {}).get("adults"):
+                            if parsed["passengers"]:
                                 adults = sum(1 for p in parsed["passengers"] if p["title"] != "Kind")
                                 children = sum(1 for p in parsed["passengers"] if p["title"] == "Kind")
-                                st.session_state["voucher_pax"] = {
-                                    "adults": adults, "children": children, "infants": 0,
-                                    "contact": parsed["passengers"][0]["name"] if parsed["passengers"] else "",
-                                    "travelers": parsed["passengers"],
-                                }
+                                existing_pax = st.session_state.get("voucher_pax") or {}
+                                existing_pax["adults"] = existing_pax.get("adults") or adults
+                                existing_pax["children"] = existing_pax.get("children") or children
+                                existing_pax["infants"] = existing_pax.get("infants", 0)
+                                if not existing_pax.get("travelers") and not existing_pax.get("passengers"):
+                                    existing_pax["travelers"] = parsed["passengers"]
+                                if not existing_pax.get("contact") and not existing_pax.get("contact_name"):
+                                    existing_pax["contact"] = parsed["passengers"][0]["name"]
+                                st.session_state["voucher_pax"] = existing_pax
                             if parsed["vorgangsnummer"] and not st.session_state.get("voucher_booking_ref"):
                                 st.session_state["voucher_booking_ref"] = parsed["vorgangsnummer"]
                             st.success(
