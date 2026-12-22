@@ -429,20 +429,41 @@ def _extract_manual_hotel(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
                 nights = (d2 - d1).days
             except Exception:
                 pass
+        _hdata = svc.get("hotelData") or {}
+        _h_addr = _hdata.get("address") or svc.get("address") or ""
+        _h_phone = _hdata.get("phoneNumber") or svc.get("phoneNumber") or ""
+        _h_postal = _hdata.get("postalCode") or svc.get("postalCode") or ""
+        rooms = svc.get("room") or []
+        room_desc = ""
+        if isinstance(rooms, list):
+            room_desc = ", ".join(r.get("roomTypeDescription") or r.get("roomType") or "" for r in rooms if isinstance(r, dict))
+        elif isinstance(rooms, str):
+            room_desc = rooms
+        room_desc = room_desc or svc.get("roomType") or svc.get("roomDescription") or ""
+        _is_contract = _is_momira_supplier(svc)
+        _prov = svc.get("operatorProvider") or svc.get("providerDescription") or ""
         results.append({
             "type": "Accommodation",
-            "name": _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or svc.get("destination") or "",
+            "name": svc.get("destination") or _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
             "date": date_part,
             "hotel_name": svc.get("destination") or _strip_html(svc.get("voucherDescription") or "") or svc.get("name") or svc.get("description") or "",
+            "destination": svc.get("destinationName") or svc.get("destination") or "",
+            "hotel_address": f"{_h_addr}, {_h_postal}" if _h_addr and _h_postal else _h_addr,
+            "hotel_phone": _h_phone,
+            "room_type": room_desc,
             "meal_type": svc.get("mealPlan") or svc.get("mealType") or svc.get("board") or "",
+            "category": svc.get("category") or "",
             "hotel_supplier_ref": svc.get("providerBookingReference") or "",
-            "accomm_booking_ref": svc.get("bookingReference") or "",
+            "accomm_booking_ref": svc.get("bookingReference") or svc.get("providerBookingReference") or "",
             "checkin_date": date_part,
             "checkout_date": end_part,
             "num_nights": nights if nights > 0 else 1,
             "supplier": svc.get("providerName") or svc.get("supplierName") or "",
             "supplier_ref": svc.get("bookingReference") or "",
+            "provider": "" if _is_contract else _prov,
+            "provider_ref": svc.get("providerBookingReference") or "",
             "remarks": _strip_html(svc.get("remarks") or ""),
+            "comments": _strip_html(svc.get("commentsToAccommodation") or svc.get("comments") or ""),
             "description": svc.get("description") or "",
             "voucher_description": _strip_html(svc.get("voucherDescription") or ""),
             "supplier_id": svc.get("supplierId") or "",
@@ -2352,8 +2373,33 @@ def render_voucher_creation_flow(client):
         with st.expander("Add manual service", expanded=False):
             manual_type = st.selectbox("Service type", ["Transfer", "Flight", "Transport",
                                         "Excursion / Ticket", "Accommodation"], key="v_manual_add_type")
-            manual_name = st.text_input("Service name", key="v_manual_add_name", placeholder="e.g. Airport Transfer Bangkok")
-            manual_date = st.date_input("Date", value=None, key="v_manual_add_date")
+            manual_name = st.text_input("Service name", key="v_manual_add_name",
+                                        placeholder="e.g. Airport Transfer Bangkok" if manual_type != "Accommodation" else "Hotel name")
+            manual_date = st.date_input("Start date", value=None, key="v_manual_add_date")
+            # Extra fields for Accommodation
+            _m_end_date = None
+            _m_room = ""
+            _m_meal = ""
+            _m_nights = 0
+            _m_supplier = ""
+            if manual_type == "Accommodation":
+                _m_end_date = st.date_input("Check-out date", value=None, key="v_manual_add_end_date")
+                _m_room = st.text_input("Rooms", key="v_manual_add_room", placeholder="e.g. Double Room Sea View")
+                _m_meal = st.selectbox("Meal plan", ["", "BB", "HB", "FB", "AI", "RO"], key="v_manual_add_meal")
+                _m_supplier = st.text_input("Supplier (providerName)", key="v_manual_add_supplier",
+                                             placeholder="e.g. MOMIRA_EG_DS")
+                if manual_date and _m_end_date and _m_end_date > manual_date:
+                    _m_nights = (_m_end_date - manual_date).days
+            # Extra fields for Transfer
+            _m_airline = ""
+            _m_flight = ""
+            _m_pickup = ""
+            if manual_type == "Transfer":
+                _m_airline = st.text_input("Airline", key="v_manual_add_airline", placeholder="e.g. SM")
+                _m_flight = st.text_input("Flight number", key="v_manual_add_flight")
+                _m_pickup = st.text_input("Pickup time", key="v_manual_add_pickup", placeholder="e.g. 14:50")
+                _m_supplier = st.text_input("Supplier (providerName)", key="v_manual_add_tf_supplier",
+                                             placeholder="e.g. MOMIRA_EG_DS")
             if st.button("Add to voucher", key="v_manual_add_btn", disabled=not manual_name):
                 new_svc = {
                     "type": manual_type,
@@ -2361,6 +2407,25 @@ def render_voucher_creation_flow(client):
                     "date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
                     "_manual": True,
                 }
+                if manual_type == "Accommodation":
+                    new_svc.update({
+                        "hotel_name": manual_name,
+                        "room_type": _m_room,
+                        "meal_type": _m_meal,
+                        "checkin_date": manual_date.strftime("%Y-%m-%d") if manual_date else "",
+                        "checkout_date": _m_end_date.strftime("%Y-%m-%d") if _m_end_date else "",
+                        "num_nights": _m_nights if _m_nights > 0 else 1,
+                        "supplier": _m_supplier,
+                        "providerName": _m_supplier,
+                    })
+                elif manual_type == "Transfer":
+                    new_svc.update({
+                        "airline": _m_airline,
+                        "flight_number": _m_flight,
+                        "departure_time": _m_pickup,
+                        "supplier": _m_supplier,
+                        "providerName": _m_supplier,
+                    })
                 st.session_state["voucher_services"] = services + [new_svc]
                 st.rerun()
 
