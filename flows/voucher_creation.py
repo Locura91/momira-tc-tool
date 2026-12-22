@@ -1120,16 +1120,28 @@ def render_voucher_creation_flow(client):
         key="voucher_svc_type",
     )
 
-    # ── Step 2: Booking number + fetch ──
+    # ── Step 2: Booking number (optional) ──
     st.subheader("Step 2 — Booking number")
+    st.caption("Optional — leave empty for fully manual entry.")
     booking_ref = st.text_input(
         "Booking number (e.g. BNR-1041)",
         key="voucher_bnr",
         placeholder="BNR-1041",
     ).strip()
 
-    fetch_clicked = st.button("Fetch booking", key="voucher_fetch",
-                              disabled=not booking_ref, type="primary")
+    col_fetch, col_skip = st.columns(2)
+    with col_fetch:
+        fetch_clicked = st.button("Fetch booking", key="voucher_fetch",
+                                  disabled=not booking_ref, type="primary")
+    with col_skip:
+        skip_clicked = st.button("Skip — manual entry", key="voucher_skip")
+
+    if skip_clicked and "voucher_booking" not in st.session_state:
+        st.session_state["voucher_booking"] = {}
+        st.session_state["voucher_booking_ref"] = ""
+        st.session_state["voucher_services"] = []
+        st.session_state["voucher_pax"] = {}
+        st.rerun()
 
     if fetch_clicked and booking_ref:
         with st.spinner(f"Fetching {booking_ref}..."):
@@ -1170,7 +1182,7 @@ def render_voucher_creation_flow(client):
                 return
 
     if "voucher_booking" not in st.session_state:
-        st.info("Enter a booking number and click Fetch to load the booking data.")
+        st.info("Enter a booking number and click **Fetch**, or click **Skip** for manual entry.")
         return
 
     booking = st.session_state.get("voucher_booking")
