@@ -1183,7 +1183,7 @@ body {
   border-bottom: 2px solid #1c2b40;
 }
 .v-header-logos { display: flex; align-items: center; gap: 12px; }
-.v-header-logos img { height: 44px; width: auto; object-fit: contain; }
+.v-header-logos img { height: 70px; width: auto; object-fit: contain; }
 .v-header-right { text-align: right; }
 .v-header-right .label {
   font-size: 9px; text-transform: uppercase; letter-spacing: 1.4px;
