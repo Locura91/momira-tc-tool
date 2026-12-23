@@ -1,0 +1,250 @@
+"""
+Bulk child & infant price tool for transfers.
+
+Select a supplier -> load all transfers -> input a fixed child price
+and/or infant price -> bulk-update every occupancy bracket.
+Adult prices are NEVER changed.
+"""
+import streamlit as st
+
+from app_helpers import _ur_pick_momira_supplier
+
+MODULE_BUILD = "2026-12-23-child-infant-bulk"
+
+
+def _load_transfers(client, supplier_id):
+    try:
+        resp = client.get_transfers(supplier_id)
+    except Exception as e:
+        st.error(f"Failed to fetch transfers: {e}")
+        return None
+    transfers = resp.get("transfer") or []
+    if not transfers:
+        st.warning("No transfers found for this supplier.")
+        return None
+    full_transfers = []
+    progress = st.progress(0, text="Loading full transfer details…")
+    for i, t in enumerate(transfers):
+        tid = t.get("id", "")
+        try:
+            full = client.get_transfer(supplier_id, tid)
+            full_transfers.append(full)
+        except Exception:
+            full_transfers.append(t)
+        progress.progress((i + 1) / len(transfers))
+    progress.empty()
+    return full_transfers
+
+
+def _extract_occupancy_info(transfer):
+    rows = []
+    for entry in transfer.get("pricesByOccupancy") or []:
+        occ = entry.get("occupancy", "?")
+        base = entry.get("basePrice", {})
+        child = entry.get("childPrice", {})
+        infant = entry.get("infantPrice", {})
+        rows.append({
+            "occupancy": occ,
+            "adult": round(float(base.get("amount", 0)), 2),
+            "child": round(float(child.get("amount", 0)), 2),
+            "infant": round(float(infant.get("amount", 0)), 2),
+            "currency": base.get("currency", "EUR"),
+        })
+    if not rows:
+        base = transfer.get("basePrice", {})
+        child = transfer.get("childPrice", {})
+        infant = transfer.get("infantPrice", {})
+        rows.append({
+            "occupancy": "default",
+            "adult": round(float(base.get("amount", 0)), 2),
+            "child": round(float(child.get("amount", 0)), 2),
+            "infant": round(float(infant.get("amount", 0)), 2),
+            "currency": base.get("currency", "EUR"),
+        })
+    return rows
+
+
+def _apply_prices(client, supplier_id, transfer, child_price, infant_price):
+    """Set childPrice and/or infantPrice on every pricesByOccupancy entry.
+    Adult prices are never touched. Only writes the price types the user chose."""
+    occ_entries = transfer.get("pricesByOccupancy") or []
+    if occ_entries:
+        for entry in occ_entries:
+            ccy = (entry.get("basePrice") or {}).get("currency", "EUR")
+            if child_price is not None:
+                entry["childPrice"] = {"amount": child_price, "currency": ccy}
+            if infant_price is not None:
+                entry["infantPrice"] = {"amount": infant_price, "currency": ccy}
+    else:
+        ccy = (transfer.get("basePrice") or {}).get("currency", "EUR")
+        if child_price is not None:
+            transfer["childPrice"] = {"amount": child_price, "currency": ccy}
+        if infant_price is not None:
+            transfer["infantPrice"] = {"amount": infant_price, "currency": ccy}
+    return client.update_transfer(supplier_id, transfer)
+
+
+def render_transfer_infant_bulk_flow(client):
+    st.header("👶 Bulk child & infant prices for transfers")
+    if st.button("🔙 Back", key="tib_back"):
+        st.session_state.product_type = None
+        st.rerun()
+    st.caption("Set a fixed **child price** and/or **infant price** across all transfers "
+               "(or selected ones) for a supplier. Adult prices are **never changed**.")
+
+    if st.session_state.suppliers_cache is None:
+        with st.spinner("Loading supplier list…"):
+            try:
+                st.session_state.suppliers_cache = client.get_all_suppliers()
+            except Exception as e:
+                st.error(f"Couldn't load suppliers: {e}")
+                st.session_state.suppliers_cache = []
+
+    from app_helpers import momira_active_suppliers
+    momira = momira_active_suppliers(st.session_state.suppliers_cache)
+    supplier_id = _ur_pick_momira_supplier(momira, key_prefix="tib")
+    if not supplier_id:
+        return
+
+    cache_key = f"tib_transfers_{supplier_id}"
+    if cache_key not in st.session_state:
+        st.session_state[cache_key] = None
+    if st.button("🔄 Load transfers", key="tib_load"):
+        st.session_state[cache_key] = _load_transfers(client, supplier_id)
+    transfers = st.session_state[cache_key]
+    if not transfers:
+        return
+
+    st.subheader(f"{len(transfers)} transfers loaded")
+
+    show_all = st.checkbox("Show inactive transfers too", key="tib_show_inactive")
+    visible = transfers if show_all else [t for t in transfers if t.get("active", True)]
+
+    select_all = st.checkbox("Select all", value=True, key="tib_select_all")
+    selected_ids = set()
+
+    for t in visible:
+        tid = t.get("id", "")
+        name = t.get("name", tid)
+        occ_info = _extract_occupancy_info(t)
+        cur_child = max((r["child"] for r in occ_info), default=0)
+        cur_infant = max((r["infant"] for r in occ_info), default=0)
+        parts = [name]
+        if cur_child > 0:
+            parts.append(f"child: €{cur_child:.2f}")
+        if cur_infant > 0:
+            parts.append(f"infant: €{cur_infant:.2f}")
+        if cur_child == 0 and cur_infant == 0:
+            parts.append("no child/infant price")
+        label = " — ".join(parts)
+
+        checked = st.checkbox(label, value=select_all, key=f"tib_sel_{tid}")
+        if checked:
+            selected_ids.add(tid)
+
+    if not selected_ids:
+        st.info("Select at least one transfer.")
+        return
+
+    st.divider()
+    st.subheader("Set prices")
+
+    update_child = st.checkbox("Set child price", value=False, key="tib_do_child")
+    update_infant = st.checkbox("Set infant price", value=True, key="tib_do_infant")
+
+    if not update_child and not update_infant:
+        st.warning("Select at least one price type to update.")
+        return
+
+    col1, col2, col3 = st.columns(3)
+    child_price = None
+    infant_price = None
+    with col1:
+        if update_child:
+            child_price = st.number_input("Child price (per person)", min_value=0.0,
+                                           step=0.5, value=0.0, key="tib_child_price")
+    with col2:
+        if update_infant:
+            infant_price = st.number_input("Infant price (per person)", min_value=0.0,
+                                            step=0.5, value=0.0, key="tib_infant_price")
+    with col3:
+        st.metric("Transfers to update", len(selected_ids))
+
+    if update_child and (child_price is None or child_price <= 0):
+        st.warning("Enter a child price > 0.")
+        return
+    if update_infant and (infant_price is None or infant_price <= 0):
+        st.warning("Enter an infant price > 0.")
+        return
+
+    # Preview
+    st.subheader("Preview")
+    preview_data = []
+    for t in visible:
+        if t.get("id") not in selected_ids:
+            continue
+        occ_info = _extract_occupancy_info(t)
+        cur_child = max((r["child"] for r in occ_info), default=0)
+        cur_infant = max((r["infant"] for r in occ_info), default=0)
+        row = {"Transfer": t.get("name", t.get("id", "?"))}
+        changes = []
+        if update_child:
+            row["Current child"] = f"€{cur_child:.2f}"
+            row["New child"] = f"€{child_price:.2f}"
+            if abs(cur_child - child_price) > 0.005:
+                changes.append("child")
+        if update_infant:
+            row["Current infant"] = f"€{cur_infant:.2f}"
+            row["New infant"] = f"€{infant_price:.2f}"
+            if abs(cur_infant - infant_price) > 0.005:
+                changes.append("infant")
+        row["Change"] = f"✅ {'+'.join(changes)}" if changes else "— same"
+        preview_data.append(row)
+    st.dataframe(preview_data, use_container_width=True, hide_index=True)
+
+    changes_count = sum(1 for p in preview_data if p["Change"].startswith("✅"))
+    if changes_count == 0:
+        st.success("All selected transfers already have these prices.")
+        return
+
+    desc_parts = []
+    if update_child:
+        desc_parts.append(f"child €{child_price:.2f}")
+    if update_infant:
+        desc_parts.append(f"infant €{infant_price:.2f}")
+    desc = " + ".join(desc_parts)
+
+    st.warning(f"**{changes_count}** transfer(s) will be updated: {desc}")
+
+    if st.button(f"✅ Apply to {changes_count} transfers", key="tib_apply", type="primary"):
+        progress = st.progress(0, text="Updating…")
+        ok = 0
+        errors = []
+        to_update = [t for t in transfers if t.get("id") in selected_ids]
+        for i, t in enumerate(to_update):
+            occ_info = _extract_occupancy_info(t)
+            cur_child = max((r["child"] for r in occ_info), default=0)
+            cur_infant = max((r["infant"] for r in occ_info), default=0)
+            child_changed = update_child and abs(cur_child - child_price) > 0.005
+            infant_changed = update_infant and abs(cur_infant - infant_price) > 0.005
+            if not child_changed and not infant_changed:
+                ok += 1
+                progress.progress((i + 1) / len(to_update))
+                continue
+            try:
+                _apply_prices(client, supplier_id, t,
+                              child_price if update_child else None,
+                              infant_price if update_infant else None)
+                ok += 1
+            except Exception as e:
+                errors.append(f"{t.get('name', t.get('id', '?'))}: {e}")
+            progress.progress((i + 1) / len(to_update))
+        progress.empty()
+
+        if ok:
+            st.success(f"✅ {ok} transfer(s) updated successfully.")
+        if errors:
+            st.error(f"❌ {len(errors)} error(s):")
+            for err in errors:
+                st.write(f"- {err}")
+        st.session_state[cache_key] = None

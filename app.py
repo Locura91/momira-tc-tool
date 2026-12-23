@@ -751,6 +751,7 @@ from flows.cancellation import render_transport_cancellation_bulk_flow, render_g
 
 from flows.transfer_image_bulk import render_transfer_image_bulk_flow
 from flows.transfer_surcharge_bulk import render_transfer_surcharge_bulk_flow
+from flows.transfer_infant_bulk import render_transfer_infant_bulk_flow
 from flows.ticket_supplement_bulk import render_ticket_supplement_bulk_flow
 from flows.closedtour_supplement_bulk import render_closedtour_supplement_bulk_flow
 from flows.hotel_supplement_bulk import render_hotel_supplement_bulk_flow
@@ -1259,6 +1260,7 @@ HOTEL_SUPPLEMENT_BULK_CHOICE = "Bulk Hotel supplements"
 # image-bulk merge. The four constants stay so a bookmarked/restored product_type still
 # dispatches, but they are no longer offered as their own buttons anywhere.
 SUPPLEMENT_BULK_CHOICE = "Bulk supplements"
+TRANSFER_CHILD_INFANT_BULK_CHOICE = "Bulk child & infant prices (Transfers)"
 # Grouping destination for every "one change, many products" action (2026-11-15).
 BULK_ACTIONS_CHOICE = "Bulk actions"
 TRANSFER_IMAGE_BULK_CHOICE = "Bulk-change Transfer images"
@@ -1662,6 +1664,12 @@ if st.session_state.active_tool == TOOL_UPDATE and \
     st.caption("Add or update supplements and surcharges across many products — "
                "Transfer · Ticket · ClosedTour · Hotel.")
 
+    if st.button(TRANSFER_CHILD_INFANT_BULK_CHOICE, key="bulk_choice_childinfant", use_container_width=True):
+        st.session_state.bulk_action = TRANSFER_CHILD_INFANT_BULK_CHOICE
+        st.rerun()
+    st.caption("Set a fixed child and/or infant price across all transfers for a supplier. "
+               "Adult prices are never changed.")
+
     if st.button(INVENTORY_AUDIT_CHOICE, key="bulk_choice_tia", use_container_width=True):
         st.session_state.bulk_action = INVENTORY_AUDIT_CHOICE
         st.rerun()
@@ -1695,6 +1703,8 @@ if st.session_state.active_tool == TOOL_UPDATE and \
         render_flexible_schedule_audit(client)
     elif _bulk == TRANSPORT_SEGMENT_MODEL_CLEAR_CHOICE:
         render_transport_segment_model_clear(client)
+    elif _bulk == TRANSFER_CHILD_INFANT_BULK_CHOICE:
+        render_transfer_infant_bulk_flow(client)
     st.stop()
 
 if st.session_state.active_tool == TOOL_UPDATE:
