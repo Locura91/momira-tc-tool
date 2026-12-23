@@ -1738,13 +1738,6 @@ if st.session_state.active_tool == TOOL_UPLOAD and st.session_state.product_type
     st.caption("A full accommodation contract: rooms, meal plans, offers, supplements and "
                "rate seasons.")
 
-    if st.button("Transfer", key="pt_choice_transfer", use_container_width=True):
-        st.session_state.product_type = "Transfer"
-        st.rerun()
-    st.caption("Point-to-point vehicle transfer (e.g. airport to hotel). Upload a rate sheet "
-               "with multiple routes — the tool detects each one and lets you review them "
-               "one at a time.")
-
     if st.button(TRANSFER_DUPLICATE_AND_CREATE_CHOICE, key="pt_choice_transfer_duplicate_and_create", use_container_width=True):
         st.session_state.product_type = TRANSFER_DUPLICATE_AND_CREATE_CHOICE
         st.rerun()
@@ -1832,11 +1825,6 @@ if st.session_state.product_type == INVENTORY_AUDIT_CHOICE:
 
 if st.session_state.product_type == DUPLICATE_TRANSPORT_CHOICE:
     render_transport_duplicate_and_create_flow(client)
-    st.stop()
-
-if st.session_state.product_type == "Transfer":
-    from flows.transfer import render_transfer_flow
-    render_transfer_flow(client)
     st.stop()
 
 if st.session_state.product_type == "Ticket":
