@@ -358,7 +358,7 @@ def render_hotel_flow(client):
                   "combinations, meal plans, any offers/supplements, and the rate seasons with a price per "
                   "occupancy combination per room.")
         hp_url = st.text_input("Hotel page URL (optional)", key="hp_url")
-        hp_files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv"],
+        hp_files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv", "xml"],
                                      accept_multiple_files=True, key="hp_files")
         hp_hint = st.text_input("Extraction hint (optional)", key="hp_hint")
 

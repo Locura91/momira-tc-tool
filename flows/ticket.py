@@ -366,7 +366,7 @@ def render_ticket_flow(client):
     # ------------------------------------------------------------------
     st.header("Ticket — Step 4: Input Source")
     tk_url = st.text_input("Product page URL (optional)", key="tk_url")
-    tk_files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv"],
+    tk_files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv", "xml"],
                                 accept_multiple_files=True, key="tk_files")
     tk_hint = st.text_input("Extraction hint (optional)", key="tk_hint")
 
