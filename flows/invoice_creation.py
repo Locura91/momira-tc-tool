@@ -119,6 +119,21 @@ def _fmt_date(d: date, lang: str = "de") -> str:
 # ---------------------------------------------------------------------------
 # PDF generation with fpdf2
 # ---------------------------------------------------------------------------
+def _sanitize_latin1(text: str) -> str:
+    """Replace Unicode characters that Helvetica (latin-1) cannot render."""
+    return (text
+            .replace("\u2013", "-")   # en-dash
+            .replace("\u2014", "-")   # em-dash
+            .replace("\u2018", "'")   # left single quote
+            .replace("\u2019", "'")   # right single quote
+            .replace("\u201c", '"')   # left double quote
+            .replace("\u201d", '"')   # right double quote
+            .replace("\u2026", "...")  # ellipsis
+            .replace("\u00a0", " ")   # non-breaking space
+            .replace("\u2022", "-")   # bullet
+            )
+
+
 def _generate_invoice_pdf(
     lang: str,
     recipient_lines: List[str],
@@ -131,6 +146,17 @@ def _generate_invoice_pdf(
     currency: str = "EUR",
 ) -> bytes:
     """Build a PDF matching the Momira invoice style. Returns PDF bytes."""
+    # Sanitize all text inputs to avoid latin-1 encoding errors with Helvetica
+    recipient_lines = [_sanitize_latin1(r) for r in recipient_lines]
+    invoice_number = _sanitize_latin1(invoice_number)
+    customer_number = _sanitize_latin1(customer_number)
+    service_title = _sanitize_latin1(service_title)
+    remarks = _sanitize_latin1(remarks)
+    for item in line_items:
+        for k in ("description", "itinerary"):
+            if k in item and isinstance(item[k], str):
+                item[k] = _sanitize_latin1(item[k])
+
     from fpdf import FPDF
 
     class InvoicePDF(FPDF):
