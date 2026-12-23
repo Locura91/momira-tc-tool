@@ -2355,7 +2355,7 @@ else:
     url = st.text_input("Product page URL (optional)")
     uploaded_files = st.file_uploader(
         "Upload DMC document(s) (optional, multiple allowed)",
-        type=["pdf", "docx", "xlsx", "pptx", "csv"], accept_multiple_files=True
+        type=["pdf", "docx", "xlsx", "pptx", "csv", "xml"], accept_multiple_files=True
     )
     extraction_hint = st.text_input(
         "Extraction hint (optional)",

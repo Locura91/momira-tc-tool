@@ -3974,7 +3974,7 @@ def _ur_gather_text_optional(key_prefix):
     the combined text to SUGGEST a match, not to run a full extraction yet. Returns the
     combined raw text, or "" if nothing was provided/fetchable."""
     url = st.text_input("Product page URL (optional)", key=f"{key_prefix}_url")
-    files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv"],
+    files = st.file_uploader("Upload document(s) (optional)", type=["pdf", "docx", "xlsx", "pptx", "csv", "xml"],
                              accept_multiple_files=True, key=f"{key_prefix}_files")
     combined_parts = []
     if url:

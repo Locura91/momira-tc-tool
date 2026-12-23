@@ -111,7 +111,7 @@ def render_transfer_flow(client):
     tf_url = st.text_input("Product page URL (optional)", value="", key="tf_url_input",
                            placeholder="https://...")
     tf_files = st.file_uploader(
-        "Upload document(s)", type=["pdf", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg"],
+        "Upload document(s)", type=["pdf", "xlsx", "csv", "docx", "pptx", "xml", "png", "jpg", "jpeg"],
         accept_multiple_files=True, key="tf_file_upload"
     )
     tf_hint = st.text_area(

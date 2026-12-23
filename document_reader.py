@@ -545,6 +545,62 @@ def extract_text_from_image(file_path: str) -> str:
     return response.content[0].text
 
 
+def extract_text_from_xml(file_path: str) -> str:
+    """Parse structured XML rate sheets (transfers, transports, etc.) into readable text tables.
+    The XML format is produced by the user and has a known schema."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(file_path)
+    root = tree.getroot()
+
+    lines = []
+    root_tag = root.tag.lower()
+    currency = root.get("currency", "")
+    unit = root.get("unit", "")
+    if currency or unit:
+        lines.append(f"Currency: {currency}  |  Unit: {unit}")
+        lines.append("")
+
+    if root_tag == "transfers":
+        lines.append("TRANSFER RATE SHEET")
+        lines.append("=" * 80)
+        for t in root.findall("transfer"):
+            tid = t.get("id", "")
+            frm = (t.findtext("from") or "").strip()
+            to = (t.findtext("to") or "").strip()
+            direction = (t.findtext("direction") or "").strip()
+            service = (t.findtext("service") or "").strip()
+            season = (t.findtext("season") or "").strip()
+            travel_window = (t.findtext("travel_window") or "").strip()
+
+            lines.append(f"Transfer #{tid}: {frm} → {to}")
+            lines.append(f"  Direction: {direction}")
+            lines.append(f"  Service: {service}")
+            lines.append(f"  Season: {season}")
+            lines.append(f"  Travel window: {travel_window}")
+
+            prices_el = t.find("prices")
+            if prices_el is not None:
+                lines.append(f"  Prices (per person):")
+                lines.append(f"    {'Pax':<6} {'Adult':>10} {'Child':>10}")
+                for pax_el in prices_el:
+                    tag = pax_el.tag
+                    pax_num = tag.replace("pax", "") if tag.startswith("pax") else tag
+                    adult = pax_el.get("adult", "")
+                    child = pax_el.get("child", "")
+                    infant = pax_el.get("infant", "")
+                    row = f"    {pax_num:<6} {adult:>10} {child:>10}"
+                    if infant:
+                        row += f" {infant:>10}"
+                    lines.append(row)
+            lines.append("")
+    else:
+        lines.append(f"XML document with root element: <{root.tag}>")
+        lines.append(ET.tostring(root, encoding="unicode", method="text") or "")
+
+    return "\n".join(lines)
+
+
 def extract_raw_text(file_path: str) -> str:
     """
     Dispatches to the right extractor based on file extension.
@@ -565,6 +621,8 @@ def extract_raw_text(file_path: str) -> str:
         return extract_text_from_csv(file_path)
     elif ext in (".html", ".htm"):
         return extract_text_from_html(file_path)
+    elif ext == ".xml":
+        return extract_text_from_xml(file_path)
     elif ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"):
         return extract_text_from_image(file_path)
     elif ext in (".doc", ".xls", ".ppt"):
@@ -573,7 +631,7 @@ def extract_raw_text(file_path: str) -> str:
             f"Please re-save/export the file as '.docx', '.xlsx', or '.pptx' first."
         )
     else:
-        raise ValueError(f"Unsupported file type: '{ext}'. Supported: .pdf, .docx, .xlsx, .pptx, .csv, .html, images")
+        raise ValueError(f"Unsupported file type: '{ext}'. Supported: .pdf, .docx, .xlsx, .pptx, .csv, .html, .xml, images")
 
 
 import hashlib
