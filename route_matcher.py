@@ -39,10 +39,31 @@ def expand_airport_codes(text: str) -> str:
     return result
 
 
+def _split_slash_alternatives(text: str) -> List[str]:
+    """Split a slash-separated location string into individual alternatives.
+    E.g. 'Kuta / Legian / Seminyak' -> ['Kuta', 'Legian', 'Seminyak'].
+    Returns [text] unchanged if no slashes are present."""
+    if "/" not in text:
+        return [text.strip()]
+    parts = [p.strip() for p in text.split("/") if p.strip()]
+    return parts if parts else [text.strip()]
+
+
 def name_similarity(a: str, b: str) -> float:
-    return difflib.SequenceMatcher(
-        None, expand_airport_codes(a).strip().lower(), expand_airport_codes(b).strip().lower()
-    ).ratio()
+    """Compare two location names. If either contains slash-separated alternatives
+    (e.g. 'Kuta / Legian / Seminyak'), the BEST match across all alternatives is used."""
+    a_parts = _split_slash_alternatives(a or "")
+    b_parts = _split_slash_alternatives(b or "")
+    best = 0.0
+    for ap in a_parts:
+        for bp in b_parts:
+            score = difflib.SequenceMatcher(
+                None, expand_airport_codes(ap).strip().lower(),
+                expand_airport_codes(bp).strip().lower()
+            ).ratio()
+            if score > best:
+                best = score
+    return best
 
 
 def route_key(departure_name: str, arrival_name: str) -> str:
@@ -146,12 +167,18 @@ def suggest_transfer_matches(departure_name: str, arrival_name: str, existing_tr
 
 def _half_score(place_name: str, route_name: str) -> float:
     """Transport's 'name' field is a full descriptive route name, not a bare place name.
-    Substring containment is checked first for strong credit; ratio() is the fallback."""
-    place_clean = expand_airport_codes(place_name or "").strip().lower()
+    Substring containment is checked first for strong credit; ratio() is the fallback.
+    Handles slash-separated alternatives in both place_name and route_name."""
+    place_parts = _split_slash_alternatives(place_name or "")
     route_clean = expand_airport_codes(route_name or "").strip().lower()
-    if place_clean and place_clean in route_clean:
-        return 0.9
-    return name_similarity(place_name, route_name)
+    best = 0.0
+    for part in place_parts:
+        part_clean = expand_airport_codes(part).strip().lower()
+        if part_clean and part_clean in route_clean:
+            best = max(best, 0.9)
+        else:
+            best = max(best, name_similarity(part, route_name))
+    return best
 
 
 def suggest_transport_matches(departure_name: str, arrival_name: str, existing_transports: List[dict],
