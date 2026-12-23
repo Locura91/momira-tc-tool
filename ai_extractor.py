@@ -2747,9 +2747,12 @@ def rewrite_route_name_for_new_direction(
         "and arrival points, and the NEW departure and arrival points. Rewrite the name "
         "so it reads correctly for the NEW direction. Keep the same style, format, and "
         "prefix (e.g. 'One way transfer', 'Private transfer') — only swap the location "
-        "names to match the new direction. Keep airport codes, qualifiers, and other "
-        "details intact. Output ONLY the rewritten name, nothing else — no quotes, no "
-        "explanation."
+        "names to match the new direction.\n\n"
+        "CRITICAL: You MUST keep ALL airport/station codes in parentheses, e.g. (SMR), "
+        "(CAI), (MDE). These 3-letter IATA codes are essential for price matching. If "
+        "the original name contains a code like (XXX), the rewritten name MUST also "
+        "contain that same code in the correct position. NEVER drop an airport code.\n\n"
+        "Output ONLY the rewritten name, nothing else — no quotes, no explanation."
     )
     user_content = (
         f"OLD departure: {old_departure_name}\n"
@@ -2763,6 +2766,7 @@ def rewrite_route_name_for_new_direction(
         raw_response, _stop_reason = _stream_claude_message(client, model, 256, system_prompt, user_content)
         rewritten = raw_response.strip()
         if rewritten and rewritten != name:
+            rewritten = _ensure_airport_codes_preserved(name, rewritten)
             print(f"[info] AI name rewrite: {name!r} -> {rewritten!r}")
             return rewritten
         print(f"[warn] AI name rewrite returned unchanged")
@@ -2770,6 +2774,47 @@ def rewrite_route_name_for_new_direction(
     except Exception as e:
         print(f"[warn] rewrite_route_name_for_new_direction failed: {e}")
         return name
+
+
+def _ensure_airport_codes_preserved(original: str, rewritten: str) -> str:
+    """If the original name contains airport/station codes like (SMR), (CAI), (MDE),
+    ensure they are present in the rewritten name. If a code is missing, try to
+    re-insert it next to the matching location name."""
+    import re
+    original_codes = set(re.findall(r'\([A-Z]{3}\)', original))
+    if not original_codes:
+        return rewritten
+    rewritten_codes = set(re.findall(r'\([A-Z]{3}\)', rewritten))
+    missing = original_codes - rewritten_codes
+    if not missing:
+        return rewritten
+    for code in missing:
+        bare_code = code[1:-1]
+        # Find which location name in the original had this code, and find that
+        # location name (without the code) in the rewritten text to re-attach it
+        idx_in_orig = original.find(code)
+        if idx_in_orig < 0:
+            continue
+        # Look for the word(s) before the code in the original
+        before = original[:idx_in_orig].rstrip()
+        # Get the last significant word(s) before the code
+        words_before = before.split()
+        for n_words in range(min(3, len(words_before)), 0, -1):
+            search_term = " ".join(words_before[-n_words:])
+            pos = rewritten.find(search_term)
+            if pos >= 0:
+                insert_at = pos + len(search_term)
+                # Check if code isn't already right after
+                after_snippet = rewritten[insert_at:insert_at + len(code) + 2]
+                if code not in after_snippet:
+                    rewritten = rewritten[:insert_at] + " " + code + rewritten[insert_at:]
+                break
+        else:
+            # Couldn't find location context — append code at end as last resort
+            if code not in rewritten:
+                print(f"[warn] Could not find location for airport code {code} in rewritten name, appending")
+                rewritten = rewritten.rstrip() + " " + code
+    return rewritten
 
 
 def answer_clarification_question(raw_text: str, current_data: dict, question: str, model: str = "claude-sonnet-5") -> str:
