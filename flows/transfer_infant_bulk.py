@@ -215,22 +215,26 @@ def _apply_prices(client, supplier_id, product, product_type, child_price, infan
         return results
 
 
-def _apply_age_range(client, supplier_id, product, product_type, child_age_min, child_age_max):
+def _apply_age_range(client, supplier_id, product, product_type,
+                     child_age_min, child_age_max,
+                     infant_age_min=None, infant_age_max=None):
     """Change ONLY age fields. All prices stay exactly as loaded."""
     cfg = PRODUCT_TYPES[product_type]
     if child_age_min is not None:
         product[cfg["age_min_field"]] = child_age_min
     if child_age_max is not None:
         product[cfg["age_max_field"]] = child_age_max
+    if infant_age_min is not None and cfg["infant_age_min_field"]:
+        product[cfg["infant_age_min_field"]] = infant_age_min
+    if infant_age_max is not None and cfg["infant_age_max_field"]:
+        product[cfg["infant_age_max_field"]] = infant_age_max
 
     if product_type == "Transfer":
         return client.update_transfer(supplier_id, product)
     elif product_type == "Transport":
         return client.update_transport(supplier_id, product)
     elif product_type == "Ticket":
-        # Age is on the ticket level, not option level
         code = product.get("code", "")
-        # Also update each option's age
         for opt in product.get("_loaded_options") or []:
             if child_age_min is not None:
                 opt[cfg["age_min_field"]] = child_age_min
@@ -254,15 +258,15 @@ def render_transfer_infant_bulk_flow(client):
                             horizontal=True, key="tib_product_type")
 
     mode = st.radio("What do you want to change?",
-                    ["Set child / infant prices", "Set child age range"],
+                    ["Set child / infant prices", "Set child / infant age ranges"],
                     horizontal=True, key="tib_mode")
 
     if mode == "Set child / infant prices":
         st.caption(f"Set a fixed **child price** and/or **infant price** across all {product_type}s "
                    "for a supplier. Adult prices are **never changed**.")
     else:
-        st.caption(f"Change the **child age range** across all {product_type}s for a supplier. "
-                   "**All prices stay exactly as they are** — only the age definition changes.")
+        st.caption(f"Change the **child and/or infant age range** across all {product_type}s for a supplier. "
+                   "**All prices stay exactly as they are** — only the age definitions change.")
 
     if st.session_state.suppliers_cache is None:
         with st.spinner("Loading supplier list…"):
@@ -325,13 +329,17 @@ def render_transfer_infant_bulk_flow(client):
         else:
             age_min = p.get(cfg["age_min_field"], "?")
             age_max = p.get(cfg["age_max_field"], "?")
-            # For tickets, age might be on options
             if age_min == "?" and product_type == "Ticket":
                 opts = p.get("_loaded_options") or []
                 if opts:
                     age_min = opts[0].get(cfg["age_min_field"], "?")
                     age_max = opts[0].get(cfg["age_max_field"], "?")
-            label = f"{name} — child age: {age_min}–{age_max}"
+            age_parts = [f"child: {age_min}–{age_max}"]
+            if cfg["infant_age_min_field"]:
+                iamin = p.get(cfg["infant_age_min_field"], "?")
+                iamax = p.get(cfg["infant_age_max_field"], "?")
+                age_parts.append(f"infant: {iamin}–{iamax}")
+            label = f"{name} — " + ", ".join(age_parts)
 
         checked = st.checkbox(label, value=False, key=f"tib_sel_{pid}")
         if checked:
@@ -345,7 +353,7 @@ def render_transfer_infant_bulk_flow(client):
 
     if mode == "Set child / infant prices":
         _render_price_mode(client, supplier_id, product_type, products, visible, selected_ids)
-    else:
+    elif mode == "Set child / infant age ranges":
         _render_age_mode(client, supplier_id, product_type, products, visible, selected_ids)
 
 
@@ -453,27 +461,66 @@ def _render_price_mode(client, supplier_id, product_type, products, visible, sel
 # ── Age mode ──────────────────────────────────────────────────────────
 
 def _render_age_mode(client, supplier_id, product_type, products, visible, selected_ids):
-    st.subheader("Set child age range")
-    st.info("⚠️ Only the age range changes. **All prices (adult, child, infant) stay exactly as they are.**")
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        new_min = st.number_input("Child age MIN (infant is below this)",
-                                   min_value=0, max_value=17, value=2, key="tib_age_min")
-    with col2:
-        new_max = st.number_input("Child age MAX",
-                                   min_value=1, max_value=17, value=12, key="tib_age_max")
-    with col3:
-        st.metric(f"{product_type}s to update", len(selected_ids))
-
-    if new_min > new_max:
-        st.error("Min age cannot be greater than max age.")
-        return
-
-    st.caption(f"**Infant** = 0 to {new_min - 1} years · **Child** = {new_min} to {new_max} years · "
-               f"**Adult** = {new_max + 1}+ years")
+    st.subheader("Set age ranges")
+    st.info("⚠️ Only the age ranges change. **All prices (adult, child, infant) stay exactly as they are.**")
 
     cfg = PRODUCT_TYPES[product_type]
+    has_infant_age = cfg["infant_age_min_field"] is not None
+
+    update_child_age = st.checkbox("Set child age range", value=True, key="tib_do_child_age")
+    update_infant_age = False
+    if has_infant_age:
+        update_infant_age = st.checkbox("Set infant age range", value=True, key="tib_do_infant_age")
+
+    if not update_child_age and not update_infant_age:
+        st.warning("Select at least one age range to update.")
+        return
+
+    new_child_min = new_child_max = new_infant_min = new_infant_max = None
+
+    if update_child_age and update_infant_age:
+        c1, c2, c3, c4, c5 = st.columns(5)
+        with c1:
+            new_infant_min = st.number_input("Infant age MIN", min_value=0, max_value=17, value=0, key="tib_iage_min")
+        with c2:
+            new_infant_max = st.number_input("Infant age MAX", min_value=0, max_value=17, value=2, key="tib_iage_max")
+        with c3:
+            new_child_min = st.number_input("Child age MIN", min_value=0, max_value=17, value=2, key="tib_age_min")
+        with c4:
+            new_child_max = st.number_input("Child age MAX", min_value=1, max_value=17, value=12, key="tib_age_max")
+        with c5:
+            st.metric(f"{product_type}s to update", len(selected_ids))
+    elif update_child_age:
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            new_child_min = st.number_input("Child age MIN", min_value=0, max_value=17, value=2, key="tib_age_min")
+        with c2:
+            new_child_max = st.number_input("Child age MAX", min_value=1, max_value=17, value=12, key="tib_age_max")
+        with c3:
+            st.metric(f"{product_type}s to update", len(selected_ids))
+    elif update_infant_age:
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            new_infant_min = st.number_input("Infant age MIN", min_value=0, max_value=17, value=0, key="tib_iage_min")
+        with c2:
+            new_infant_max = st.number_input("Infant age MAX", min_value=0, max_value=17, value=2, key="tib_iage_max")
+        with c3:
+            st.metric(f"{product_type}s to update", len(selected_ids))
+
+    if update_child_age and new_child_min > new_child_max:
+        st.error("Child min age cannot be greater than child max age.")
+        return
+    if update_infant_age and new_infant_min > new_infant_max:
+        st.error("Infant min age cannot be greater than infant max age.")
+        return
+
+    # Summary caption
+    parts = []
+    if update_infant_age:
+        parts.append(f"**Infant** = {new_infant_min} to {new_infant_max} years")
+    if update_child_age:
+        parts.append(f"**Child** = {new_child_min} to {new_child_max} years")
+    st.caption(" · ".join(parts))
 
     st.subheader("Preview")
     preview_data = []
@@ -481,49 +528,81 @@ def _render_age_mode(client, supplier_id, product_type, products, visible, selec
         pid = _get_product_id(p, product_type)
         if pid not in selected_ids:
             continue
-        cur_min = p.get(cfg["age_min_field"], "?")
-        cur_max = p.get(cfg["age_max_field"], "?")
-        if cur_min == "?" and product_type == "Ticket":
+        cur_cmin = p.get(cfg["age_min_field"], "?")
+        cur_cmax = p.get(cfg["age_max_field"], "?")
+        if cur_cmin == "?" and product_type == "Ticket":
             opts = p.get("_loaded_options") or []
             if opts:
-                cur_min = opts[0].get(cfg["age_min_field"], "?")
-                cur_max = opts[0].get(cfg["age_max_field"], "?")
-        changed = (cur_min != new_min or cur_max != new_max)
-        preview_data.append({
-            product_type: _get_product_name(p, product_type),
-            "Current range": f"{cur_min}–{cur_max}",
-            "New range": f"{new_min}–{new_max}",
-            "Change": "✅ update" if changed else "— same",
-        })
+                cur_cmin = opts[0].get(cfg["age_min_field"], "?")
+                cur_cmax = opts[0].get(cfg["age_max_field"], "?")
+
+        row = {product_type: _get_product_name(p, product_type)}
+        changes = []
+
+        if update_child_age:
+            row["Child now"] = f"{cur_cmin}–{cur_cmax}"
+            row["Child new"] = f"{new_child_min}–{new_child_max}"
+            if cur_cmin != new_child_min or cur_cmax != new_child_max:
+                changes.append("child")
+
+        if update_infant_age and has_infant_age:
+            cur_imin = p.get(cfg["infant_age_min_field"], "?")
+            cur_imax = p.get(cfg["infant_age_max_field"], "?")
+            row["Infant now"] = f"{cur_imin}–{cur_imax}"
+            row["Infant new"] = f"{new_infant_min}–{new_infant_max}"
+            if cur_imin != new_infant_min or cur_imax != new_infant_max:
+                changes.append("infant")
+
+        row["Change"] = f"✅ {'+'.join(changes)}" if changes else "— same"
+        preview_data.append(row)
     st.dataframe(preview_data, use_container_width=True, hide_index=True)
 
     changes_count = sum(1 for p in preview_data if p["Change"].startswith("✅"))
     if changes_count == 0:
-        st.success(f"All selected {product_type}s already have this age range.")
+        st.success(f"All selected {product_type}s already have these age ranges.")
         return
 
-    st.warning(f"**{changes_count}** {product_type}(s) will get child age range **{new_min}–{new_max}**. "
+    desc_parts = []
+    if update_child_age:
+        desc_parts.append(f"child {new_child_min}–{new_child_max}")
+    if update_infant_age:
+        desc_parts.append(f"infant {new_infant_min}–{new_infant_max}")
+    st.warning(f"**{changes_count}** {product_type}(s) will be updated: {' + '.join(desc_parts)}. "
                "Prices will NOT be changed.")
 
-    if st.button(f"✅ Apply age range to {changes_count} {product_type}(s)", key="tib_apply_age", type="primary"):
+    if st.button(f"✅ Apply age ranges to {changes_count} {product_type}(s)", key="tib_apply_age", type="primary"):
         progress = st.progress(0, text="Updating age ranges…")
         ok = 0
         errors = []
         to_update = [p for p in products if _get_product_id(p, product_type) in selected_ids]
         for i, p in enumerate(to_update):
-            cur_min = p.get(cfg["age_min_field"])
-            cur_max = p.get(cfg["age_max_field"])
-            if product_type == "Ticket" and cur_min is None:
+            # Check if anything actually changed
+            cur_cmin = p.get(cfg["age_min_field"])
+            cur_cmax = p.get(cfg["age_max_field"])
+            if product_type == "Ticket" and cur_cmin is None:
                 opts = p.get("_loaded_options") or []
                 if opts:
-                    cur_min = opts[0].get(cfg["age_min_field"])
-                    cur_max = opts[0].get(cfg["age_max_field"])
-            if cur_min == new_min and cur_max == new_max:
+                    cur_cmin = opts[0].get(cfg["age_min_field"])
+                    cur_cmax = opts[0].get(cfg["age_max_field"])
+            child_changed = update_child_age and (cur_cmin != new_child_min or cur_cmax != new_child_max)
+            infant_changed = False
+            if update_infant_age and has_infant_age:
+                cur_imin = p.get(cfg["infant_age_min_field"])
+                cur_imax = p.get(cfg["infant_age_max_field"])
+                infant_changed = (cur_imin != new_infant_min or cur_imax != new_infant_max)
+
+            if not child_changed and not infant_changed:
                 ok += 1
                 progress.progress((i + 1) / len(to_update))
                 continue
             try:
-                _apply_age_range(client, supplier_id, p, product_type, new_min, new_max)
+                _apply_age_range(
+                    client, supplier_id, p, product_type,
+                    new_child_min if update_child_age else None,
+                    new_child_max if update_child_age else None,
+                    new_infant_min if update_infant_age else None,
+                    new_infant_max if update_infant_age else None,
+                )
                 ok += 1
             except Exception as e:
                 errors.append(f"{_get_product_name(p, product_type)}: {e}")
