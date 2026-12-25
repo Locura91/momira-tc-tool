@@ -147,13 +147,14 @@ def render_transfer_infant_bulk_flow(client):
     col_sel1, col_sel2 = st.columns(2)
     with col_sel1:
         if st.button("Select all", key="tib_btn_all"):
-            st.session_state["tib_default_checked"] = True
+            for _t in visible:
+                st.session_state[f"tib_sel_{_t.get('id', '')}"] = True
             st.rerun()
     with col_sel2:
         if st.button("Select none", key="tib_btn_none"):
-            st.session_state["tib_default_checked"] = False
+            for _t in visible:
+                st.session_state[f"tib_sel_{_t.get('id', '')}"] = False
             st.rerun()
-    default_checked = st.session_state.get("tib_default_checked", False)
     selected_ids = set()
 
     for t in visible:
@@ -176,7 +177,7 @@ def render_transfer_infant_bulk_flow(client):
             age_max = t.get("maxChildAge", "?")
             label = f"{name} — child age: {age_min}–{age_max}"
 
-        checked = st.checkbox(label, value=default_checked, key=f"tib_sel_{tid}")
+        checked = st.checkbox(label, value=False, key=f"tib_sel_{tid}")
         if checked:
             selected_ids.add(tid)
 
