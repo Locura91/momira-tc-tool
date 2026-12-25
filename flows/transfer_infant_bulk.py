@@ -606,7 +606,31 @@ def _render_age_mode(client, supplier_id, product_type, products, visible, selec
                     new_infant_min if update_infant_age else None,
                     new_infant_max if update_infant_age else None,
                 )
-                ok += 1
+                # Verify by re-reading
+                pid = _get_product_id(p, product_type)
+                if product_type == "Transfer":
+                    verify = client.get_transfer(supplier_id, pid)
+                elif product_type == "Transport":
+                    verify = client.get_transport(supplier_id, pid)
+                else:
+                    verify = None
+                if verify:
+                    v_cmin = verify.get(cfg["age_min_field"])
+                    v_cmax = verify.get(cfg["age_max_field"])
+                    mismatch = []
+                    if update_child_age and (v_cmin != new_child_min or v_cmax != new_child_max):
+                        mismatch.append(f"child: expected {new_child_min}-{new_child_max}, got {v_cmin}-{v_cmax}")
+                    if update_infant_age and has_infant_age:
+                        v_imin = verify.get(cfg["infant_age_min_field"])
+                        v_imax = verify.get(cfg["infant_age_max_field"])
+                        if v_imin != new_infant_min or v_imax != new_infant_max:
+                            mismatch.append(f"infant: expected {new_infant_min}-{new_infant_max}, got {v_imin}-{v_imax}")
+                    if mismatch:
+                        errors.append(f"{_get_product_name(p, product_type)}: API accepted but values not saved — {', '.join(mismatch)}")
+                    else:
+                        ok += 1
+                else:
+                    ok += 1
             except Exception as e:
                 errors.append(f"{_get_product_name(p, product_type)}: {e}")
             progress.progress((i + 1) / len(to_update))
