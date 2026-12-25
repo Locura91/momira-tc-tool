@@ -86,13 +86,13 @@ def _apply_prices(client, supplier_id, transfer, child_price, infant_price):
 
 
 def _apply_age_range(client, supplier_id, transfer, child_age_min, child_age_max):
-    """Change ONLY childAgeMin / childAgeMax on the transfer.
+    """Change ONLY minChildAge / maxChildAge on the transfer.
     The full transfer payload is sent via PUT but prices are untouched —
     we re-send exactly what was loaded."""
     if child_age_min is not None:
-        transfer["childAgeMin"] = child_age_min
+        transfer["minChildAge"] = child_age_min
     if child_age_max is not None:
-        transfer["childAgeMax"] = child_age_max
+        transfer["maxChildAge"] = child_age_max
     return client.update_transfer(supplier_id, transfer)
 
 
@@ -163,8 +163,8 @@ def render_transfer_infant_bulk_flow(client):
                 parts.append("no child/infant price")
             label = " — ".join(parts)
         else:
-            age_min = t.get("childAgeMin", "?")
-            age_max = t.get("childAgeMax", "?")
+            age_min = t.get("minChildAge", "?")
+            age_max = t.get("maxChildAge", "?")
             label = f"{name} — child age: {age_min}–{age_max}"
 
         checked = st.checkbox(label, value=select_all, key=f"tib_sel_{tid}")
@@ -312,8 +312,8 @@ def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
     for t in visible:
         if t.get("id") not in selected_ids:
             continue
-        cur_min = t.get("childAgeMin", "?")
-        cur_max = t.get("childAgeMax", "?")
+        cur_min = t.get("minChildAge", "?")
+        cur_max = t.get("maxChildAge", "?")
         changed = (cur_min != new_min or cur_max != new_max)
         preview_data.append({
             "Transfer": t.get("name", t.get("id", "?")),
@@ -337,8 +337,8 @@ def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
         errors = []
         to_update = [t for t in transfers if t.get("id") in selected_ids]
         for i, t in enumerate(to_update):
-            cur_min = t.get("childAgeMin")
-            cur_max = t.get("childAgeMax")
+            cur_min = t.get("minChildAge")
+            cur_max = t.get("maxChildAge")
             if cur_min == new_min and cur_max == new_max:
                 ok += 1
                 progress.progress((i + 1) / len(to_update))
