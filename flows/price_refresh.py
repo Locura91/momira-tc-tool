@@ -318,21 +318,17 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 findings = None
         if findings is None and (raw_text or "").strip():
             _n = len(routes)
-            _batch = price_refresh._PRICE_LOOKUP_BATCH_SIZE
-            _total_batches = (_n - 1) // _batch + 1 if _n > _batch else 1
-            if _n > _batch:
-                _bar = st.progress(0.0, text=f"Looking up prices… batch 0/{_total_batches}")
+            _bar = st.progress(0.0, text="Stage 1: Extracting all price tables from document…")
 
-                def _ai_tick(done, total):
+            def _ai_tick(done, total):
+                if total > 0:
                     _bar.progress(min(done / max(total, 1), 1.0),
-                                  text=f"Looking up prices… batch {done}/{total}")
-            else:
-                _bar = None
-                _ai_tick = None
-            with st.spinner(f"Looking up prices for {_n} route(s) in the document…") if _bar is None else _nullcontext():
+                                  text=f"Stage 1: Reading document… part {done}/{total}")
+            with _nullcontext():
                 try:
-                    findings = price_refresh.lookup_prices(routes, raw_text, human_hint=hint,
-                                                           progress=_ai_tick)
+                    findings = price_refresh.lookup_prices_two_stage(
+                        routes, raw_text, human_hint=hint, progress=_ai_tick)
+                    _bar.progress(1.0, text=f"✅ Done — matched {sum(1 for f in findings.values() if f.get('found'))}/{_n} route(s)")
                 except Exception as e:
                     st.error(f"Couldn't read the document: {friendly_error_message(e)}")
                     findings = None

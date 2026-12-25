@@ -933,6 +933,388 @@ def lookup_prices(routes: List[Dict[str, Any]], raw_text: str,
 
 
 # ----------------------------------------------------------------------
+# Two-stage price lookup: extract ALL tables first, then match deterministically
+# ----------------------------------------------------------------------
+
+DOCUMENT_EXTRACTION_SYSTEM_PROMPT = """You are reading a supplier rate sheet / tariff document. Your ONLY job
+is to extract EVERY price table in the document as structured JSON. Do NOT match anything — just read and
+report every table you see.
+
+Each table in the document typically has:
+- A heading that names the route (departure → arrival), sometimes with distance/duration
+- A guide/driver type (e.g. "with English speaking guide", "only driver", "with German speaking guide",
+  "with Spanish speaking guide", "SIB shared transfer")
+- Price rows by passenger count (1 Pax, 2 Pax, 3 Pax, 4-6 Pax, etc.)
+- Each row may have an adult price and a child price
+
+CRITICAL RULES:
+- Extract EVERY table. Do not skip any, even if they look similar.
+- Report the guide/driver type EXACTLY as the document states it. This is the most important field for
+  correct matching later. Common types: "only driver", "with English speaking guide", "with German speaking
+  guide", "with Spanish speaking guide", "with French speaking guide", "SIB shared transfer".
+- Report prices exactly as stated — never convert, round, or interpolate.
+- For each price row, report the pax range (min_pax, max_pax) and the adult price and child price.
+- If the document states a currency, report it. Otherwise leave currency empty.
+- departure and arrival should be the PLACE NAMES (cities, not airport names). If the document says
+  "from Rionegro airport (MDE) to hotel", departure is "Medellin" (the city the airport serves) and
+  arrival is "Medellin" (hotel in the same city). If it says "from Pereira to Armenia", departure is
+  "Pereira" and arrival is "Armenia".
+- If a heading says "from airport (CODE) to hotel" or "to city hotel", arrival is the same city as the
+  airport. If it says "to country hotels", note that in arrival (e.g. "San Andres country hotels").
+- For the reverse direction (hotel to airport), swap departure and arrival accordingly.
+- Season/date ranges: if stated, include start_date and end_date.
+"""
+
+DOCUMENT_EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "tables": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "departure": {"type": "string", "description": "City/place name for departure"},
+                    "arrival": {"type": "string", "description": "City/place name for arrival"},
+                    "route_label": {"type": "string", "description": "The document's own heading/label for this table, quoted verbatim"},
+                    "guide_type": {"type": "string", "description": "Guide/driver type exactly as stated: 'only driver', 'with English speaking guide', 'with German speaking guide', 'with Spanish speaking guide', 'SIB shared transfer', etc. Empty if not stated."},
+                    "currency": {"type": "string"},
+                    "start_date": {"type": "string", "description": "Season start date if stated (ISO), else empty"},
+                    "end_date": {"type": "string", "description": "Season end date if stated (ISO), else empty"},
+                    "brackets": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "min_pax": {"type": "integer"},
+                                "max_pax": {"type": "integer"},
+                                "price": {"type": "number", "description": "Adult price per person"},
+                                "child_price": {"type": "number", "description": "Child price, null if not stated"},
+                                "infant_price": {"type": "number", "description": "Infant price, null if not stated"},
+                            },
+                            "required": ["min_pax", "max_pax", "price"]
+                        }
+                    }
+                },
+                "required": ["departure", "arrival", "route_label", "guide_type", "brackets"]
+            }
+        }
+    },
+    "required": ["tables"]
+}
+
+_EXTRACTION_BATCH_CHARS = 30000  # split long documents to avoid token overflow
+
+
+def _extract_all_tables(raw_text: str, model: str = "claude-sonnet-5",
+                        progress: Optional[Callable[[int, int], None]] = None
+                        ) -> List[Dict[str, Any]]:
+    """Stage 1: Extract every price table from the document into structured JSON."""
+    if not (raw_text or "").strip():
+        return []
+
+    text_len = len(raw_text)
+    if text_len <= _EXTRACTION_BATCH_CHARS:
+        chunks = [raw_text]
+    else:
+        # Split on double newlines to avoid cutting mid-table
+        chunks = []
+        current = ""
+        for paragraph in raw_text.split("\n\n"):
+            if len(current) + len(paragraph) + 2 > _EXTRACTION_BATCH_CHARS and current:
+                chunks.append(current)
+                current = paragraph
+            else:
+                current = current + "\n\n" + paragraph if current else paragraph
+        if current:
+            chunks.append(current)
+
+    all_tables = []
+    for chunk_i, chunk in enumerate(chunks):
+        if progress:
+            progress(chunk_i, len(chunks))
+        user_content = f"--- DOCUMENT (part {chunk_i + 1} of {len(chunks)}) ---\n{chunk}"
+        try:
+            data = ai_extractor._call_claude(
+                DOCUMENT_EXTRACTION_SYSTEM_PROMPT, user_content, model,
+                max_tokens=16384, input_schema=DOCUMENT_EXTRACTION_SCHEMA
+            ) or {}
+            tables = data.get("tables") or []
+            if isinstance(tables, str):
+                try:
+                    tables = json.loads(tables)
+                except (ValueError, TypeError):
+                    tables = []
+            all_tables.extend(tables)
+        except Exception:
+            pass  # partial extraction is better than nothing
+    if progress:
+        progress(len(chunks), len(chunks))
+    return all_tables
+
+
+_KNOWN_AIRPORT_NAMES = {
+    "rionegro": "medellin", "jose maria cordova": "medellin",
+    "enrique olaya herrera": "medellin", "olaya herrera": "medellin",
+    "el dorado": "bogota", "eldorado": "bogota",
+    "alfonso bonilla aragon": "cali", "bonilla aragon": "cali",
+    "ernesto cortissoz": "barranquilla", "cortissoz": "barranquilla",
+    "simon bolivar": "santa marta",
+    "gustavo rojas pinilla": "san andres", "rojas pinilla": "san andres",
+    "antonio narino": "pasto", "antonio nariño": "pasto",
+    "benito salas": "neiva",
+    "guillermo leon valencia": "popayan", "leon valencia": "popayan",
+    "matecaña": "pereira", "matecana": "pereira",
+    "la nubia": "manizales",
+    "alfredo vasquez cobo": "leticia", "vasquez cobo": "leticia",
+    "el eden": "armenia",
+    "providencia": "providencia",
+    "suvarnabhumi": "bangkok", "don mueang": "bangkok",
+}
+
+
+def _normalize_place(name: str) -> str:
+    """Normalize a place name for fuzzy matching."""
+    import re
+    if not name:
+        return ""
+    s = name.lower().strip()
+    # Remove common suffixes/prefixes
+    for remove in ["airport", "hotel", "hotels", "city hotel", "country hotels",
+                   "bus terminal", "cruise pier", "train station", "port",
+                   "international", "int.", "domestic", "private transfer",
+                   "one-way transfer", "transfer from", "transfer to",
+                   "from", "to"]:
+        s = s.replace(remove, "")
+    # Remove IATA codes in parentheses
+    s = re.sub(r'\([A-Z]{3}\)', '', s, flags=re.IGNORECASE)
+    # Remove extra whitespace and punctuation
+    s = re.sub(r'[^\w\s]', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    # Check if any known airport name is in the string and resolve to city
+    for airport_name, city in _KNOWN_AIRPORT_NAMES.items():
+        if airport_name in s:
+            s = city
+            break
+    return s
+
+
+def _normalize_guide_type(gt: str) -> str:
+    """Normalize guide/driver type for comparison."""
+    if not gt:
+        return ""
+    s = gt.lower().strip()
+    # Normalize common variants
+    s = s.replace("speaking driver", "speaking guide")
+    s = s.replace("driver only", "only driver")
+    s = s.replace("without guide", "only driver")
+    s = s.replace("no guide", "only driver")
+    # Remove "with " prefix for comparison
+    s = s.replace("with ", "")
+    return s.strip()
+
+
+def _place_match_score(place_a: str, place_b: str) -> float:
+    """Score how well two place names match (0.0 = no match, 1.0 = exact)."""
+    a = _normalize_place(place_a)
+    b = _normalize_place(place_b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    # One contains the other
+    if a in b or b in a:
+        return 0.8
+    # Word overlap
+    words_a = set(a.split())
+    words_b = set(b.split())
+    if not words_a or not words_b:
+        return 0.0
+    overlap = words_a & words_b
+    if overlap:
+        return len(overlap) / max(len(words_a), len(words_b))
+    return 0.0
+
+
+def _match_routes_to_tables(routes: List[Dict[str, Any]],
+                            tables: List[Dict[str, Any]]
+                            ) -> Dict[int, Dict[str, Any]]:
+    """Stage 2: Deterministically match TC routes to extracted tables."""
+    import logging as _logging
+    _log = _logging.getLogger("price_refresh.two_stage")
+
+    findings = {}
+    for i, route in enumerate(routes):
+        dep, arr = route_places(route)
+        route_name = route.get("name") or ""
+        route_guide = _extract_guide_type(route_name)
+        route_guide_norm = _normalize_guide_type(route_guide)
+
+        best_score = 0.0
+        best_table = None
+
+        for table in tables:
+            t_dep = table.get("departure") or ""
+            t_arr = table.get("arrival") or ""
+            t_guide = table.get("guide_type") or ""
+            t_guide_norm = _normalize_guide_type(t_guide)
+
+            # Score route match (both directions since document may list reverse)
+            fwd_score = (_place_match_score(dep, t_dep) + _place_match_score(arr, t_arr)) / 2
+            rev_score = (_place_match_score(dep, t_arr) + _place_match_score(arr, t_dep)) / 2
+            route_score = max(fwd_score, rev_score)
+
+            if route_score < 0.3:
+                continue  # not even close
+
+            # Guide type matching — the critical part
+            if route_guide_norm and t_guide_norm:
+                if route_guide_norm == t_guide_norm:
+                    guide_score = 1.0
+                elif ("only driver" in route_guide_norm) == ("only driver" in t_guide_norm):
+                    guide_score = 0.5  # both driver-only or both with guide, but different language
+                else:
+                    guide_score = 0.0  # driver vs guide mismatch — NEVER match these
+            elif not route_guide_norm and not t_guide_norm:
+                guide_score = 1.0  # neither specifies
+            else:
+                guide_score = 0.3  # one specifies, other doesn't
+
+            # Combined score: route match * guide match (guide is a hard filter, not a bonus)
+            if guide_score == 0.0:
+                continue  # hard reject: driver/guide type mismatch
+            total_score = route_score * 0.6 + guide_score * 0.4
+
+            if total_score > best_score:
+                best_score = total_score
+                best_table = table
+
+        if best_table and best_score >= 0.3:
+            brackets = []
+            for b in (best_table.get("brackets") or []):
+                if not isinstance(b, dict):
+                    continue
+                price = b.get("price")
+                if price is None or price < 0:
+                    continue
+                brackets.append({
+                    "min_pax": int(b.get("min_pax", 1)),
+                    "max_pax": int(b.get("max_pax", 1)),
+                    "price": round_up_currency(float(price)),
+                    "child_price": None if b.get("child_price") is None else round_up_currency(float(b["child_price"])),
+                    "infant_price": None if b.get("infant_price") is None else round_up_currency(float(b.get("infant_price", 0) or 0)),
+                    "seasons": [],
+                })
+            confidence = "high" if best_score >= 0.7 else "medium" if best_score >= 0.5 else "low"
+            route_guide_info = f" (guide: {route_guide})" if route_guide else ""
+            table_guide_info = f" (guide: {best_table.get('guide_type', '')})" if best_table.get('guide_type') else ""
+            findings[i] = {
+                "found": bool(brackets),
+                "matched_row": best_table.get("route_label") or f"{best_table.get('departure', '?')} -> {best_table.get('arrival', '?')}",
+                "currency": (best_table.get("currency") or "").upper(),
+                "minimum_pax": min((b["min_pax"] for b in brackets), default=1),
+                "brackets": sorted(brackets, key=lambda b: b["min_pax"]),
+                "confidence": confidence,
+                "note": (f"Two-stage match: route score={best_score:.2f}{route_guide_info} → "
+                         f"table{table_guide_info}"),
+            }
+            _log.info("Route %d %s→%s%s matched to '%s'%s (score=%.2f)",
+                       i, dep, arr, route_guide_info,
+                       best_table.get("route_label", "?"), table_guide_info, best_score)
+        else:
+            findings[i] = {
+                "found": False, "brackets": [], "confidence": "low",
+                "note": f"Two-stage: no matching table found (best_score={best_score:.2f})",
+                "matched_row": "", "minimum_pax": 1, "currency": "",
+            }
+
+    return findings
+
+
+def _validate_and_retry(routes: List[Dict[str, Any]],
+                        findings: Dict[int, Dict[str, Any]],
+                        tables: List[Dict[str, Any]],
+                        raw_text: str, model: str
+                        ) -> Dict[int, Dict[str, Any]]:
+    """Stage 3: Validate matches and retry suspicious ones with the original AI lookup."""
+    suspicious = []
+    for i, finding in findings.items():
+        if not finding.get("found"):
+            suspicious.append(i)
+            continue
+        # Check for guide type mismatch in the note
+        if finding.get("confidence") == "low":
+            suspicious.append(i)
+
+    if not suspicious:
+        return findings
+
+    # For suspicious routes, fall back to the original single-route AI lookup
+    # but with a targeted hint about guide type
+    import logging as _logging
+    _log = _logging.getLogger("price_refresh.two_stage")
+    _log.info("Stage 3: %d suspicious route(s) need AI retry: %s", len(suspicious), suspicious)
+
+    retry_routes = [routes[i] for i in suspicious]
+    if retry_routes:
+        try:
+            retry_findings = _lookup_prices_single_batch(
+                retry_routes, raw_text, 0, model,
+                human_hint="CRITICAL: Match each route's guide/driver type EXACTLY. "
+                           "'English speaking driver' must match 'English speaking guide' rows, "
+                           "NOT 'only driver' rows. The price difference is typically 30-50%."
+            )
+            # Map back to original indices
+            for local_i, global_i in enumerate(suspicious):
+                if local_i in retry_findings and retry_findings[local_i].get("found"):
+                    retry_findings[local_i]["note"] = (
+                        (retry_findings[local_i].get("note") or "") +
+                        " (retried by Stage 3 validation)"
+                    ).strip()
+                    findings[global_i] = retry_findings[local_i]
+        except Exception as e:
+            _log.warning("Stage 3 retry failed: %s", e)
+
+    return findings
+
+
+def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
+                            model: str = "claude-sonnet-5", human_hint: str = "",
+                            progress: Optional[Callable[[int, int], None]] = None
+                            ) -> Dict[int, Dict[str, Any]]:
+    """Two-stage price lookup: extract all tables first, then match deterministically.
+
+    Stage 1: LLM extracts every price table from the document into structured JSON
+    Stage 2: Deterministic matching of TC routes to extracted tables (by place + guide type)
+    Stage 3: Validation — suspicious matches get retried with the original AI lookup
+
+    Falls back to the original lookup_prices() if stage 1 extraction fails."""
+    import logging as _logging
+    _log = _logging.getLogger("price_refresh.two_stage")
+
+    # Stage 1: Extract all tables
+    _log.info("Stage 1: Extracting all price tables from document (%d chars)", len(raw_text))
+    tables = _extract_all_tables(raw_text, model, progress)
+    _log.info("Stage 1 complete: extracted %d table(s)", len(tables))
+
+    if not tables:
+        _log.warning("Stage 1 extracted no tables — falling back to original lookup")
+        return lookup_prices(routes, raw_text, model, human_hint, progress)
+
+    # Stage 2: Deterministic matching
+    _log.info("Stage 2: Matching %d route(s) to %d table(s)", len(routes), len(tables))
+    findings = _match_routes_to_tables(routes, tables)
+
+    # Stage 3: Validate and retry suspicious matches
+    findings = _validate_and_retry(routes, findings, tables, raw_text, model)
+
+    # Count results
+    found = sum(1 for f in findings.values() if f.get("found"))
+    _log.info("Two-stage complete: %d/%d route(s) matched", found, len(routes))
+
+    return findings
+
+
+# ----------------------------------------------------------------------
 # FTS matrix CSV: a deterministic sibling of lookup_prices() for exactly one document shape
 # ----------------------------------------------------------------------
 # CONFIRMED REAL BUG (product owner, 2026-09-11): "again error for bulk price update... Couldn't
