@@ -1,17 +1,40 @@
 """
-Bulk child & infant tool for transfers — two modes:
+Bulk child & infant tool for Transfers, Transports and Tickets.
 
-1. SET PRICES: Set a fixed child and/or infant price across transfers.
-   Adult prices are NEVER changed.
-2. SET AGE RANGES: Change childAgeMin / childAgeMax across transfers.
-   ALL prices stay exactly as they are — only age fields change.
+Two modes:
+1. SET PRICES: Set a fixed child and/or infant price. Adult prices NEVER change.
+2. SET AGE RANGES: Change child/infant age range. ALL prices stay exactly as they are.
 """
 import streamlit as st
 
 from app_helpers import _ur_pick_momira_supplier
 
-MODULE_BUILD = "2026-12-25-child-infant-bulk-v2"
+MODULE_BUILD = "2026-12-25-child-infant-bulk-v3"
 
+# Product type configs: field names, loaders, updaters
+PRODUCT_TYPES = {
+    "Transfer": {
+        "age_min_field": "minChildAge",
+        "age_max_field": "maxChildAge",
+        "infant_age_min_field": "minInfantAge",
+        "infant_age_max_field": "maxInfantAge",
+    },
+    "Transport": {
+        "age_min_field": "minChildAge",
+        "age_max_field": "maxChildAge",
+        "infant_age_min_field": "minInfantAge",
+        "infant_age_max_field": "maxInfantAge",
+    },
+    "Ticket": {
+        "age_min_field": "childAgeMin",
+        "age_max_field": "childAgeMax",
+        "infant_age_min_field": None,
+        "infant_age_max_field": None,
+    },
+}
+
+
+# ── Loaders ───────────────────────────────────────────────────────────
 
 def _load_transfers(client, supplier_id):
     try:
@@ -23,98 +46,223 @@ def _load_transfers(client, supplier_id):
     if not transfers:
         st.warning("No transfers found for this supplier.")
         return None
-    full_transfers = []
+    full = []
     progress = st.progress(0, text="Loading full transfer details…")
     for i, t in enumerate(transfers):
-        tid = t.get("id", "")
         try:
-            full = client.get_transfer(supplier_id, tid)
-            full_transfers.append(full)
+            full.append(client.get_transfer(supplier_id, t.get("id", "")))
         except Exception:
-            full_transfers.append(t)
+            full.append(t)
         progress.progress((i + 1) / len(transfers))
     progress.empty()
-    return full_transfers
+    return full
 
 
-def _extract_occupancy_info(transfer):
-    rows = []
-    for entry in transfer.get("pricesByOccupancy") or []:
-        occ = entry.get("occupancy", "?")
-        base = entry.get("basePrice", {})
-        child = entry.get("childPrice", {})
-        infant = entry.get("infantPrice", {})
-        rows.append({
-            "occupancy": occ,
-            "adult": round(float(base.get("amount", 0)), 2),
-            "child": round(float(child.get("amount", 0)), 2),
-            "infant": round(float(infant.get("amount", 0)), 2),
-            "currency": base.get("currency", "EUR"),
-        })
-    if not rows:
-        base = transfer.get("basePrice", {})
-        child = transfer.get("childPrice", {})
-        infant = transfer.get("infantPrice", {})
-        rows.append({
-            "occupancy": "default",
-            "adult": round(float(base.get("amount", 0)), 2),
-            "child": round(float(child.get("amount", 0)), 2),
-            "infant": round(float(infant.get("amount", 0)), 2),
-            "currency": base.get("currency", "EUR"),
-        })
-    return rows
+def _load_transports(client, supplier_id):
+    try:
+        resp = client.get_transports(supplier_id)
+    except Exception as e:
+        st.error(f"Failed to fetch transports: {e}")
+        return None
+    transports = resp.get("transport") or []
+    if not transports:
+        st.warning("No transports found for this supplier.")
+        return None
+    full = []
+    progress = st.progress(0, text="Loading full transport details…")
+    for i, t in enumerate(transports):
+        try:
+            full.append(client.get_transport(supplier_id, t.get("id", "")))
+        except Exception:
+            full.append(t)
+        progress.progress((i + 1) / len(transports))
+    progress.empty()
+    return full
 
 
-def _apply_prices(client, supplier_id, transfer, child_price, infant_price):
-    """Set childPrice and/or infantPrice on every pricesByOccupancy entry.
-    Adult prices are never touched."""
-    occ_entries = transfer.get("pricesByOccupancy") or []
-    if occ_entries:
-        for entry in occ_entries:
-            ccy = (entry.get("basePrice") or {}).get("currency", "EUR")
+def _load_tickets(client, supplier_id):
+    try:
+        all_tickets = []
+        first = 0
+        while True:
+            resp = client.get_tickets(supplier_id, first=first, limit=50)
+            batch = resp.get("ticketList") or resp.get("ticket") or []
+            if not batch:
+                break
+            all_tickets.extend(batch)
+            if len(batch) < 50:
+                break
+            first += 50
+    except Exception as e:
+        st.error(f"Failed to fetch tickets: {e}")
+        return None
+    if not all_tickets:
+        st.warning("No tickets found for this supplier.")
+        return None
+    # For tickets we need to load each ticket + its options
+    full = []
+    progress = st.progress(0, text="Loading full ticket details…")
+    for i, t in enumerate(all_tickets):
+        code = t.get("code", "")
+        try:
+            detail = client.get_ticket(supplier_id, code)
+            # Attach options with full details
+            options = []
+            for opt in detail.get("options") or []:
+                opt_code = opt.get("code", "")
+                try:
+                    opt_full = client.get_ticket_option(supplier_id, code, opt_code)
+                    options.append(opt_full)
+                except Exception:
+                    options.append(opt)
+            detail["_loaded_options"] = options
+            full.append(detail)
+        except Exception:
+            full.append(t)
+        progress.progress((i + 1) / len(all_tickets))
+    progress.empty()
+    return full
+
+
+def _load_products(client, supplier_id, product_type):
+    if product_type == "Transfer":
+        return _load_transfers(client, supplier_id)
+    elif product_type == "Transport":
+        return _load_transports(client, supplier_id)
+    elif product_type == "Ticket":
+        return _load_tickets(client, supplier_id)
+    return None
+
+
+# ── Price extraction ──────────────────────────────────────────────────
+
+def _get_child_infant_prices(product, product_type):
+    """Return (child_price, infant_price) for display."""
+    if product_type == "Transfer":
+        rows = []
+        for entry in product.get("pricesByOccupancy") or []:
+            cp = (entry.get("childPrice") or {}).get("amount", 0)
+            ip = (entry.get("infantPrice") or {}).get("amount", 0)
+            rows.append((float(cp), float(ip)))
+        if rows:
+            return max(r[0] for r in rows), max(r[1] for r in rows)
+        return 0.0, 0.0
+    elif product_type == "Transport":
+        return float(product.get("baseChildrenPrice", 0)), float(product.get("baseInfantPrice", 0))
+    elif product_type == "Ticket":
+        # Aggregate across options
+        max_child = 0.0
+        max_infant = 0.0
+        for opt in product.get("_loaded_options") or []:
+            max_child = max(max_child, float(opt.get("baseChildrenPrice", 0)))
+            max_infant = max(max_infant, float(opt.get("baseInfantPrice", 0)))
+        return max_child, max_infant
+    return 0.0, 0.0
+
+
+def _get_product_id(product, product_type):
+    if product_type == "Ticket":
+        return product.get("code", "")
+    return product.get("id", "")
+
+
+def _get_product_name(product, product_type):
+    if product_type == "Ticket":
+        ds = product.get("datasheets") or product.get("datasheet") or {}
+        en = ds.get("EN") or {}
+        return en.get("name") or product.get("code", "?")
+    return product.get("name", product.get("id", "?"))
+
+
+# ── Apply functions ───────────────────────────────────────────────────
+
+def _apply_prices(client, supplier_id, product, product_type, child_price, infant_price):
+    """Set child/infant prices. Adult prices are never touched."""
+    if product_type == "Transfer":
+        occ_entries = product.get("pricesByOccupancy") or []
+        if occ_entries:
+            for entry in occ_entries:
+                ccy = (entry.get("basePrice") or {}).get("currency", "EUR")
+                if child_price is not None:
+                    entry["childPrice"] = {"amount": child_price, "currency": ccy}
+                if infant_price is not None:
+                    entry["infantPrice"] = {"amount": infant_price, "currency": ccy}
+        else:
+            ccy = product.get("currency", "EUR")
             if child_price is not None:
-                entry["childPrice"] = {"amount": child_price, "currency": ccy}
+                product["childPrice"] = {"amount": child_price, "currency": ccy}
             if infant_price is not None:
-                entry["infantPrice"] = {"amount": infant_price, "currency": ccy}
-    else:
-        ccy = (transfer.get("basePrice") or {}).get("currency", "EUR")
+                product["infantPrice"] = {"amount": infant_price, "currency": ccy}
+        return client.update_transfer(supplier_id, product)
+
+    elif product_type == "Transport":
         if child_price is not None:
-            transfer["childPrice"] = {"amount": child_price, "currency": ccy}
+            product["baseChildrenPrice"] = child_price
         if infant_price is not None:
-            transfer["infantPrice"] = {"amount": infant_price, "currency": ccy}
-    return client.update_transfer(supplier_id, transfer)
+            product["baseInfantPrice"] = infant_price
+        return client.update_transport(supplier_id, product)
+
+    elif product_type == "Ticket":
+        results = []
+        code = product.get("code", "")
+        for opt in product.get("_loaded_options") or []:
+            if child_price is not None:
+                opt["baseChildrenPrice"] = child_price
+            if infant_price is not None:
+                opt["baseInfantPrice"] = infant_price
+            opt.pop("_loaded_options", None)
+            results.append(client.update_ticket_option(supplier_id, code, opt))
+        return results
 
 
-def _apply_age_range(client, supplier_id, transfer, child_age_min, child_age_max):
-    """Change ONLY minChildAge / maxChildAge on the transfer.
-    The full transfer payload is sent via PUT but prices are untouched —
-    we re-send exactly what was loaded."""
+def _apply_age_range(client, supplier_id, product, product_type, child_age_min, child_age_max):
+    """Change ONLY age fields. All prices stay exactly as loaded."""
+    cfg = PRODUCT_TYPES[product_type]
     if child_age_min is not None:
-        transfer["minChildAge"] = child_age_min
+        product[cfg["age_min_field"]] = child_age_min
     if child_age_max is not None:
-        transfer["maxChildAge"] = child_age_max
-    return client.update_transfer(supplier_id, transfer)
+        product[cfg["age_max_field"]] = child_age_max
+
+    if product_type == "Transfer":
+        return client.update_transfer(supplier_id, product)
+    elif product_type == "Transport":
+        return client.update_transport(supplier_id, product)
+    elif product_type == "Ticket":
+        # Age is on the ticket level, not option level
+        code = product.get("code", "")
+        # Also update each option's age
+        for opt in product.get("_loaded_options") or []:
+            if child_age_min is not None:
+                opt[cfg["age_min_field"]] = child_age_min
+            if child_age_max is not None:
+                opt[cfg["age_max_field"]] = child_age_max
+            opt.pop("_loaded_options", None)
+            client.update_ticket_option(supplier_id, code, opt)
+        return True
 
 
-# ── UI ────────────────────────────────────────────────────────────────
+# ── Main UI ───────────────────────────────────────────────────────────
 
 def render_transfer_infant_bulk_flow(client):
-    st.header("👶 Bulk child & infant settings for transfers")
+    st.header("👶 Bulk child & infant settings")
     if st.button("🔙 Back", key="tib_back"):
         st.session_state.product_type = None
         st.rerun()
+
+    product_type = st.radio("Product type",
+                            ["Transfer", "Transport", "Ticket"],
+                            horizontal=True, key="tib_product_type")
 
     mode = st.radio("What do you want to change?",
                     ["Set child / infant prices", "Set child age range"],
                     horizontal=True, key="tib_mode")
 
     if mode == "Set child / infant prices":
-        st.caption("Set a fixed **child price** and/or **infant price** across all transfers "
+        st.caption(f"Set a fixed **child price** and/or **infant price** across all {product_type}s "
                    "for a supplier. Adult prices are **never changed**.")
     else:
-        st.caption("Change the **child age range** (childAgeMin / childAgeMax) across transfers. "
-                   "**All prices stay exactly as they are** — only the age definition changes. "
-                   "Everyone below childAgeMin counts as infant.")
+        st.caption(f"Change the **child age range** across all {product_type}s for a supplier. "
+                   "**All prices stay exactly as they are** — only the age definition changes.")
 
     if st.session_state.suppliers_cache is None:
         with st.spinner("Loading supplier list…"):
@@ -130,70 +278,80 @@ def render_transfer_infant_bulk_flow(client):
     if not supplier_id:
         return
 
-    cache_key = f"tib_transfers_{supplier_id}"
+    cache_key = f"tib_products_{product_type}_{supplier_id}"
     if cache_key not in st.session_state:
         st.session_state[cache_key] = None
-    if st.button("🔄 Load transfers", key="tib_load"):
-        st.session_state[cache_key] = _load_transfers(client, supplier_id)
-    transfers = st.session_state[cache_key]
-    if not transfers:
+    if st.button(f"🔄 Load {product_type}s", key="tib_load"):
+        st.session_state[cache_key] = _load_products(client, supplier_id, product_type)
+    products = st.session_state[cache_key]
+    if not products:
         return
 
-    st.subheader(f"{len(transfers)} transfers loaded")
+    st.subheader(f"{len(products)} {product_type}(s) loaded")
 
-    show_all = st.checkbox("Show inactive transfers too", key="tib_show_inactive")
-    visible = transfers if show_all else [t for t in transfers if t.get("active", True)]
+    show_all = st.checkbox("Show inactive too", key="tib_show_inactive")
+    visible = products if show_all else [p for p in products if p.get("active", True)]
 
+    # Select all / none
     col_sel1, col_sel2 = st.columns(2)
     with col_sel1:
         if st.button("Select all", key="tib_btn_all"):
-            for _t in visible:
-                st.session_state[f"tib_sel_{_t.get('id', '')}"] = True
+            for p in visible:
+                st.session_state[f"tib_sel_{_get_product_id(p, product_type)}"] = True
             st.rerun()
     with col_sel2:
         if st.button("Select none", key="tib_btn_none"):
-            for _t in visible:
-                st.session_state[f"tib_sel_{_t.get('id', '')}"] = False
+            for p in visible:
+                st.session_state[f"tib_sel_{_get_product_id(p, product_type)}"] = False
             st.rerun()
-    selected_ids = set()
 
-    for t in visible:
-        tid = t.get("id", "")
-        name = t.get("name", tid)
+    selected_ids = set()
+    cfg = PRODUCT_TYPES[product_type]
+
+    for p in visible:
+        pid = _get_product_id(p, product_type)
+        name = _get_product_name(p, product_type)
+
         if mode == "Set child / infant prices":
-            occ_info = _extract_occupancy_info(t)
-            cur_child = max((r["child"] for r in occ_info), default=0)
-            cur_infant = max((r["infant"] for r in occ_info), default=0)
+            cur_child, cur_infant = _get_child_infant_prices(p, product_type)
             parts = [name]
             if cur_child > 0:
-                parts.append(f"child: €{cur_child:.2f}")
+                parts.append(f"child: {cur_child:.2f}")
             if cur_infant > 0:
-                parts.append(f"infant: €{cur_infant:.2f}")
+                parts.append(f"infant: {cur_infant:.2f}")
             if cur_child == 0 and cur_infant == 0:
                 parts.append("no child/infant price")
             label = " — ".join(parts)
         else:
-            age_min = t.get("minChildAge", "?")
-            age_max = t.get("maxChildAge", "?")
+            age_min = p.get(cfg["age_min_field"], "?")
+            age_max = p.get(cfg["age_max_field"], "?")
+            # For tickets, age might be on options
+            if age_min == "?" and product_type == "Ticket":
+                opts = p.get("_loaded_options") or []
+                if opts:
+                    age_min = opts[0].get(cfg["age_min_field"], "?")
+                    age_max = opts[0].get(cfg["age_max_field"], "?")
             label = f"{name} — child age: {age_min}–{age_max}"
 
-        checked = st.checkbox(label, value=False, key=f"tib_sel_{tid}")
+        checked = st.checkbox(label, value=False, key=f"tib_sel_{pid}")
         if checked:
-            selected_ids.add(tid)
+            selected_ids.add(pid)
 
     if not selected_ids:
-        st.info("Select at least one transfer.")
+        st.info(f"Select at least one {product_type}.")
         return
 
     st.divider()
 
     if mode == "Set child / infant prices":
-        _render_price_mode(client, supplier_id, transfers, visible, selected_ids)
+        _render_price_mode(client, supplier_id, product_type, products, visible, selected_ids)
     else:
-        _render_age_mode(client, supplier_id, transfers, visible, selected_ids)
+        _render_age_mode(client, supplier_id, product_type, products, visible, selected_ids)
 
 
-def _render_price_mode(client, supplier_id, transfers, visible, selected_ids):
+# ── Price mode ────────────────────────────────────────────────────────
+
+def _render_price_mode(client, supplier_id, product_type, products, visible, selected_ids):
     st.subheader("Set prices")
 
     update_child = st.checkbox("Set child price", value=False, key="tib_do_child")
@@ -215,7 +373,7 @@ def _render_price_mode(client, supplier_id, transfers, visible, selected_ids):
             infant_price = st.number_input("Infant price (per person)", min_value=0.0,
                                             step=0.5, value=0.0, key="tib_infant_price")
     with col3:
-        st.metric("Transfers to update", len(selected_ids))
+        st.metric(f"{product_type}s to update", len(selected_ids))
 
     if update_child and (child_price is None or child_price <= 0):
         st.warning("Enter a child price > 0.")
@@ -226,22 +384,21 @@ def _render_price_mode(client, supplier_id, transfers, visible, selected_ids):
 
     st.subheader("Preview")
     preview_data = []
-    for t in visible:
-        if t.get("id") not in selected_ids:
+    for p in visible:
+        pid = _get_product_id(p, product_type)
+        if pid not in selected_ids:
             continue
-        occ_info = _extract_occupancy_info(t)
-        cur_child = max((r["child"] for r in occ_info), default=0)
-        cur_infant = max((r["infant"] for r in occ_info), default=0)
-        row = {"Transfer": t.get("name", t.get("id", "?"))}
+        cur_child, cur_infant = _get_child_infant_prices(p, product_type)
+        row = {product_type: _get_product_name(p, product_type)}
         changes = []
         if update_child:
-            row["Current child"] = f"€{cur_child:.2f}"
-            row["New child"] = f"€{child_price:.2f}"
+            row["Current child"] = f"{cur_child:.2f}"
+            row["New child"] = f"{child_price:.2f}"
             if abs(cur_child - child_price) > 0.005:
                 changes.append("child")
         if update_infant:
-            row["Current infant"] = f"€{cur_infant:.2f}"
-            row["New infant"] = f"€{infant_price:.2f}"
+            row["Current infant"] = f"{cur_infant:.2f}"
+            row["New infant"] = f"{infant_price:.2f}"
             if abs(cur_infant - infant_price) > 0.005:
                 changes.append("infant")
         row["Change"] = f"✅ {'+'.join(changes)}" if changes else "— same"
@@ -250,27 +407,24 @@ def _render_price_mode(client, supplier_id, transfers, visible, selected_ids):
 
     changes_count = sum(1 for p in preview_data if p["Change"].startswith("✅"))
     if changes_count == 0:
-        st.success("All selected transfers already have these prices.")
+        st.success(f"All selected {product_type}s already have these prices.")
         return
 
     desc_parts = []
     if update_child:
-        desc_parts.append(f"child €{child_price:.2f}")
+        desc_parts.append(f"child {child_price:.2f}")
     if update_infant:
-        desc_parts.append(f"infant €{infant_price:.2f}")
+        desc_parts.append(f"infant {infant_price:.2f}")
     desc = " + ".join(desc_parts)
+    st.warning(f"**{changes_count}** {product_type}(s) will be updated: {desc}")
 
-    st.warning(f"**{changes_count}** transfer(s) will be updated: {desc}")
-
-    if st.button(f"✅ Apply to {changes_count} transfers", key="tib_apply", type="primary"):
+    if st.button(f"✅ Apply to {changes_count} {product_type}(s)", key="tib_apply", type="primary"):
         progress = st.progress(0, text="Updating…")
         ok = 0
         errors = []
-        to_update = [t for t in transfers if t.get("id") in selected_ids]
-        for i, t in enumerate(to_update):
-            occ_info = _extract_occupancy_info(t)
-            cur_child = max((r["child"] for r in occ_info), default=0)
-            cur_infant = max((r["infant"] for r in occ_info), default=0)
+        to_update = [p for p in products if _get_product_id(p, product_type) in selected_ids]
+        for i, p in enumerate(to_update):
+            cur_child, cur_infant = _get_child_infant_prices(p, product_type)
             child_changed = update_child and abs(cur_child - child_price) > 0.005
             infant_changed = update_infant and abs(cur_infant - infant_price) > 0.005
             if not child_changed and not infant_changed:
@@ -278,25 +432,27 @@ def _render_price_mode(client, supplier_id, transfers, visible, selected_ids):
                 progress.progress((i + 1) / len(to_update))
                 continue
             try:
-                _apply_prices(client, supplier_id, t,
+                _apply_prices(client, supplier_id, p, product_type,
                               child_price if update_child else None,
                               infant_price if update_infant else None)
                 ok += 1
             except Exception as e:
-                errors.append(f"{t.get('name', t.get('id', '?'))}: {e}")
+                errors.append(f"{_get_product_name(p, product_type)}: {e}")
             progress.progress((i + 1) / len(to_update))
         progress.empty()
 
         if ok:
-            st.success(f"✅ {ok} transfer(s) updated successfully.")
+            st.success(f"✅ {ok} {product_type}(s) updated successfully.")
         if errors:
             st.error(f"❌ {len(errors)} error(s):")
             for err in errors:
                 st.write(f"- {err}")
-        st.session_state[f"tib_transfers_{supplier_id}"] = None
+        st.session_state[f"tib_products_{product_type}_{supplier_id}"] = None
 
 
-def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
+# ── Age mode ──────────────────────────────────────────────────────────
+
+def _render_age_mode(client, supplier_id, product_type, products, visible, selected_ids):
     st.subheader("Set child age range")
     st.info("⚠️ Only the age range changes. **All prices (adult, child, infant) stay exactly as they are.**")
 
@@ -308,7 +464,7 @@ def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
         new_max = st.number_input("Child age MAX",
                                    min_value=1, max_value=17, value=12, key="tib_age_max")
     with col3:
-        st.metric("Transfers to update", len(selected_ids))
+        st.metric(f"{product_type}s to update", len(selected_ids))
 
     if new_min > new_max:
         st.error("Min age cannot be greater than max age.")
@@ -317,16 +473,24 @@ def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
     st.caption(f"**Infant** = 0 to {new_min - 1} years · **Child** = {new_min} to {new_max} years · "
                f"**Adult** = {new_max + 1}+ years")
 
+    cfg = PRODUCT_TYPES[product_type]
+
     st.subheader("Preview")
     preview_data = []
-    for t in visible:
-        if t.get("id") not in selected_ids:
+    for p in visible:
+        pid = _get_product_id(p, product_type)
+        if pid not in selected_ids:
             continue
-        cur_min = t.get("minChildAge", "?")
-        cur_max = t.get("maxChildAge", "?")
+        cur_min = p.get(cfg["age_min_field"], "?")
+        cur_max = p.get(cfg["age_max_field"], "?")
+        if cur_min == "?" and product_type == "Ticket":
+            opts = p.get("_loaded_options") or []
+            if opts:
+                cur_min = opts[0].get(cfg["age_min_field"], "?")
+                cur_max = opts[0].get(cfg["age_max_field"], "?")
         changed = (cur_min != new_min or cur_max != new_max)
         preview_data.append({
-            "Transfer": t.get("name", t.get("id", "?")),
+            product_type: _get_product_name(p, product_type),
             "Current range": f"{cur_min}–{cur_max}",
             "New range": f"{new_min}–{new_max}",
             "Change": "✅ update" if changed else "— same",
@@ -335,36 +499,41 @@ def _render_age_mode(client, supplier_id, transfers, visible, selected_ids):
 
     changes_count = sum(1 for p in preview_data if p["Change"].startswith("✅"))
     if changes_count == 0:
-        st.success("All selected transfers already have this age range.")
+        st.success(f"All selected {product_type}s already have this age range.")
         return
 
-    st.warning(f"**{changes_count}** transfer(s) will get child age range **{new_min}–{new_max}**. "
+    st.warning(f"**{changes_count}** {product_type}(s) will get child age range **{new_min}–{new_max}**. "
                "Prices will NOT be changed.")
 
-    if st.button(f"✅ Apply age range to {changes_count} transfers", key="tib_apply_age", type="primary"):
+    if st.button(f"✅ Apply age range to {changes_count} {product_type}(s)", key="tib_apply_age", type="primary"):
         progress = st.progress(0, text="Updating age ranges…")
         ok = 0
         errors = []
-        to_update = [t for t in transfers if t.get("id") in selected_ids]
-        for i, t in enumerate(to_update):
-            cur_min = t.get("minChildAge")
-            cur_max = t.get("maxChildAge")
+        to_update = [p for p in products if _get_product_id(p, product_type) in selected_ids]
+        for i, p in enumerate(to_update):
+            cur_min = p.get(cfg["age_min_field"])
+            cur_max = p.get(cfg["age_max_field"])
+            if product_type == "Ticket" and cur_min is None:
+                opts = p.get("_loaded_options") or []
+                if opts:
+                    cur_min = opts[0].get(cfg["age_min_field"])
+                    cur_max = opts[0].get(cfg["age_max_field"])
             if cur_min == new_min and cur_max == new_max:
                 ok += 1
                 progress.progress((i + 1) / len(to_update))
                 continue
             try:
-                _apply_age_range(client, supplier_id, t, new_min, new_max)
+                _apply_age_range(client, supplier_id, p, product_type, new_min, new_max)
                 ok += 1
             except Exception as e:
-                errors.append(f"{t.get('name', t.get('id', '?'))}: {e}")
+                errors.append(f"{_get_product_name(p, product_type)}: {e}")
             progress.progress((i + 1) / len(to_update))
         progress.empty()
 
         if ok:
-            st.success(f"✅ {ok} transfer(s) updated successfully.")
+            st.success(f"✅ {ok} {product_type}(s) updated successfully.")
         if errors:
             st.error(f"❌ {len(errors)} error(s):")
             for err in errors:
                 st.write(f"- {err}")
-        st.session_state[f"tib_transfers_{supplier_id}"] = None
+        st.session_state[f"tib_products_{product_type}_{supplier_id}"] = None

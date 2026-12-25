@@ -1260,7 +1260,7 @@ HOTEL_SUPPLEMENT_BULK_CHOICE = "Bulk Hotel supplements"
 # image-bulk merge. The four constants stay so a bookmarked/restored product_type still
 # dispatches, but they are no longer offered as their own buttons anywhere.
 SUPPLEMENT_BULK_CHOICE = "Bulk supplements"
-TRANSFER_CHILD_INFANT_BULK_CHOICE = "Bulk child & infant prices (Transfers)"
+TRANSFER_CHILD_INFANT_BULK_CHOICE = "Bulk child & infant settings (Transfers / Transports / Tickets)"
 # Grouping destination for every "one change, many products" action (2026-11-15).
 BULK_ACTIONS_CHOICE = "Bulk actions"
 TRANSFER_IMAGE_BULK_CHOICE = "Bulk-change Transfer images"
