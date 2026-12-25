@@ -167,11 +167,14 @@ def _get_product_id(product, product_type):
 
 
 def _get_product_name(product, product_type):
+    pid = _get_product_id(product, product_type)
     if product_type == "Ticket":
         ds = product.get("datasheets") or product.get("datasheet") or {}
         en = ds.get("EN") or {}
-        return en.get("name") or product.get("code", "?")
-    return product.get("name", product.get("id", "?"))
+        name = en.get("name") or pid
+    else:
+        name = product.get("name", pid)
+    return f"{name} ({pid})"
 
 
 # ── Apply functions ───────────────────────────────────────────────────
