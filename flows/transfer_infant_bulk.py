@@ -268,6 +268,10 @@ def render_transfer_infant_bulk_flow(client):
         st.caption(f"Set a fixed **child price** and/or **infant price** across all {product_type}s "
                    "for a supplier. Adult prices are **never changed**.")
     else:
+        if product_type == "Transport":
+            st.error("⚠️ The TC API does not support changing age ranges for Transports. "
+                     "Age ranges for Transports can only be changed manually in the TC admin UI.")
+            return
         st.caption(f"Change the **child and/or infant age range** across all {product_type}s for a supplier. "
                    "**All prices stay exactly as they are** — only the age definitions change.")
 
