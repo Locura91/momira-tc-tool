@@ -5498,8 +5498,9 @@ def _humanize_transport_base_code(code: str) -> str:
 # Fallback pattern: "One Way Transfer X to Y" / "One Way X to Y" — TC names that omit "from".
 # Second fallback: TC names using an en/em dash separator, e.g. "One-way transfer Siem Reap – Battambang".
 _ROUTE_NAME_RE = re.compile(r"\bfrom\s+(.+?)\s+to\s+(.+?)\s*$", re.IGNORECASE)
+_GUIDE_QUALIFIER_RE = r"(?:\([^)]*(?:driver|guide|speaking)[^)]*\)\s+)?"
 _ROUTE_NAME_NO_FROM_RE = re.compile(
-    r"^(?:one[- ]way\s+(?:transfer\s+)?|transfer\s+)(.+?)\s+to\s+(.+?)\s*$", re.IGNORECASE)
+    r"^(?:one[- ]way\s+(?:transfer\s+|transport\s+)?|transfer\s+|transport\s+)" + _GUIDE_QUALIFIER_RE + r"(.+?)\s+to\s+(.+?)\s*$", re.IGNORECASE)
 # Separator between the two cities: a plain hyphen "-" is accepted when it has whitespace on
 # AT LEAST ONE side ("City - Lumut", "Negara- Cameron", "Negara -Cameron"), so the hyphen
 # inside "One-way" (no whitespace on either side) can never be mistaken for the route
@@ -5510,7 +5511,7 @@ _ROUTE_NAME_NO_FROM_RE = re.compile(
 # space-both-sides-only) pattern silently failed on the rest and the scan fell back to the
 # opaque "meet_LUMUT-6 → meet_KualaLumpur" itinerary codes instead of the real city names.
 _ROUTE_NAME_DASH_RE = re.compile(
-    r"^(?:one[- ]way\s+(?:transfer\s+|transport\s+)?|transfer\s+|transport\s+)?(?:from\s+)?(.+?)(?:\s+-\s*|\s*-\s+|\s*[–—]\s*)(.+?)\s*$",
+    r"^(?:one[- ]way\s+(?:transfer\s+|transport\s+)?|transfer\s+|transport\s+)?" + _GUIDE_QUALIFIER_RE + r"(?:from\s+)?(.+?)(?:\s+-\s*|\s*-\s+|\s*[–—]\s*)(.+?)\s*$",
     re.IGNORECASE)
 _TRAILING_HOTELS_RE = re.compile(r"\s+hotels?$", re.IGNORECASE)
 _TRAILING_PAREN_RE = re.compile(r"\s*\([^)]*\)\s*$")  # strip trailing "(Hotel to Hotel)", "(Hotel)" etc.
