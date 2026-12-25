@@ -122,6 +122,13 @@ MATCHING A ROUTE TO A ROW - this is the part that goes wrong:
   only; the return leg has the same price unless the document says otherwise. Use the same row.
 - Match the SERVICE CLASS too. A document with a "Shuttle" column and a "Private" column prices two
   different products for the same row - take the column that matches the route's own class.
+- GUIDE/DRIVER LANGUAGE MATCHING (CRITICAL): documents often list the SAME route multiple times with
+  DIFFERENT prices for different guide/driver types (e.g. "only driver" is cheapest, "English speaking
+  guide" is most expensive, "German speaking guide" or "Spanish speaking guide" in between). When a route
+  has a "guide/driver type" field, you MUST match it to the document row with the SAME guide/driver type.
+  "English speaking driver" = "English speaking guide" = "with English speaking guide". "only driver" =
+  "without guide" = "driver only". NEVER use prices from the "only driver" row for a route that says
+  "English speaking driver/guide", or vice versa — the price difference can be 30-50%.
 - Match GUIDE/NO-GUIDE columns using the MODALITY NAMES shown in brackets after each pax range. If the
   modality names say "no Guide" or "without Guide", use the document's "Without Guide" / "Private Transfer
   Only" column, NOT the "With Guide" column — even if the guide column is more expensive. The highest-rate
@@ -762,6 +769,32 @@ def route_places(route: Dict[str, Any]) -> Tuple[str, str]:
 _PRICE_LOOKUP_BATCH_SIZE = 50
 
 
+def _extract_guide_type(name: str) -> str:
+    """Extract guide/driver language type from a TC product name.
+
+    Documents often list the same route multiple times with different prices for
+    different guide types (e.g. "only driver", "English speaking guide", "German
+    speaking guide"). This extracts that info so the AI matches the right row."""
+    if not name:
+        return ""
+    low = name.lower()
+    import re
+    # Match patterns like "(English speaking driver)", "with English speaking guide",
+    # "only driver", "without guide", etc.
+    patterns = [
+        r'\(([^)]*(?:speaking|driver|guide)[^)]*)\)',  # in parentheses
+        r'[-–]\s*((?:with|without|only)\s+[^|]*(?:driver|guide)[^|]*)',  # after dash
+        r'(only\s+driver)',
+        r'((?:with(?:out)?|no)\s+(?:\w+\s+)?(?:speaking\s+)?(?:driver|guide))',
+        r'((?:english|german|french|spanish|italian|portuguese)\s+speaking\s+(?:driver|guide))',
+    ]
+    for pat in patterns:
+        m = re.search(pat, name, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
 def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
                                 index_offset: int, model: str, human_hint: str
                                 ) -> Dict[int, Dict[str, Any]]:
@@ -788,10 +821,12 @@ def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
             brackets = ", ".join(
                 f"{o.get('min_pax')}-{o.get('max_pax')} pax ({o.get('name') or o.get('code') or '?'})"
                 for o in route["options"]) or "no brackets recorded"
+        guide_type = _extract_guide_type(route.get("name") or "")
+        guide_part = f" | guide/driver type: **{guide_type}**" if guide_type else ""
         described.append(
             f"{local_i}. {dep} to {arr} | class: {route.get('name') or '(unnamed)'} | "
             f"brackets: {brackets} | currency now: {route.get('currency') or '?'} | "
-            f"{'per person' if route.get('price_per_pax') else 'per vehicle'}")
+            f"{'per person' if route.get('price_per_pax') else 'per vehicle'}{guide_part}")
     instruction = f"OPERATOR INSTRUCTION: {human_hint.strip()}\n\n" if (human_hint or "").strip() else ""
     user_content = (f"{instruction}ROUTES TO PRICE:\n" + "\n".join(described) +
                     f"\n\n--- DOCUMENT ---\n{raw_text}")
