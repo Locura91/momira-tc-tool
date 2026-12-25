@@ -4343,8 +4343,8 @@ def build_transfer_swap_payload(existing_transfer_payload: Dict[str, Any]):
         en["description"], swapped = _swap_with_aliases_if_found(en["description"])
         swap_report["description"] = swapped
     if en.get("pickupDescription"):
-        en["pickupDescription"], swapped = _swap_with_aliases_if_found(en["pickupDescription"])
-        swap_report["pickupDescription"] = swapped
+        en["pickupDescription"] = ""
+        swap_report["pickupDescription"] = "cleared"
     datasheets["EN"] = en
     payload["datasheets"] = datasheets
 

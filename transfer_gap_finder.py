@@ -226,7 +226,10 @@ def build_and_rewrite_transfer_swap_payload(source: Dict[str, Any]):
 
     datasheets = dict(payload.get("datasheets") or {})
     en = dict(datasheets.get("EN") or {})
-    for field in ("description", "pickupDescription"):
+    if en.get("pickupDescription"):
+        en["pickupDescription"] = ""
+        swap_report["pickupDescription"] = "cleared"
+    for field in ("description",):
         plain = _html_to_plain_for_editing(en.get(field, ""))
         original_plain = _html_to_plain_for_editing(
             ((source.get("datasheets") or {}).get("EN") or {}).get(field, ""))
