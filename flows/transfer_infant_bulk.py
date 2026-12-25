@@ -144,7 +144,16 @@ def render_transfer_infant_bulk_flow(client):
     show_all = st.checkbox("Show inactive transfers too", key="tib_show_inactive")
     visible = transfers if show_all else [t for t in transfers if t.get("active", True)]
 
-    select_all = st.checkbox("Select all", value=True, key="tib_select_all")
+    col_sel1, col_sel2 = st.columns(2)
+    with col_sel1:
+        if st.button("Select all", key="tib_btn_all"):
+            st.session_state["tib_default_checked"] = True
+            st.rerun()
+    with col_sel2:
+        if st.button("Select none", key="tib_btn_none"):
+            st.session_state["tib_default_checked"] = False
+            st.rerun()
+    default_checked = st.session_state.get("tib_default_checked", False)
     selected_ids = set()
 
     for t in visible:
@@ -167,7 +176,7 @@ def render_transfer_infant_bulk_flow(client):
             age_max = t.get("maxChildAge", "?")
             label = f"{name} — child age: {age_min}–{age_max}"
 
-        checked = st.checkbox(label, value=select_all, key=f"tib_sel_{tid}")
+        checked = st.checkbox(label, value=default_checked, key=f"tib_sel_{tid}")
         if checked:
             selected_ids.add(tid)
 
