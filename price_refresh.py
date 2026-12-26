@@ -167,9 +167,10 @@ VEHICLE COLUMN RULE (for rate sheets with multiple vehicle-class columns side by
 3 Pax / SUV 4 Pax / Minibus 6 Pax, or Sedan / Hiace / Coaster, or BMW 5 / GMC Yukon / Escalade):
 - Each column prices one vehicle class, usually stated with a passenger capacity in the column header
   ("UP TO 4 PAX", "3 ADULTS", "6 Pax"). Match the route's (min_pax, max_pax) bracket to the column
-  whose capacity covers it: 1-3 pax -> Private Car / Sedan; 1-4 pax -> SUV; 1-6 pax -> Minibus / Hiace.
-- A route with MULTIPLE brackets (e.g. 1-3 and 1-6) draws from DIFFERENT columns for different brackets
-  in the SAME row: bracket 1-3 from the Private Car column, bracket 1-6 from the Minibus column. Never
+  whose capacity covers it: 1-2 pax -> Private Car / Sedan (house rule: never more than 2 passengers, even if the
+  header says 3, because of luggage space); 3-4 pax -> SUV; 5-6 pax -> Minibus / Hiace.
+- A route with MULTIPLE brackets (e.g. 1-2 and 5-6) draws from DIFFERENT columns for different brackets
+  in the SAME row: bracket 1-2 from the Private Car column, bracket 5-6 from the Minibus column. Never
   mix columns inside one bracket.
 - When the operator instruction specifies a service class (e.g. "focus only on PRIVATE transfers"), use
   only the Private-Car-style columns and ignore SUV/Minibus even if their prices are visible.
@@ -1033,7 +1034,9 @@ CRITICAL RULES:
 - Season/date ranges: if stated, include start_date and end_date.
 - VEHICLE COLUMNS (a destination row priced per vehicle size, e.g. "Private Car 3 adults | SUV up to 4 |
   Minibus up to 6"): report ONE table per destination row, with one bracket per vehicle that covers the
-  passengers the smaller vehicles cannot: min_pax 1 max_pax 3 = car, 4-4 = SUV, 5-6 = minibus.
+  passengers the smaller vehicles cannot: min_pax 1 max_pax 2 = car, 3-4 = SUV, 5-6 = minibus.
+  HOUSE RULE: a private car / sedan is sold for at most 2 passengers (luggage space), EVEN IF its column
+  header says "3 adults" or "3 Pax".
 - "N/A", "-", "on request" mean that vehicle is not offered: never report a bracket for it. The next
   bigger vehicle's bracket then starts lower (car N/A: the SUV bracket is 1-4). If the biggest vehicle is
   N/A, the brackets simply stop at the last priced capacity.
