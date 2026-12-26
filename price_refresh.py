@@ -1170,10 +1170,8 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
             if route_guide_norm and t_guide_norm:
                 if route_guide_norm == t_guide_norm:
                     guide_score = 1.0
-                elif ("only driver" in route_guide_norm) == ("only driver" in t_guide_norm):
-                    guide_score = 0.5  # both driver-only or both with guide, but different language
                 else:
-                    guide_score = 0.0  # driver vs guide mismatch — NEVER match these
+                    guide_score = 0.0  # driver vs guide, or different guide language — NEVER match these
             elif not route_guide_norm and not t_guide_norm:
                 guide_score = 1.0  # neither specifies
             else:
