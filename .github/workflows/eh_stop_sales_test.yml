@@ -1,0 +1,26 @@
+name: Elephant Hills stop-sale test (read only)
+
+# Runs the reader on the server exactly like the nightly job, but WITHOUT --apply:
+# nothing is written to Travel Compositor.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eh_stop_sales_test.yml']
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dry run on the server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          command_timeout: 25m
+          script: |
+            set -eo pipefail
+            cd /opt/momira-tc-tool
+            sleep 90   # let a deploy started by the same push finish first
+            /opt/momira-env/bin/python run_eh_stop_sales.py 2>&1 | tail -n 120
