@@ -202,11 +202,10 @@ def render_price_refresh_flow(client, preselected_kind=None):
     # AI prompt consistently — no new plumbing needed downstream.
     _service_class = st.radio(
         "Service class this rate sheet prices",
-        ["Private", "Shared", "Shuttle", "All / not sure"],
+        ["All", "Private", "Shared", "Shuttle"],
         horizontal=True, key="pr_service_class", index=0,
         help="Picks which live Transfers to update AND focuses the AI only on that column of "
-             "the rate sheet. Choose 'All' only if the document really prices several classes "
-             "together.")
+             "the rate sheet. 'All' reads every class present in the document.")
 
     hint = st.text_input("Instruction (optional)", key="pr_hint",
                          placeholder="e.g. only the Hurghada section, private transfers only")
@@ -292,7 +291,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
 
     # Prepend the service-class choice to `hint` so every downstream call (route load,
     # lookup_prices, FTS matrix) sees it as a normal operator instruction.
-    if _service_class and _service_class != "All / not sure":
+    if _service_class and _service_class != "All":
         _class_instr = (f"Focus only on {_service_class.upper()} transfers — ignore any "
                         f"column, row or section that prices Shared, Shuttle or any other "
                         f"non-{_service_class} class." if _service_class == "Private" else
