@@ -351,6 +351,11 @@ def render_price_refresh_flow(client, preselected_kind=None):
                             f"brackets={f.get('brackets')} "
                             f"confidence={f.get('confidence')} "
                             f"note={f.get('note')!r}")
+            if any(f.get("ambiguous") for f in findings.values()):
+                st.session_state.pr_ambig_pending = {
+                    "routes": routes, "findings": findings, "raw_text": raw_text,
+                    "scope": scope, "base_bracket": base_bracket}
+                st.rerun()
             st.session_state.pr_routes = routes
             st.session_state.pr_proposals = _stamp_proposal_widget_tokens(
                 price_refresh.build_proposals(routes, findings, scoped_brackets=scope))
@@ -359,6 +364,43 @@ def render_price_refresh_flow(client, preselected_kind=None):
             st.session_state.pr_base_override = base_bracket
             st.session_state.pop("pr_result", None)
             return True
+        return False
+
+    _pending = st.session_state.get("pr_ambig_pending")
+    if _pending:
+        _pf = _pending["findings"]
+        _amb = sorted(i for i, f in _pf.items() if f.get("ambiguous"))
+        st.subheader("Mehrdeutige Zuordnung – bitte wählen")
+        st.caption("Für diese Routen passen mehrere Tabellen im Dokument. Bitte anklicken: "
+                   "eine Option oder „Keines von beiden“ (dann wird für diese Route kein Preis geschrieben).")
+        for i in _amb:
+            _cands = _pf[i]["candidates"]
+            _route_name = _pending["routes"][i].get("name", "?") if i < len(_pending["routes"]) else "?"
+            _opts = list(range(len(_cands) + 1))
+            _labels = [f"{c['label']} — {', '.join(str(p) for p in c['prices'])} {c['currency']}"
+                       for c in _cands] + ["Keines von beiden"]
+            st.radio(f"Route: {_route_name}", _opts, index=None, horizontal=False,
+                     format_func=lambda k, _l=_labels: _l[k], key=f"pr_amb_{i}")
+        _all_chosen = all(st.session_state.get(f"pr_amb_{i}") is not None for i in _amb)
+        if st.button("✅ Auswahl übernehmen", type="primary", disabled=not _all_chosen,
+                     key="pr_amb_apply"):
+            _choices = {}
+            for i in _amb:
+                _v = st.session_state[f"pr_amb_{i}"]
+                _choices[i] = -1 if _v == len(_pf[i]["candidates"]) else _v
+            _resolved = price_refresh.apply_candidate_choices(_pf, _choices)
+            st.session_state.pr_routes = _pending["routes"]
+            st.session_state.pr_proposals = _stamp_proposal_widget_tokens(
+                price_refresh.build_proposals(_pending["routes"], _resolved,
+                                              scoped_brackets=_pending["scope"]))
+            st.session_state.pr_raw_text = _pending["raw_text"]
+            st.session_state.pr_scope = _pending["scope"]
+            st.session_state.pr_base_override = _pending["base_bracket"]
+            st.session_state.pop("pr_result", None)
+            st.session_state.pop("pr_ambig_pending", None)
+            for i in _amb:
+                st.session_state.pop(f"pr_amb_{i}", None)
+            st.rerun()
         return False
 
     if st.button(f"\U0001f50d Read prices for this supplier's {kind.lower()}s", type="primary",
