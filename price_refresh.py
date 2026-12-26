@@ -1231,15 +1231,17 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
             for b in (best_table.get("brackets") or []):
                 if not isinstance(b, dict):
                     continue
-                price = b.get("price")
-                if price is None or price < 0:
+                price = _num(b.get("price"), fallback=-1.0)
+                if price < 0:
                     continue
+                child = _num(b.get("child_price"), fallback=-1.0)
+                infant = _num(b.get("infant_price"), fallback=-1.0)
                 brackets.append({
                     "min_pax": int(b.get("min_pax", 1)),
                     "max_pax": int(b.get("max_pax", 1)),
-                    "price": round_up_currency(float(price)),
-                    "child_price": None if b.get("child_price") is None else round_up_currency(float(b["child_price"])),
-                    "infant_price": None if b.get("infant_price") is None else round_up_currency(float(b.get("infant_price", 0) or 0)),
+                    "price": round_up_currency(price),
+                    "child_price": None if child < 0 else round_up_currency(child),
+                    "infant_price": None if infant < 0 else round_up_currency(infant),
                     "seasons": [],
                 })
             confidence = "high" if best_score >= 0.7 else "medium" if best_score >= 0.5 else "low"
@@ -1253,15 +1255,15 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
                     "label": t.get("route_label") or f"{t.get('departure', '?')} -> {t.get('arrival', '?')}",
                     "guide_type": t.get("guide_type") or "",
                     "currency": (t.get("currency") or "").upper(),
-                    "prices": [b.get("price") for b in (t.get("brackets") or []) if isinstance(b, dict)],
+                    "prices": [_num(b.get("price"), fallback=-1.0) for b in (t.get("brackets") or []) if isinstance(b, dict)],
                     "brackets": [
                         {"min_pax": int(b.get("min_pax", 1)), "max_pax": int(b.get("max_pax", 1)),
-                         "price": round_up_currency(float(b["price"])),
-                         "child_price": None if b.get("child_price") is None else round_up_currency(float(b["child_price"])),
-                         "infant_price": None if b.get("infant_price") is None else round_up_currency(float(b.get("infant_price", 0) or 0)),
+                         "price": round_up_currency(_num(b.get("price"))),
+                         "child_price": None if _num(b.get("child_price"), fallback=-1.0) < 0 else round_up_currency(_num(b.get("child_price"))),
+                         "infant_price": None if _num(b.get("infant_price"), fallback=-1.0) < 0 else round_up_currency(_num(b.get("infant_price"))),
                          "seasons": []}
                         for b in (t.get("brackets") or [])
-                        if isinstance(b, dict) and b.get("price") is not None
+                        if isinstance(b, dict) and _num(b.get("price"), fallback=-1.0) >= 0
                     ],
                 })
             distinct_prices = {tuple(c["prices"]) for c in candidates}
