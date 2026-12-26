@@ -53,11 +53,15 @@ jobs:
             nginx -t && systemctl reload nginx || echo "nginx reload failed"
             systemctl restart momira-tc.service
             # Install daily cron jobs for stop-sale readers (idempotent — only adds if missing)
-            PYTHON=/opt/momira-tc-tool/venv/bin/python
+            PYTHON=/opt/momira-env/bin/python
             EH_JOB="0 3 * * * cd /opt/momira-tc-tool && $PYTHON run_eh_stop_sales.py --apply >> /var/log/momira-eh-stop-sales.log 2>&1"
             # Historia stop sales runs via GitHub Actions (not cron) — Hetzner IP is blocked by Akamai
             HIS_JOB=""
-            (crontab -l 2>/dev/null | grep -qF "run_eh_stop_sales.py") || (crontab -l 2>/dev/null; echo "$EH_JOB") | crontab -
             # (Historia cron removed — handled by GitHub Actions workflow instead)
             CLEANUP_JOB="0 4 * * * cd /opt/momira-tc-tool && $PYTHON cleanup_vouchers.py >> /var/log/momira-voucher-cleanup.log 2>&1"
-            (crontab -l 2>/dev/null | grep -qF "cleanup_vouchers.py") || (crontab -l 2>/dev/null; echo "$CLEANUP_JOB") | crontab -
+            # Replace old entries (they pointed to a Python that does not have the packages)
+            (crontab -l 2>/dev/null | grep -vE "run_eh_stop_sales.py|cleanup_vouchers.py"; echo "$EH_JOB"; echo "$CLEANUP_JOB") | crontab -
+            echo "--- stop-sale job check"
+            test -f eh_stop_sales_config.json && echo "EH config: present" || echo "EH config: MISSING"
+            test -x /opt/momira-tc-tool/venv/bin/python && echo "old venv: exists" || echo "old venv: missing"
+            tail -n 15 /var/log/momira-eh-stop-sales.log 2>/dev/null || echo "no EH log yet"

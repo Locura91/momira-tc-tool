@@ -1151,6 +1151,10 @@ def closed_departures_for_tour(page, tour: Dict[str, Any],
         if not _wait_for_month_change(page, prev):
             break
 
+    if not months_seen:
+        # Never report an unread calendar as "nothing is closed".
+        raise RuntimeError("Historia calendar could not be read (the booking site did not show it). "
+                           "No stop sales were checked - please check the dates by hand.")
     return closed
 
 

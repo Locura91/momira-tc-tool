@@ -69,7 +69,7 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           envs: HISTORIA_RANGES_B64
           script: |
-            set -e
+            set -eo pipefail
             RANGES_FILE=$(mktemp /tmp/historia_ranges_XXXXXX.json)
             echo "$HISTORIA_RANGES_B64" | base64 -d > "$RANGES_FILE"
             echo "Ranges file: $RANGES_FILE"

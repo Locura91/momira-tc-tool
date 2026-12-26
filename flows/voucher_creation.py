@@ -3016,6 +3016,7 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     )
     st.components.v1.html(html, height=2000, scrolling=True)
 
+    _is_de_btn = gen_params.get("lang", lang_code) == "de"
     # Validate: transfers must have pickup time
     _transfer_missing_pickup = [
         s.get("name", "?") for s in gen_services
@@ -3052,7 +3053,6 @@ def _render_combined_mode(services, pax, bnr, booking, client=None):
     # Print / PDF button
     printable = _make_printable_html(html)
     b64 = base64.b64encode(printable.encode("utf-8")).decode()
-    _is_de_btn = gen_params.get("lang", lang_code) == "de"
     _btn_label = "Als PDF herunterladen" if _is_de_btn else "Download as PDF"
     _btn_hint_desktop = "Ein neues Tab öffnet sich — wählen Sie <strong>Als PDF speichern</strong> im Druckdialog." if _is_de_btn else "A new tab opens — select <strong>Save as PDF</strong> in the print dialog."
     _btn_hint_mobile = "Die Datei wird heruntergeladen. Öffnen Sie sie im Browser für die beste Darstellung." if _is_de_btn else "The file will be downloaded. Open it in your browser for the best view."
