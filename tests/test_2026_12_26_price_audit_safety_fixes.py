@@ -88,3 +88,47 @@ def test_categories_are_offered_standard_first():
     text = "LUXURY TRANSFERS\nSTANDARD TRANSFERS\nVIP Transfer: BMW 7\nPREMIUM TRANSFERS"
     assert pr.document_categories(text) == ["Standard", "Premium", "Luxury", "VIP"]
     assert pr.document_categories("One-way Deluxe transfer Phuket") == ["Deluxe"]
+
+
+def test_area_in_the_product_name_beats_the_city_on_the_record():
+    route = _route("Dubai Airport (DXB)", "Dubai")
+    route["name"] = "**One-way transfer Dubai Airport (DXB) - Jumeirah / Palm Jumeirah **"
+    found = pr._match_routes_to_tables([route], [
+        _table("Dubai Airport DXB", "Dubai up to Burj Khalifa Area", 34.25),
+        _table("Dubai Airport DXB", "Jumeirah Hotels, Palm Jumeirah Hotels", 36.50)])
+    assert found[0]["brackets"][0]["price"] == 37
+
+
+def test_one_airport_does_not_get_the_other_airports_price():
+    route = _route("Dubai World Central Airport (DWC)", "Sharjah")
+    route["name"] = "One-way transfer Dubai World Central Airport (DWC) - Sharjah"
+    found = pr._match_routes_to_tables(
+        [route], [_table("Dubai International Airport", "Sharjah Hotels", 60)])
+    assert not found[0]["found"]
+
+
+def test_a_one_airport_sheet_never_prices_another_airport(monkeypatch):
+    """Neither the word matching nor the AI's second check may do it."""
+    text = "--- Page 1 ---\nDubai Airport DXB - Standard Private Transfers\nSharjah Hotels 60.00"
+    dwc = _route("Dubai World Central Airport (DWC)", "Sharjah")
+    dxb = _route("Dubai Airport (DXB)", "Sharjah")
+
+    def fake(_prompt, content, *a, **k):
+        if "--- DOCUMENT PART ---" in content:
+            return {"tables": [_table("Dubai Airport DXB", "Sharjah Hotels", 60)]}
+        return {"routes": [{"index": 0, "found": True, "currency": "USD", "confidence": "high",
+                            "brackets": [{"min_pax": 1, "max_pax": 3, "price": 60}]}]}
+    monkeypatch.setattr(ai_extractor, "_call_claude", fake)
+
+    found = pr.lookup_prices_two_stage([dwc, dxb], text)
+    assert not found[0]["found"] and "DWC" in found[0]["note"]
+    assert found[1]["found"]
+    assert not pr.lookup_prices([dwc], text)[0]["found"]
+
+
+def test_on_a_one_airport_sheet_every_route_must_touch_that_airport():
+    tables = [_table("Dubai Airport DXB", "Sharjah Hotels", 60),
+              _table("Dubai Airport DXB", "AUH Airport", 111.30)]
+    assert pr._off_the_only_airport(_route("Abu Dhabi Airport (AUH)", "Sharjah"), tables)
+    assert not pr._off_the_only_airport(_route("Abu Dhabi Airport (AUH)", "Dubai Airport (DXB)"), tables)
+    assert not pr._off_the_only_airport(_route("Sharjah", "Dubai Airport (DXB)"), tables)

@@ -776,6 +776,21 @@ def load_supplier_tickets(client, supplier_id: str,
     return out, None
 
 
+def _transfer_places_from_name(route: Dict[str, Any]) -> Tuple[str, str]:
+    """Departure and arrival from "... A - B ..."; the record's own field for a side the name
+    does not spell out (nothing there, or only "Hotel")."""
+    record = (str(route["departure_name"]).strip(), str(route["arrival_name"]).strip())
+    name = str(route.get("name") or "").replace("*", " ")
+    name = re.sub(r"\([^()]*(?:driver|guide)[^()]*\)", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"^\s*(?:one[- ]way|return|private|shared)?\s*transfer\s+(?:from\s+)?", "",
+                  name, flags=re.IGNORECASE)
+    parts = re.split(r"\s[-–>]\s|->", name)
+    if len(parts) != 2:
+        return record
+    return tuple(part.strip() if _normalize_place(part) else fallback
+                 for part, fallback in zip(parts, record))
+
+
 def route_places(route: Dict[str, Any]) -> Tuple[str, str]:
     """Departure and arrival as readable place names.
 
@@ -783,9 +798,13 @@ def route_places(route: Dict[str, Any]) -> Tuple[str, str]:
     readable place name appears - the segment carries codes like "meet_LXR". Falls back to the
     codes when the name is not in that shape, so a badly-named record still matches on
     something rather than on nothing."""
-    # A transfer carries real place names on the record; a transport only carries codes, so
-    # its name is the only readable source.
+    # A transfer carries place names on the record, but they can be just the city ("Dubai") while
+    # the product name says which area ("Jumeirah / Palm Jumeirah"). The city matched the wrong
+    # rate-sheet row, so the name wins wherever it names a real place. A transport only carries
+    # codes, so its name is the only readable source.
     if route.get("departure_name") and route.get("arrival_name"):
+        if route.get("kind") == KIND_TRANSFER:
+            return _transfer_places_from_name(route)
         return str(route["departure_name"]).strip(), str(route["arrival_name"]).strip()
     name = str(route.get("name") or "")
     for separator in (" - ", " – ", " to ", " > ", "->"):
@@ -961,7 +980,8 @@ def lookup_prices(routes: List[Dict[str, Any]], raw_text: str,
     if not routes or not (raw_text or "").strip():
         return {}
     if len(routes) <= _PRICE_LOOKUP_BATCH_SIZE:
-        return _lookup_prices_single_batch(routes, raw_text, 0, model, human_hint)
+        return _drop_other_airports(routes, _drop_other_currencies(
+            routes, _lookup_prices_single_batch(routes, raw_text, 0, model, human_hint)), raw_text)
     findings = {}
     total_batches = (len(routes) - 1) // _PRICE_LOOKUP_BATCH_SIZE + 1
     batch_errors = []
@@ -977,7 +997,7 @@ def lookup_prices(routes: List[Dict[str, Any]], raw_text: str,
             progress(batch_num + 1, total_batches)
     if batch_errors and not findings:
         raise RuntimeError("All batches failed: " + "; ".join(batch_errors))
-    return _drop_other_currencies(routes, findings)
+    return _drop_other_airports(routes, _drop_other_currencies(routes, findings), raw_text)
 
 
 # ----------------------------------------------------------------------
@@ -1003,10 +1023,10 @@ CRITICAL RULES:
 - Report prices exactly as stated — never convert, round, or interpolate.
 - For each price row, report the pax range (min_pax, max_pax) and the adult price and child price.
 - If the document states a currency, report it. Otherwise leave currency empty.
-- departure and arrival should be the PLACE NAMES (cities, not airport names). If the document says
-  "from Rionegro airport (MDE) to hotel", departure is "Medellin" (the city the airport serves) and
-  arrival is "Medellin" (hotel in the same city). If it says "from Pereira to Armenia", departure is
-  "Pereira" and arrival is "Armenia".
+- departure and arrival are place names AS WRITTEN. When an end is an airport, keep the word "Airport"
+  and its code ("Dubai Airport DXB", "Pereira Airport"), never just the city - two airports of one city
+  have different prices. For "from Rionegro airport (MDE) to hotel", departure is "Rionegro Airport (MDE)"
+  and arrival is the city the airport serves ("Medellin").
 - If a heading says "from airport (CODE) to hotel" or "to city hotel", arrival is the same city as the
   airport. If it says "to country hotels", note that in arrival (e.g. "San Andres country hotels").
 - For the reverse direction (hotel to airport), swap departure and arrival accordingly.
@@ -1207,6 +1227,75 @@ def _other_currency(route: Dict[str, Any], stated: Any) -> bool:
     return bool(wanted and got and wanted != got)
 
 
+_AIRPORT_IN_TEXT = re.compile(r"(?i)\bairport\b|\baeropuerto\b|\bflughafen\b|\bapt\b")
+
+
+def _airport_not_in_document(route: Dict[str, Any], raw_text: str) -> str:
+    """The route's airport if the document talks about airports but never about this one, else "".
+
+    A rate sheet for one airport must never price a transfer from another - whichever step (word
+    matching or AI) proposed it. An airport counts as present by its 3-letter code or by its full
+    name next to the word "airport"."""
+    if route.get("kind") != KIND_TRANSFER or not _AIRPORT_IN_TEXT.search(raw_text or ""):
+        return ""
+    for place in route_places(route):
+        code = re.search(r"\(([A-Z]{3})\)", place)
+        if not code and not re.search(r"(?i)\bairport\b", place):
+            continue
+        if code and re.search(rf"\b{code.group(1)}\b", raw_text):
+            continue
+        words = [w for w in re.findall(r"\w+", re.sub(r"\([^()]*\)", " ", place))
+                 if w.lower() not in ("airport", "international")]
+        if words:
+            name = r"\W+".join(map(re.escape, words))
+            if re.search(rf"(?i)\b{name}(?:['\u2019]s)?(?:\W+international)?\W+airport\b"
+                         rf"|\bairport\W+{name}\b", raw_text):
+                continue
+        return place
+    return ""
+
+
+def _off_the_only_airport(route: Dict[str, Any], tables: List[Dict[str, Any]]) -> str:
+    """The sheet's airport when every table starts at that one airport and the route neither starts
+    nor ends there, else ""."""
+    if route.get("kind") != KIND_TRANSFER or not tables:
+        return ""
+    airports = {}
+    for table in tables:
+        name = str(table.get("departure") or "")
+        key = _normalize_place(re.sub(r"\b[A-Z]{3}\b", " ", name))
+        if not key or not _AIRPORT_IN_TEXT.search(name):
+            return ""
+        airports[key] = name
+    if len(airports) != 1:
+        return ""
+    key, name = next(iter(airports.items()))
+    code = re.search(r"\b[A-Z]{3}\b", name)
+    for place in route_places(route):
+        if code and re.search(rf"\b{code.group(0)}\b", place):
+            return ""
+        if (_AIRPORT_IN_TEXT.search(place)
+                and _normalize_place(re.sub(r"\b[A-Z]{3}\b", " ", place)) == key):
+            return ""
+    return name
+
+
+def _drop_other_airports(routes: List[Dict[str, Any]], findings: Dict[int, Dict[str, Any]],
+                         raw_text: str, tables: Optional[List[Dict[str, Any]]] = None
+                         ) -> Dict[int, Dict[str, Any]]:
+    for i, f in findings.items():
+        if i >= len(routes):
+            continue
+        missing = _airport_not_in_document(routes[i], raw_text)
+        only = "" if missing else _off_the_only_airport(routes[i], tables or [])
+        if only:
+            missing = f"this route (the document only covers {only})"
+        if missing and (f.get("found") or f.get("ambiguous")):
+            findings[i] = {**f, "found": False, "brackets": [], "ambiguous": False, "candidates": [],
+                           "matched_row": "", "note": f"The document has no prices for {missing}."}
+    return findings
+
+
 def _drop_other_currencies(routes: List[Dict[str, Any]],
                            findings: Dict[int, Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
     for i, f in findings.items():
@@ -1325,6 +1414,14 @@ def _place_match_score(place_a: str, place_b: str) -> float:
     return 0.0
 
 
+def _different_airports(a: str, b: str) -> bool:
+    """Two airports of one city ("Dubai Airport" / "Dubai World Central Airport") are not one."""
+    if not all(re.search(r"(?i)\bairport\b", x) for x in (a, b)):
+        return False
+    keys = [_normalize_place(re.sub(r"\b[A-Z]{3}\b", " ", x)) for x in (a, b)]
+    return all(keys) and keys[0] != keys[1]
+
+
 def _match_routes_to_tables(routes: List[Dict[str, Any]],
                             tables: List[Dict[str, Any]]
                             ) -> Dict[int, Dict[str, Any]]:
@@ -1356,6 +1453,8 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
             # the destination. A generic end of the live route ("Hotel") cannot be checked.
             pair_scores = []
             for x, y in ((t_dep, t_arr), (t_arr, t_dep)):
+                if _different_airports(dep, x) or _different_airports(arr, y):
+                    continue
                 checked = [_place_match_score(place, other) for place, other in ((dep, x), (arr, y))
                            if _normalize_place(place)]
                 if checked and min(checked) >= 0.5:
@@ -1551,6 +1650,8 @@ def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
 
     # Stage 3: Validate and retry suspicious matches
     findings = _validate_and_retry(routes, findings, tables, raw_text, model, human_hint, errors)
+
+    findings = _drop_other_airports(routes, findings, raw_text, tables)
 
     # Count results
     found = sum(1 for f in findings.values() if f.get("found"))
