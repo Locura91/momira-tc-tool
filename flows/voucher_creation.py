@@ -308,13 +308,20 @@ def _extract_tickets(booking: Dict[str, Any]) -> List[Dict[str, Any]]:
     for svc in raw_list:
         _tk_prov = svc.get("providerDescription") or svc.get("operatorProvider") or ""
         _tk_is_supplier = _is_momira_supplier(svc)
+        _tk_name = (svc.get("name") or svc.get("ticketName")
+                    or _strip_html(svc.get("voucherDescription") or "")
+                    or svc.get("productName") or "")
+        _tk_date = (svc.get("date") or svc.get("serviceDate")
+                    or svc.get("startDate") or svc.get("travelDate") or "")
+        if _tk_date and len(str(_tk_date)) > 10:
+            _tk_date = str(_tk_date)[:10]
         results.append({
             "type": "Excursion / Ticket",
-            "name": svc.get("name") or svc.get("ticketName") or "",
-            "description": svc.get("description") or "",
-            "date": svc.get("date") or svc.get("serviceDate") or "",
-            "meeting_point": svc.get("pickupLocation") or svc.get("meetingPoint") or "",
-            "start_time": svc.get("pickupTime") or svc.get("time") or svc.get("startTime") or "",
+            "name": _tk_name,
+            "description": svc.get("description") or svc.get("voucherDescription") or "",
+            "date": _tk_date,
+            "meeting_point": svc.get("pickupLocation") or svc.get("meetingPoint") or svc.get("pickupDescription") or "",
+            "start_time": svc.get("pickupTime") or svc.get("time") or svc.get("startTime") or svc.get("serviceTime") or "",
             "duration": svc.get("duration") or "",
             "language": svc.get("language") or "",
             "inclusions": svc.get("inclusions") or svc.get("included") or "",
@@ -1208,6 +1215,7 @@ body {
 .v-type-badge.flight { background: #eef0ff; color: #3730a3 !important; }
 .v-type-badge.ticket { background: #eaf6ea; color: #256b25 !important; }
 .v-type-badge.accommodation { background: #fef3e2; color: #8b5e14 !important; }
+.v-type-badge-marketplace { font-size: 16px; padding: 8px 20px; letter-spacing: 1.2px; }
 
 /* Body */
 .v-body { padding: 8px 22px 14px; }
@@ -2628,7 +2636,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
                   is_marketplace=False, supplier_ref="", reseller_logo_uri="",
                   voucher_description="", lang="de") -> str:
     momira_img = f'<img src="{logo_uri}" alt="momira.travel">' if logo_uri else '<span style="font-size:18px;font-weight:700">momira.travel</span>'
-    reseller_img = f'<img src="{reseller_logo_uri}" alt="Reseller">' if reseller_logo_uri else ""
+    reseller_img = ""  # never show reseller/tour logo on vouchers
 
     if is_marketplace and supplier_ref:
         header_ref_label = "Buchungsnummer"
@@ -2662,7 +2670,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
     </div>
   </div>
 
-  <div class="v-type-badge {badge_class}">{_esc(badge_text)}</div>
+  <div class="v-type-badge {badge_class}{' v-type-badge-marketplace' if is_marketplace else ''}">{_esc(badge_text)}</div>
 
   <div class="v-body">
     <div class="v-service-name">{_esc(service_name)}</div>
@@ -3137,6 +3145,10 @@ def render_voucher_creation_flow(client):
                 st.session_state["voucher_booking"] = result
                 st.session_state["voucher_booking_ref"] = booking_ref
                 st.session_state["voucher_fetch_lang"] = voucher_lang_code
+                for k in list(st.session_state.keys()):
+                    if k.startswith("v_") or k == "voucher_svc_name" or k == "voucher_svc_date":
+                        del st.session_state[k]
+                st.session_state.pop("_voucher_prev_pick", None)
                 services = _extract_all_services(result)
                 for svc in services:
                     svc["booking_ref"] = booking_ref
