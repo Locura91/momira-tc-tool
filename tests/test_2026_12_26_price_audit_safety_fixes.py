@@ -132,3 +132,14 @@ def test_on_a_one_airport_sheet_every_route_must_touch_that_airport():
     assert pr._off_the_only_airport(_route("Abu Dhabi Airport (AUH)", "Sharjah"), tables)
     assert not pr._off_the_only_airport(_route("Abu Dhabi Airport (AUH)", "Dubai Airport (DXB)"), tables)
     assert not pr._off_the_only_airport(_route("Sharjah", "Dubai Airport (DXB)"), tables)
+
+
+def test_a_typo_before_the_word_transfer_is_not_part_of_the_airport():
+    route = _route("Dubai Jebel Ali Airport (DWC)", "Jumeirah ")
+    route["name"] = "ne-way transfer Dubai World Central Airport (DWC) - Jumeirah / Palm Jumeirah "
+    assert pr.route_places(route)[0] == "Dubai World Central Airport (DWC)"
+    text = "STANDARD TRANSFERS\nDubai World Central Airport\nJumeirah Hotels, Palm Jumeirah Hotels 52.3"
+    assert not pr._airport_not_in_document(route, text)
+    found = pr._match_routes_to_tables([route], [
+        _table("Dubai World Central Airport", "Jumeirah Hotels, Palm Jumeirah Hotels", 52.3)])
+    assert found[0]["brackets"][0]["price"] == 53

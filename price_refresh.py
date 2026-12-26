@@ -782,7 +782,7 @@ def _transfer_places_from_name(route: Dict[str, Any]) -> Tuple[str, str]:
     record = (str(route["departure_name"]).strip(), str(route["arrival_name"]).strip())
     name = str(route.get("name") or "").replace("*", " ")
     name = re.sub(r"\([^()]*(?:driver|guide)[^()]*\)", " ", name, flags=re.IGNORECASE)
-    name = re.sub(r"^\s*(?:one[- ]way|return|private|shared)?\s*transfer\s+(?:from\s+)?", "",
+    name = re.sub(r"^\s*(?:(?:\w+[- ]way|return|private|shared)\s+)*transfer\s+(?:from\s+)?", "",
                   name, flags=re.IGNORECASE)
     parts = re.split(r"\s[-–>]\s|->", name)
     if len(parts) != 2:
