@@ -330,8 +330,6 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 route.pop("base_bracket_override", None)
         findings = None
         read_warnings = []
-        read_tables = []
-        st.session_state.pop("pr_price_table", None)
         categories = price_refresh.document_categories(raw_text)
         if category is None and not fts_csv_tmp_paths and len(categories) > 1:
             # Several price categories in one document: the human picks by click before the AI reads.
@@ -371,9 +369,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 try:
                     findings = price_refresh.lookup_prices_two_stage(
                         routes, raw_text, human_hint=hint, progress=_ai_tick,
-                        warnings=read_warnings, tables_out=read_tables)
-                    st.session_state.pr_price_table = price_refresh.price_table(
-                        read_tables, category or "")
+                        warnings=read_warnings)
                     _bar.progress(1.0, text=f"✅ Done — matched {sum(1 for f in findings.values() if f.get('found'))}/{_n} route(s)")
                 except Exception as e:
                     st.error(f"Couldn't read the document: {friendly_error_message(e)}")
@@ -417,18 +413,6 @@ def render_price_refresh_flow(client, preselected_kind=None):
         st.error("⚠️ Parts of the document could NOT be read. Routes priced there show as not found "
                  "or may be matched to another row:\n\n"
                  + "\n".join(f"- {w}" for w in st.session_state.pr_read_warnings))
-
-    if st.session_state.get("pr_price_table"):
-        _table = st.session_state.pr_price_table
-        with st.expander(f"📋 Price table read from the document ({len(_table)} rows) — please check",
-                         expanded=True):
-            st.dataframe(_table, hide_index=True)
-            _csv = io.StringIO()
-            _writer = csv.DictWriter(_csv, fieldnames=list(_table[0]))
-            _writer.writeheader()
-            _writer.writerows(_table)
-            st.download_button("⬇️ Download as CSV", _csv.getvalue().encode("utf-8-sig"),
-                               file_name="price_table.csv", mime="text/csv", key="pr_price_table_csv")
 
     _cat = st.session_state.get("pr_category_pending")
     if _cat:
@@ -483,7 +467,6 @@ def render_price_refresh_flow(client, preselected_kind=None):
                  disabled=not supplier_id, key="pr_read"):
         st.session_state.pop("pr_scope_answered", None)
         st.session_state.pop("pr_read_warnings", None)
-        st.session_state.pop("pr_price_table", None)
         st.session_state.pop("pr_category_pending", None)
         raw_parts = []
         # A file that turns out to be one of FTS's own two-file rate-matrix CSVs (see
@@ -1471,7 +1454,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
 
         if st.button("\U0001f195 Start again", key="pr_new"):
             for key in ("pr_proposals", "pr_routes", "pr_raw_text", "pr_result", "pr_read_warnings",
-                        "pr_price_table", "pr_category_pending", "pr_category_hint",
+                        "pr_category_pending", "pr_category_hint",
                          "pr_date_fixes", "pr_date_fix_end", "pr_date_fix_results"):
                 st.session_state.pop(key, None)
             st.rerun()

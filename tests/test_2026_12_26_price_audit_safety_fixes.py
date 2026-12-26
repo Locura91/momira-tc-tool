@@ -144,17 +144,3 @@ def test_a_typo_before_the_word_transfer_is_not_part_of_the_airport():
         _table("Dubai World Central Airport", "Jumeirah Hotels, Palm Jumeirah Hotels", 52.3)])
     assert found[0]["brackets"][0]["price"] == 53
 
-
-def test_price_table_shows_each_airport_first_with_vehicle_columns():
-    def t(start, end, prices):
-        return {"departure": start, "arrival": end, "currency": "US$", "guide_type": "",
-                "brackets": [{"min_pax": a, "max_pax": b, "price": p} for a, b, p in prices]}
-    rows = pr.price_table([
-        t("Jumeirah", "Dubai World Central Airport (DWC)", [(1, 2, 52.3), (3, 4, 61.64)]),
-        t("Dubai Airport (DXB)", "Jumeirah", [(1, 2, 36.5), (3, 4, 54.3), (5, 6, 96.2)]),
-    ], "Standard")
-    assert [r["From (airport first)"] for r in rows] == [
-        "Dubai Airport (DXB)", "Dubai World Central Airport (DWC)"]
-    assert rows[0]["Car (1–2)"] == "36.50" and rows[0]["Minibus (5–6)"] == "96.20"
-    assert rows[1]["To"] == "Jumeirah" and rows[1]["Minibus (5–6)"] == ""
-    assert rows[1]["Currency"] == "USD" and "Guide" not in rows[1]
