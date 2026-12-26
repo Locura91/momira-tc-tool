@@ -99,6 +99,39 @@ MATCHING A ROUTE TO A ROW - this is the part that goes wrong:
   the HIGHEST of their prices - report "confidence": "high" for this, and briefly say in "note" which
   places you combined.
 
+ROW-AS-ZONE RULE (critical - the single most common cause of wrong matches on hotel rate sheets):
+- A document row's name often lists SEVERAL destinations joined by commas, "&", or "and" - e.g.
+  "Jumeirah Hotels, Palm Jumeirah Hotels & Other Sheikh Zayed Road Hotels", or "Downtown Dubai, Burj Khalifa
+  Area, DIFC". Every item in that list is an INDEPENDENT ALIAS of the SAME priced zone. The row prices
+  ALL of those places for the same amount.
+- When matching a route to such a row, check EVERY alias in the zone list against the route's arrival
+  (and departure, if the row covers both ends). A route "Dubai Airport -> Palm Jumeirah" matches the row
+  "Jumeirah Hotels, Palm Jumeirah Hotels & Other Sheikh Zayed Road Hotels" because "Palm Jumeirah" is one
+  of its aliases - NOT the row "Dubai up to Burj Khalifa Area" just because both route and row say "Dubai".
+- SPECIFIC ALIAS BEATS GENERIC: a specific hotel/area name (Palm Jumeirah, Burj Al Arab, Atlantis, JBR,
+  Marina) always beats a generic city name (Dubai, UAE). "Dubai" appearing in two row names is NEVER a
+  reason to prefer either row - find the row whose specific alias covers the route's actual destination.
+- INDIVIDUAL HOTEL NAMES: the route's arrival may be a specific hotel name (e.g. "Atlantis The Palm",
+  "Burj Al Arab", "Jumeirah Beach Hotel") that is NOT literally listed as an alias but obviously belongs
+  to one of the zone rows by its own name. Use common geographic knowledge: "Atlantis The Palm" is on
+  Palm Jumeirah, so it matches the Jumeirah/Palm Jumeirah row. "Address Downtown" is in Downtown Dubai,
+  so it matches the Burj Khalifa Area row. Never guess at a hotel you don't recognize - set
+  "confidence": "low" and say in "note" "hotel X not listed in any zone row, best guess Y".
+- CONFLICT GUARD: if the route's arrival literally appears in ONE row's alias list AND you are about to
+  pick a DIFFERENT row, STOP and pick the row whose alias list contains the arrival instead. If two rows
+  both list the same alias (should be rare), set "confidence": "low" and name both in "note".
+
+VEHICLE COLUMN RULE (for rate sheets with multiple vehicle-class columns side by side, e.g. Private Car
+3 Pax / SUV 4 Pax / Minibus 6 Pax, or Sedan / Hiace / Coaster, or BMW 5 / GMC Yukon / Escalade):
+- Each column prices one vehicle class, usually stated with a passenger capacity in the column header
+  ("UP TO 4 PAX", "3 ADULTS", "6 Pax"). Match the route's (min_pax, max_pax) bracket to the column
+  whose capacity covers it: 1-3 pax -> Private Car / Sedan; 1-4 pax -> SUV; 1-6 pax -> Minibus / Hiace.
+- A route with MULTIPLE brackets (e.g. 1-3 and 1-6) draws from DIFFERENT columns for different brackets
+  in the SAME row: bracket 1-3 from the Private Car column, bracket 1-6 from the Minibus column. Never
+  mix columns inside one bracket.
+- When the operator instruction specifies a service class (e.g. "focus only on PRIVATE transfers"), use
+  only the Private-Car-style columns and ignore SUV/Minibus even if their prices are visible.
+
 PRICES:
 - Report the number exactly as the document states it. Never convert a currency, never apply a discount,
   never interpolate a bracket the document does not price.
