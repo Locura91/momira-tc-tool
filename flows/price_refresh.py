@@ -192,6 +192,22 @@ def render_price_refresh_flow(client, preselected_kind=None):
     url = st.text_input("Rate sheet URL (optional)", key="pr_url")
     files = st.file_uploader("Upload the rate sheet", type=["pdf", "docx", "xlsx", "pptx", "csv", "xml", "html", "htm", "png", "jpg", "jpeg", "webp"],
                              accept_multiple_files=True, key="pr_files")
+
+    # CONFIRMED PRODUCT-OWNER REQUEST (2026-12-26, DXB_Standard_Private_Transfers_USD-v6.xlsx):
+    # "vielleicht sollten wir erstmal eingeben, auf was sich hier fokussiert werden soll. Private,
+    # Shared oder Shuttle. Das sind die 3 Optionen." A rate sheet almost always prices only ONE
+    # service class — but the TC supplier usually has routes of every class. Without this filter
+    # the matcher is offered the wrong live routes to update, and wastes tokens on routes the
+    # document never mentions. Folded into `hint` so it steers BOTH the live-route load and the
+    # AI prompt consistently — no new plumbing needed downstream.
+    _service_class = st.radio(
+        "Service class this rate sheet prices",
+        ["Private", "Shared", "Shuttle", "All / not sure"],
+        horizontal=True, key="pr_service_class", index=0,
+        help="Picks which live Transfers to update AND focuses the AI only on that column of "
+             "the rate sheet. Choose 'All' only if the document really prices several classes "
+             "together.")
+
     hint = st.text_input("Instruction (optional)", key="pr_hint",
                          placeholder="e.g. only the Hurghada section, private transfers only")
     # Destination filter: pre-load routes to let the human pick which cities to check,
@@ -273,6 +289,16 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 st.session_state.pop("_pr_type_selection", None)
         st.caption(f"ℹ️ {len(_preloaded)} route(s) loaded from this supplier. "
                    f"Select cities/types above to narrow down, or leave defaults to check all.")
+
+    # Prepend the service-class choice to `hint` so every downstream call (route load,
+    # lookup_prices, FTS matrix) sees it as a normal operator instruction.
+    if _service_class and _service_class != "All / not sure":
+        _class_instr = (f"Focus only on {_service_class.upper()} transfers — ignore any "
+                        f"column, row or section that prices Shared, Shuttle or any other "
+                        f"non-{_service_class} class." if _service_class == "Private" else
+                        f"Focus only on {_service_class.upper()} transfers — ignore any "
+                        f"column, row or section that prices Private, non-{_service_class} class.")
+        hint = (_class_instr + ("\n\n" + hint if (hint or "").strip() else "")).strip()
 
     def _pr_read_and_build(routes, raw_text, fts_csv_tmp_paths, hint, scope, base_bracket=None):
         """Read the document for these already-loaded routes and put the proposals on screen.
