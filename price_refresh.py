@@ -1613,10 +1613,51 @@ def _validate_and_retry(routes: List[Dict[str, Any]],
     return findings
 
 
+_PAX_COLUMN_NAMES = {(1, 2): "Car (1–2)", (3, 4): "SUV (3–4)", (5, 6): "Minibus (5–6)"}
+
+
+def price_table(tables: List[Dict[str, Any]], category: str = "") -> List[Dict[str, Any]]:
+    """Everything read from the document as one table: one row per route, one column per
+    passenger range. An airport end is always shown first, so a sheet reads the same way
+    whichever direction it was written in. A cell with two different prices shows both."""
+    rows: Dict[tuple, Dict[str, Any]] = {}
+    ranges = set()
+    for t in tables:
+        start, end = str(t.get("departure") or "").strip(), str(t.get("arrival") or "").strip()
+        if _AIRPORT_IN_TEXT.search(end) and not _AIRPORT_IN_TEXT.search(start):
+            start, end = end, start
+        info = (start, end, category, str(t.get("guide_type") or "").strip(),
+                str(t.get("start_date") or ""), str(t.get("end_date") or ""),
+                _currency_code(t.get("currency")))
+        row = rows.setdefault(info, {})
+        for b in t.get("brackets") or []:
+            try:
+                pax = (int(b["min_pax"]), int(b["max_pax"]))
+                price = float(b["price"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            ranges.add(pax)
+            prices = row.setdefault(pax, [])
+            if price not in prices:
+                prices.append(price)
+    names = ("From (airport first)", "To", "Category", "Guide", "Valid from", "Valid to", "Currency")
+    shown = [i for i, name in enumerate(names) if i < 2 or any(info[i] for info in rows)]
+    result = []
+    for info, cells in sorted(rows.items()):
+        row = {names[i]: info[i] for i in shown}
+        for pax in sorted(ranges):
+            label = _PAX_COLUMN_NAMES.get(pax) or (
+                f"{pax[0]} pax" if pax[0] == pax[1] else f"{pax[0]}–{pax[1]} pax")
+            row[label] = " / ".join(f"{v:.2f}" for v in cells.get(pax, []))
+        result.append(row)
+    return result
+
+
 def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
                             model: str = "claude-sonnet-5", human_hint: str = "",
                             progress: Optional[Callable[[int, int], None]] = None,
-                            warnings: Optional[List[str]] = None
+                            warnings: Optional[List[str]] = None,
+                            tables_out: Optional[List[Dict[str, Any]]] = None
                             ) -> Dict[int, Dict[str, Any]]:
     """Two-stage price lookup: extract all tables first, then match deterministically.
 
@@ -1646,6 +1687,8 @@ def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
             raise RuntimeError("No part of the document could be read. " + errors[0])
         _log.warning("Stage 1 extracted no tables — falling back to original lookup")
         return lookup_prices(routes, raw_text, model, human_hint, progress)
+    if tables_out is not None:
+        tables_out.extend(tables)
 
     # Stage 2: Deterministic matching
     _log.info("Stage 2: Matching %d route(s) to %d table(s)", len(routes), len(tables))
