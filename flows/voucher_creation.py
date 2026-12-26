@@ -1376,7 +1376,7 @@ def _generate_transfer_voucher(d: Dict[str, Any]) -> str:
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
-        cells.append(("Reseller", d["reseller"]))
+        cells.append(("Reseller", _shorten_reseller_name(d["reseller"]) if d.get("is_marketplace") else d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
     if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
@@ -1441,7 +1441,7 @@ def _generate_transport_voucher(d: Dict[str, Any]) -> str:
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
-        cells.append(("Reseller", d["reseller"]))
+        cells.append(("Reseller", _shorten_reseller_name(d["reseller"]) if d.get("is_marketplace") else d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
 
     cells_html = _build_grid_cells(cells)
@@ -1631,7 +1631,7 @@ def _generate_ticket_voucher(d: Dict[str, Any]) -> str:
         cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
-        cells.append(("Reseller", d["reseller"]))
+        cells.append(("Reseller", _shorten_reseller_name(d["reseller"]) if d.get("is_marketplace") else d["reseller"]))
     cells.append(("Supplier", d.get("supplier", "")))
     if d.get("supplier_ref") and not d.get("is_marketplace"):
         cells.append(("Supplier Ref.", d["supplier_ref"]))
@@ -2734,7 +2734,7 @@ def _generate_accommodation_voucher(d: Dict[str, Any]) -> str:
     cells.append(("Passengers", str(d.get("pax_count", ""))))
     cells.append(("Main Guest", d.get("contact_name", "")))
     if d.get("reseller"):
-        cells.append(("Reseller", d["reseller"]))
+        cells.append(("Reseller", _shorten_reseller_name(d["reseller"]) if d.get("is_marketplace") else d["reseller"]))
     if d.get("provider"):
         cells.append(("Provider", d["provider"]))
     if d.get("accomm_booking_ref"):
