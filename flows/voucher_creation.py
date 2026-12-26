@@ -83,6 +83,15 @@ def _is_dertour_reseller(reseller: str) -> bool:
     return "dertour" in r or "der tour" in r or "der touristik" in r
 
 
+def _shorten_reseller_name(reseller: str) -> str:
+    if not reseller:
+        return reseller
+    r = reseller.strip()
+    r = re.sub(r'\s+Deutschland\s+GmbH\b', '', r, flags=re.IGNORECASE).strip()
+    r = re.sub(r'\s+GmbH\b', '', r, flags=re.IGNORECASE).strip()
+    return r
+
+
 # ---------------------------------------------------------------------------
 # Booking data extraction
 # ---------------------------------------------------------------------------
@@ -892,7 +901,7 @@ def _pax_info(booking: Dict[str, Any]) -> Dict[str, Any]:
         "contact_email": email,
         "passengers": passengers,
         "passenger_names": passenger_names or [f"{p['first_name']} {p['last_name']}".strip() for p in passengers],
-        "reseller": reseller,
+        "reseller": _shorten_reseller_name(reseller),
         "booking_date": booking_date,
         "sales_channel": booking.get("salesChannel") or "",
         "payment": booking.get("payment") or booking.get("paymentType") or "",
@@ -2679,7 +2688,7 @@ def _wrap_voucher(*, logo_uri, booking_ref, booking_date="", badge_class, badge_
       {cells_html}
     </div>
     {emergency_html}
-    {f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(voucher_description)}</div></div>' if voucher_description else ''}
+    {f'<div class="v-remarks"><div class="v-remarks-label">Description</div><div class="v-remarks-text">{_esc(voucher_description)}</div></div>' if voucher_description and not is_marketplace else ''}
     {remarks_html}
   </div>
 
