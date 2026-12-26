@@ -1574,7 +1574,31 @@ def _stream_claude_tool_call(client, model: str, max_tokens: int, system_prompt:
     stop_reason = getattr(final_message, "stop_reason", None)
     for block in final_message.content:
         if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool_name:
-            return block.input, stop_reason
+            # CONFIRMED REAL BUG (product owner, 2026-12-26, DXB_Standard_Private_Transfers_USD-v6.xlsx):
+            # "Something went wrong while talking to the AI service ('str' object has no attribute 'get')"
+            # — block.input is normally the parsed JSON dict for a tool_use block, but on a model
+            # that reports an invalid or partially-streamed tool-call, the SDK can hand back a raw
+            # JSON string instead (or even just the raw text of a partial tool-call fragment).
+            # Downstream callers do data.get("routes") and crash with exactly the error the user
+            # reported. Guard it here once, instead of every single call site needing isinstance
+            # defenses: parse a stringified JSON, and surface a legible error if we got neither.
+            raw = block.input
+            if isinstance(raw, dict):
+                return raw, stop_reason
+            if isinstance(raw, str):
+                try:
+                    import json as _json
+                    parsed = _json.loads(raw)
+                    if isinstance(parsed, dict):
+                        return parsed, stop_reason
+                except Exception:
+                    pass
+            raise RuntimeError(
+                "Claude returned a tool call whose arguments were not a JSON object — most likely "
+                "because the chosen model or an intermittent stream error truncated the response. "
+                "Try again; if it keeps happening, check the model ID in price_refresh.lookup_prices "
+                "(it must match a model this account can call, e.g. claude-sonnet-4-5)."
+            )
 
     raise RuntimeError(
         "Claude didn't return the expected structured data. This is unusual - please try again, and if "
