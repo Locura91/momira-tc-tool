@@ -1131,6 +1131,32 @@ def _normalize_place(name: str) -> str:
     return s
 
 
+def apply_candidate_choices(findings: Dict[int, Dict[str, Any]],
+                            choices: Dict[int, int]) -> Dict[int, Dict[str, Any]]:
+    """Resolves ambiguous findings with the human's click. choices[i] is the index into
+    finding['candidates'], or -1 for "keines von beiden" (no price for that route)."""
+    resolved = {}
+    for i, f in findings.items():
+        if not f.get("ambiguous"):
+            resolved[i] = f
+            continue
+        pick = choices.get(i)
+        if pick is None:
+            raise ValueError(f"route {i} still has no choice")
+        if pick < 0:
+            resolved[i] = {**f, "found": False, "brackets": [], "confidence": "high",
+                           "ambiguous": False, "matched_row": "", "currency": "",
+                           "note": "Mensch hat 'keines von beiden' gewählt"}
+            continue
+        c = f["candidates"][pick]
+        resolved[i] = {**f, "found": bool(c["brackets"]), "brackets": c["brackets"],
+                       "matched_row": c["label"], "currency": c["currency"],
+                       "minimum_pax": min((b["min_pax"] for b in c["brackets"]), default=1),
+                       "confidence": "high", "ambiguous": False,
+                       "note": "Mensch hat aus mehreren Tabellen gewählt"}
+    return resolved
+
+
 def _normalize_guide_type(gt: str) -> str:
     """Normalize guide/driver type for comparison."""
     if not gt:
@@ -1184,6 +1210,7 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
 
         best_score = 0.0
         best_table = None
+        scored = []
 
         for table in tables:
             t_dep = table.get("departure") or ""
@@ -1214,6 +1241,7 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
             if guide_score == 0.0:
                 continue  # hard reject: driver/guide type mismatch
             total_score = route_score * 0.6 + guide_score * 0.4
+            scored.append((total_score, table))
 
             if total_score > best_score:
                 best_score = total_score
@@ -1236,6 +1264,29 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
                     "seasons": [],
                 })
             confidence = "high" if best_score >= 0.7 else "medium" if best_score >= 0.5 else "low"
+            candidates = []
+            for s, t in sorted(scored, key=lambda x: -x[0]):
+                if s < best_score - 0.05 or s < 0.3:
+                    continue
+                if not t.get("brackets"):
+                    continue
+                candidates.append({
+                    "label": t.get("route_label") or f"{t.get('departure', '?')} -> {t.get('arrival', '?')}",
+                    "guide_type": t.get("guide_type") or "",
+                    "currency": (t.get("currency") or "").upper(),
+                    "prices": [b.get("price") for b in (t.get("brackets") or []) if isinstance(b, dict)],
+                    "brackets": [
+                        {"min_pax": int(b.get("min_pax", 1)), "max_pax": int(b.get("max_pax", 1)),
+                         "price": round_up_currency(float(b["price"])),
+                         "child_price": None if b.get("child_price") is None else round_up_currency(float(b["child_price"])),
+                         "infant_price": None if b.get("infant_price") is None else round_up_currency(float(b.get("infant_price", 0) or 0)),
+                         "seasons": []}
+                        for b in (t.get("brackets") or [])
+                        if isinstance(b, dict) and b.get("price") is not None
+                    ],
+                })
+            distinct_prices = {tuple(c["prices"]) for c in candidates}
+            ambiguous = len(candidates) > 1 and len(distinct_prices) > 1
             route_guide_info = f" (guide: {route_guide})" if route_guide else ""
             table_guide_info = f" (guide: {best_table.get('guide_type', '')})" if best_table.get('guide_type') else ""
             findings[i] = {
@@ -1245,6 +1296,8 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
                 "minimum_pax": min((b["min_pax"] for b in brackets), default=1),
                 "brackets": sorted(brackets, key=lambda b: b["min_pax"]),
                 "confidence": confidence,
+                "ambiguous": ambiguous,
+                "candidates": candidates if ambiguous else [],
                 "note": (f"Two-stage match: route score={best_score:.2f}{route_guide_info} → "
                          f"table{table_guide_info}"),
             }
