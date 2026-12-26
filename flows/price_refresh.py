@@ -300,7 +300,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
                         f"column, row or section that prices Private, non-{_service_class} class.")
         hint = (_class_instr + ("\n\n" + hint if (hint or "").strip() else "")).strip()
 
-    def _pr_read_and_build(routes, raw_text, fts_csv_tmp_paths, hint, scope, base_bracket=None):
+    def _pr_read_and_build(routes, raw_text, fts_csv_tmp_paths, hint, scope, base_bracket=None,
+                           category=None):
         """Read the document for these already-loaded routes and put the proposals on screen.
 
         Factored out 2026-09-11 so the modality confirmation step below can run BETWEEN loading
@@ -326,6 +327,18 @@ def render_price_refresh_flow(client, preselected_kind=None):
             else:
                 route.pop("base_bracket_override", None)
         findings = None
+        read_warnings = []
+        categories = price_refresh.document_categories(raw_text)
+        if category is None and not fts_csv_tmp_paths and len(categories) > 1:
+            # Several price categories in one document: the human picks by click before the AI reads.
+            st.session_state.pr_category_pending = {
+                "routes": routes, "raw_text": raw_text, "hint": hint, "scope": scope,
+                "base_bracket": base_bracket, "categories": categories}
+            st.rerun()
+        st.session_state.pr_category_hint = (
+            price_refresh.category_instruction(category) if category else "")
+        if category:
+            hint = "\n".join(x for x in [st.session_state.pr_category_hint, (hint or "").strip()] if x)
         if fts_csv_tmp_paths:
             # Either one file (a one-vehicle round - "One round for Sedan and one round for
             # Hiace", product owner, 2026-09-11) or both together works the same way here - see
@@ -353,7 +366,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
             with _nullcontext():
                 try:
                     findings = price_refresh.lookup_prices_two_stage(
-                        routes, raw_text, human_hint=hint, progress=_ai_tick)
+                        routes, raw_text, human_hint=hint, progress=_ai_tick,
+                        warnings=read_warnings)
                     _bar.progress(1.0, text=f"✅ Done — matched {sum(1 for f in findings.values() if f.get('found'))}/{_n} route(s)")
                 except Exception as e:
                     st.error(f"Couldn't read the document: {friendly_error_message(e)}")
@@ -368,6 +382,7 @@ def render_price_refresh_flow(client, preselected_kind=None):
                 os.remove(_p)
             except OSError:
                 pass
+        st.session_state.pr_read_warnings = read_warnings
         if findings is not None:
             with st.expander("🔍 Debug: raw AI findings (click to expand)"):
                 for idx, f in sorted(findings.items()):
@@ -390,6 +405,23 @@ def render_price_refresh_flow(client, preselected_kind=None):
             st.session_state.pr_base_override = base_bracket
             st.session_state.pop("pr_result", None)
             return True
+        return False
+
+    if st.session_state.get("pr_read_warnings"):
+        st.error("⚠️ Parts of the document could NOT be read. Routes priced there show as not found "
+                 "or may be matched to another row:\n\n"
+                 + "\n".join(f"- {w}" for w in st.session_state.pr_read_warnings))
+
+    _cat = st.session_state.get("pr_category_pending")
+    if _cat:
+        st.subheader("Welche Preiskategorie?")
+        st.caption("Das Dokument hat mehrere Kategorien. Standard ist vorausgewählt.")
+        _choice = st.radio("Kategorie", _cat["categories"], index=0, key="pr_category")
+        if st.button("✅ Weiter", type="primary", key="pr_category_apply"):
+            st.session_state.pop("pr_category_pending", None)
+            if _pr_read_and_build(_cat["routes"], _cat["raw_text"], {}, _cat["hint"], _cat["scope"],
+                                  _cat["base_bracket"], category=_choice):
+                st.rerun()
         return False
 
     _pending = st.session_state.get("pr_ambig_pending")
@@ -432,6 +464,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
     if st.button(f"\U0001f50d Read prices for this supplier's {kind.lower()}s", type="primary",
                  disabled=not supplier_id, key="pr_read"):
         st.session_state.pop("pr_scope_answered", None)
+        st.session_state.pop("pr_read_warnings", None)
+        st.session_state.pop("pr_category_pending", None)
         raw_parts = []
         # A file that turns out to be one of FTS's own two-file rate-matrix CSVs (see
         # fts_transfer_matrix.py's module docstring) is set aside here rather than text-extracted
@@ -966,7 +1000,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
                              disabled=not route_hint.strip()):
                     with st.spinner("Re-reading this route..."):
                         combined_hint = "\n".join(
-                            x for x in [(hint or "").strip(), route_hint.strip()] if x)
+                            x for x in [st.session_state.get("pr_category_hint", ""),
+                                        (hint or "").strip(), route_hint.strip()] if x)
                         try:
                             single_finding = price_refresh.lookup_prices(
                                 [route], st.session_state.pr_raw_text, human_hint=combined_hint
@@ -1416,7 +1451,8 @@ def render_price_refresh_flow(client, preselected_kind=None):
                     st.write(f"- Option `{r['option_code']}`: {r['detail']}")
 
         if st.button("\U0001f195 Start again", key="pr_new"):
-            for key in ("pr_proposals", "pr_routes", "pr_raw_text", "pr_result",
+            for key in ("pr_proposals", "pr_routes", "pr_raw_text", "pr_result", "pr_read_warnings",
+                        "pr_category_pending", "pr_category_hint",
                          "pr_date_fixes", "pr_date_fix_end", "pr_date_fix_results"):
                 st.session_state.pop(key, None)
             st.rerun()

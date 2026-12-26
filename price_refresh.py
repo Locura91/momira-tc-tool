@@ -44,6 +44,8 @@ caller - see rebuild_prices().
 MODULE_BUILD = "2026-12-15-transfer-price-fix"
 
 import json
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -975,7 +977,7 @@ def lookup_prices(routes: List[Dict[str, Any]], raw_text: str,
             progress(batch_num + 1, total_batches)
     if batch_errors and not findings:
         raise RuntimeError("All batches failed: " + "; ".join(batch_errors))
-    return findings
+    return _drop_other_currencies(routes, findings)
 
 
 # ----------------------------------------------------------------------
@@ -1009,6 +1011,15 @@ CRITICAL RULES:
   airport. If it says "to country hotels", note that in arrival (e.g. "San Andres country hotels").
 - For the reverse direction (hotel to airport), swap departure and arrival accordingly.
 - Season/date ranges: if stated, include start_date and end_date.
+- VEHICLE COLUMNS (a destination row priced per vehicle size, e.g. "Private Car 3 adults | SUV up to 4 |
+  Minibus up to 6"): report ONE table per destination row, with one bracket per vehicle that covers the
+  passengers the smaller vehicles cannot: min_pax 1 max_pax 3 = car, 4-4 = SUV, 5-6 = minibus.
+- "N/A", "-", "on request" mean that vehicle is not offered: never report a bracket for it. The next
+  bigger vehicle's bracket then starts lower (car N/A: the SUV bracket is 1-4). If the biggest vehicle is
+  N/A, the brackets simply stop at the last priced capacity.
+- If the airport is named in the page title and the rows name destinations, the title's airport is the
+  departure and each row is an arrival. Keep the row's full wording as arrival, including every area or
+  hotel it lists.
 """
 
 DOCUMENT_EXTRACTION_SCHEMA = {
@@ -1048,53 +1059,162 @@ DOCUMENT_EXTRACTION_SCHEMA = {
     "required": ["tables"]
 }
 
-_EXTRACTION_BATCH_CHARS = 30000  # split long documents to avoid token overflow
+# One AI call per few pages. The limit that matters is the ANSWER: a dense tariff page turns into
+# thousands of output tokens, so a whole document in one call is cut off and yields nothing.
+_EXTRACTION_BATCH_CHARS = 8000
+_EXTRACTION_WORKERS = 4
+_SECTION_START = re.compile(r"(?m)^(?=--- (?:Page \d+|Sheet: .*) ---$)")
+_EMPTY_GRID_CELL = re.compile(r" \| · «C\d+»")
+
+
+def _split_long_section(section: str, limit: int) -> List[str]:
+    """Cuts one oversized page/sheet at line ends, repeating its first lines (titles and column
+    headings) on every piece so a later piece can still be read."""
+    lines = section.split("\n")
+    header = "\n".join(lines[:8])[:limit // 4]
+    pieces, current = [], ""
+    for line in lines:
+        if current and len(current) + len(line) + 1 > limit:
+            pieces.append(current)
+            current = header + "\n[continued]\n" + line
+        else:
+            current = current + "\n" + line if current else line
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def _document_chunks(raw_text: str, limit: int = _EXTRACTION_BATCH_CHARS) -> List[str]:
+    """Whole pages/sheets packed up to `limit` characters each."""
+    text = _EMPTY_GRID_CELL.sub("", raw_text)
+    chunks, current = [], ""
+    for section in (x for x in _SECTION_START.split(text) if x.strip()):
+        parts = [section] if len(section) <= limit else _split_long_section(section, limit)
+        for part in parts:
+            if current and len(current) + len(part) + 1 > limit:
+                chunks.append(current)
+                current = part
+            else:
+                current = current + "\n" + part if current else part
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _json_value(value: Any) -> Any:
+    """The AI sometimes sends a list or object as a JSON string."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (ValueError, TypeError):
+            return None
+    return value
+
+
+def _clean_tables(data: Any) -> List[Dict[str, Any]]:
+    """Keeps only well-formed tables and brackets. Raises if the reply had tables that could not
+    be understood, so the pages are reported instead of silently ignored."""
+    data = _json_value(data)
+    while isinstance(data, dict):  # {"tables": ...}, sometimes wrapped twice
+        data = _json_value(data.get("tables") or [])
+    if not isinstance(data, list):
+        raise RuntimeError("the AI's reply was not a list of price tables")
+    tables = []
+    for table in (_json_value(t) for t in data):
+        if not isinstance(table, dict):
+            raise RuntimeError("the AI's reply was not a list of price tables")
+        brackets = _json_value(table.get("brackets") or [])
+        brackets = [_json_value(b) for b in brackets] if isinstance(brackets, list) else []
+        tables.append({**table, "brackets": [b for b in brackets if isinstance(b, dict)]})
+    return tables
+
+
+def _extract_chunk(chunk: str, instructions: str, model: str, may_split: bool = True
+                   ) -> List[Dict[str, Any]]:
+    try:
+        return _clean_tables(ai_extractor._call_claude(
+            DOCUMENT_EXTRACTION_SYSTEM_PROMPT, f"{instructions}--- DOCUMENT PART ---\n{chunk}",
+            model, max_tokens=16384, input_schema=DOCUMENT_EXTRACTION_SCHEMA))
+    except Exception:
+        halves = _split_long_section(chunk, len(chunk) // 2 + 1) if may_split else []
+        if len(halves) < 2:
+            raise
+        return [t for half in halves for t in _extract_chunk(half, instructions, model, False)]
 
 
 def _extract_all_tables(raw_text: str, model: str = "claude-sonnet-5",
-                        progress: Optional[Callable[[int, int], None]] = None
+                        progress: Optional[Callable[[int, int], None]] = None,
+                        instructions: str = "", errors: Optional[List[str]] = None
                         ) -> List[Dict[str, Any]]:
-    """Stage 1: Extract every price table from the document into structured JSON."""
+    """Stage 1: Extract every price table from the document into structured JSON.
+
+    Each part that could not be read adds one line to `errors`."""
     if not (raw_text or "").strip():
         return []
 
-    text_len = len(raw_text)
-    if text_len <= _EXTRACTION_BATCH_CHARS:
-        chunks = [raw_text]
-    else:
-        # Split on double newlines to avoid cutting mid-table
-        chunks = []
-        current = ""
-        for paragraph in raw_text.split("\n\n"):
-            if len(current) + len(paragraph) + 2 > _EXTRACTION_BATCH_CHARS and current:
-                chunks.append(current)
-                current = paragraph
-            else:
-                current = current + "\n\n" + paragraph if current else paragraph
-        if current:
-            chunks.append(current)
+    chunks = _document_chunks(raw_text)
+    results: List[List[Dict[str, Any]]] = [[] for _ in chunks]
+    with ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS) as pool:
+        futures = {pool.submit(_extract_chunk, c, instructions, model): n for n, c in enumerate(chunks)}
+        # progress() draws in the UI, so it is only ever called from this thread.
+        for done, future in enumerate(as_completed(futures), start=1):
+            n = futures[future]
+            try:
+                results[n] = future.result()
+            except Exception as e:
+                if errors is not None:
+                    pages = re.findall(r"(?m)^--- (Page \d+|Sheet: .*) ---$", chunks[n])
+                    where = ", ".join(pages) or f"part {n + 1} of {len(chunks)}"
+                    errors.append(f"{where}: {ai_extractor.friendly_error_message(e)}")
+            if progress:
+                progress(done, len(chunks))
+    return [t for part in results for t in part]
 
-    all_tables = []
-    for chunk_i, chunk in enumerate(chunks):
-        if progress:
-            progress(chunk_i, len(chunks))
-        user_content = f"--- DOCUMENT (part {chunk_i + 1} of {len(chunks)}) ---\n{chunk}"
-        try:
-            data = _as_dict(ai_extractor._call_claude(
-                DOCUMENT_EXTRACTION_SYSTEM_PROMPT, user_content, model,
-                max_tokens=16384, input_schema=DOCUMENT_EXTRACTION_SCHEMA))
-            tables = data.get("tables") or []
-            if isinstance(tables, str):
-                try:
-                    tables = json.loads(tables)
-                except (ValueError, TypeError):
-                    tables = []
-            all_tables.extend(tables)
-        except Exception:
-            pass  # partial extraction is better than nothing
-    if progress:
-        progress(len(chunks), len(chunks))
-    return all_tables
+
+_CATEGORY_HEADING = re.compile(
+    r"\b(standard|premium|luxury|deluxe|vip)\s+(?:private\s+)?(?:transfers?|vehicles?|cars?|service)\b",
+    re.IGNORECASE)
+
+
+def document_categories(raw_text: str) -> List[str]:
+    """The price categories the document has headings for, Standard first."""
+    found = {m.group(1).lower() for m in _CATEGORY_HEADING.finditer(raw_text or "")}
+    return [("VIP" if c == "vip" else c.title())
+            for c in ("standard", "premium", "luxury", "deluxe", "vip") if c in found]
+
+
+def category_instruction(category: str) -> str:
+    text = (f"Use only the {category.upper()} category. Ignore every section and column of any other "
+            f"category (Standard, Premium, Luxury, Deluxe, VIP).")
+    if category == "Standard":
+        text += " Sections and columns without a category name count as Standard."
+    return text
+
+
+_CURRENCY_ALIASES = {"US$": "USD", "$": "USD", "US DOLLAR": "USD", "US DOLLARS": "USD",
+                     "€": "EUR", "EURO": "EUR", "EUROS": "EUR", "JD": "JOD"}
+
+
+def _currency_code(value: Any) -> str:
+    code = str(value or "").strip().upper()
+    return _CURRENCY_ALIASES.get(code, code)
+
+
+def _other_currency(route: Dict[str, Any], stated: Any) -> bool:
+    """True when the document states a currency and it is not the live product's. Nothing is
+    ever converted, so such a price must not be used."""
+    wanted, got = _currency_code(route.get("currency")), _currency_code(stated)
+    return bool(wanted and got and wanted != got)
+
+
+def _drop_other_currencies(routes: List[Dict[str, Any]],
+                           findings: Dict[int, Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    for i, f in findings.items():
+        if f.get("found") and i < len(routes) and _other_currency(routes[i], f.get("currency")):
+            findings[i] = {**f, "found": False, "brackets": [], "ambiguous": False, "candidates": [],
+                           "note": (f"Document price is in {f.get('currency')}, the product is in "
+                                    f"{routes[i].get('currency')} - not used.")}
+    return findings
 
 
 _KNOWN_AIRPORT_NAMES = {
@@ -1119,17 +1239,16 @@ _KNOWN_AIRPORT_NAMES = {
 
 def _normalize_place(name: str) -> str:
     """Normalize a place name for fuzzy matching."""
-    import re
     if not name:
         return ""
     s = name.lower().strip()
-    # Remove common suffixes/prefixes
-    for remove in ["airport", "hotel", "hotels", "city hotel", "country hotels",
+    # Remove common suffixes/prefixes - whole words only ("port" must not turn "Porto" into "o")
+    for remove in ["city hotel", "country hotels", "airport", "hotels", "hotel",
                    "bus terminal", "cruise pier", "train station", "port",
                    "international", "int.", "domestic", "private transfer",
                    "one-way transfer", "transfer from", "transfer to",
                    "from", "to"]:
-        s = s.replace(remove, "")
+        s = re.sub(rf"(?<!\w){re.escape(remove)}(?!\w)", " ", s)
     # Remove IATA codes in parentheses
     s = re.sub(r'\([A-Z]{3}\)', '', s, flags=re.IGNORECASE)
     # Remove extra whitespace and punctuation
@@ -1193,7 +1312,7 @@ def _place_match_score(place_a: str, place_b: str) -> float:
     if a == b:
         return 1.0
     # One contains the other
-    if a in b or b in a:
+    if f" {a} " in f" {b} " or f" {b} " in f" {a} ":
         return 0.8
     # Word overlap
     words_a = set(a.split())
@@ -1225,18 +1344,25 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
         scored = []
 
         for table in tables:
+            if _other_currency(route, table.get("currency")):
+                continue
+
             t_dep = table.get("departure") or ""
             t_arr = table.get("arrival") or ""
             t_guide = table.get("guide_type") or ""
             t_guide_norm = _normalize_guide_type(t_guide)
 
-            # Score route match (both directions since document may list reverse)
-            fwd_score = (_place_match_score(dep, t_dep) + _place_match_score(arr, t_arr)) / 2
-            rev_score = (_place_match_score(dep, t_arr) + _place_match_score(arr, t_dep)) / 2
-            route_score = max(fwd_score, rev_score)
-
-            if route_score < 0.3:
-                continue  # not even close
+            # Both ends must match (either direction). A matching airport alone says nothing about
+            # the destination. A generic end of the live route ("Hotel") cannot be checked.
+            pair_scores = []
+            for x, y in ((t_dep, t_arr), (t_arr, t_dep)):
+                checked = [_place_match_score(place, other) for place, other in ((dep, x), (arr, y))
+                           if _normalize_place(place)]
+                if checked and min(checked) >= 0.5:
+                    pair_scores.append((_place_match_score(dep, x) + _place_match_score(arr, y)) / 2)
+            if not pair_scores:
+                continue
+            route_score = max(pair_scores)
 
             # Guide type matching — the critical part
             if route_guide_norm and t_guide_norm:
@@ -1331,11 +1457,14 @@ def _match_routes_to_tables(routes: List[Dict[str, Any]],
 def _validate_and_retry(routes: List[Dict[str, Any]],
                         findings: Dict[int, Dict[str, Any]],
                         tables: List[Dict[str, Any]],
-                        raw_text: str, model: str
+                        raw_text: str, model: str, human_hint: str = "",
+                        errors: Optional[List[str]] = None
                         ) -> Dict[int, Dict[str, Any]]:
     """Stage 3: Validate matches and retry suspicious ones with the original AI lookup."""
     suspicious = []
     for i, finding in findings.items():
+        if finding.get("ambiguous"):
+            continue  # the human decides; a retry must not overwrite the choice
         if not finding.get("found"):
             suspicious.append(i)
             continue
@@ -1352,32 +1481,40 @@ def _validate_and_retry(routes: List[Dict[str, Any]],
     _log = _logging.getLogger("price_refresh.two_stage")
     _log.info("Stage 3: %d suspicious route(s) need AI retry: %s", len(suspicious), suspicious)
 
-    retry_routes = [routes[i] for i in suspicious]
-    if retry_routes:
+    hint = ("CRITICAL: Match each route's guide/driver type EXACTLY. 'English speaking driver' must "
+            "match 'English speaking guide' rows, NOT 'only driver' rows. Use only prices in the "
+            "route's own currency. If the document does not list the route's destination, answer "
+            "found=false - never use another destination's price.")
+    if (human_hint or "").strip():
+        hint += "\n" + human_hint.strip()
+    for start in range(0, len(suspicious), 20):
+        batch = suspicious[start:start + 20]
         try:
-            retry_findings = _lookup_prices_single_batch(
-                retry_routes, raw_text, 0, model,
-                human_hint="CRITICAL: Match each route's guide/driver type EXACTLY. "
-                           "'English speaking driver' must match 'English speaking guide' rows, "
-                           "NOT 'only driver' rows. The price difference is typically 30-50%."
-            )
-            # Map back to original indices
-            for local_i, global_i in enumerate(suspicious):
-                if local_i in retry_findings and retry_findings[local_i].get("found"):
-                    retry_findings[local_i]["note"] = (
-                        (retry_findings[local_i].get("note") or "") +
-                        " (retried by Stage 3 validation)"
-                    ).strip()
-                    findings[global_i] = retry_findings[local_i]
+            retry_findings = _drop_other_currencies(
+                [routes[i] for i in batch],
+                _lookup_prices_single_batch([routes[i] for i in batch], raw_text, 0, model,
+                                            human_hint=hint))
         except Exception as e:
             _log.warning("Stage 3 retry failed: %s", e)
+            if errors is not None:
+                errors.append(f"Second check of {len(batch)} unmatched route(s): "
+                              f"{ai_extractor.friendly_error_message(e)}")
+            continue
+        # Map back to original indices
+        for local_i, global_i in enumerate(batch):
+            if local_i in retry_findings and retry_findings[local_i].get("found"):
+                retry_findings[local_i]["note"] = (
+                    (retry_findings[local_i].get("note") or "") + " (retried by Stage 3 validation)"
+                ).strip()
+                findings[global_i] = retry_findings[local_i]
 
     return findings
 
 
 def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
                             model: str = "claude-sonnet-5", human_hint: str = "",
-                            progress: Optional[Callable[[int, int], None]] = None
+                            progress: Optional[Callable[[int, int], None]] = None,
+                            warnings: Optional[List[str]] = None
                             ) -> Dict[int, Dict[str, Any]]:
     """Two-stage price lookup: extract all tables first, then match deterministically.
 
@@ -1391,10 +1528,20 @@ def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
 
     # Stage 1: Extract all tables
     _log.info("Stage 1: Extracting all price tables from document (%d chars)", len(raw_text))
-    tables = _extract_all_tables(raw_text, model, progress)
+    instructions = ""
+    currencies = sorted({_currency_code(r.get("currency")) for r in routes} - {""})
+    if currencies:
+        instructions += (f"Extract ONLY prices in {', '.join(currencies)}. Ignore price columns in any "
+                         f"other currency. Always report each table's currency.\n")
+    if (human_hint or "").strip():
+        instructions += f"Operator instruction: {human_hint.strip()}\n"
+    errors: List[str] = [] if warnings is None else warnings
+    tables = _extract_all_tables(raw_text, model, progress, instructions, errors)
     _log.info("Stage 1 complete: extracted %d table(s)", len(tables))
 
     if not tables:
+        if errors:
+            raise RuntimeError("No part of the document could be read. " + errors[0])
         _log.warning("Stage 1 extracted no tables — falling back to original lookup")
         return lookup_prices(routes, raw_text, model, human_hint, progress)
 
@@ -1403,7 +1550,7 @@ def lookup_prices_two_stage(routes: List[Dict[str, Any]], raw_text: str,
     findings = _match_routes_to_tables(routes, tables)
 
     # Stage 3: Validate and retry suspicious matches
-    findings = _validate_and_retry(routes, findings, tables, raw_text, model)
+    findings = _validate_and_retry(routes, findings, tables, raw_text, model, human_hint, errors)
 
     # Count results
     found = sum(1 for f in findings.values() if f.get("found"))
