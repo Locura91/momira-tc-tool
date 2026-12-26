@@ -828,6 +828,19 @@ def _extract_guide_type(name: str) -> str:
     return ""
 
 
+def _as_dict(data: Any) -> Dict[str, Any]:
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, str):
+        try:
+            parsed = json.loads(data)
+            if isinstance(parsed, dict):
+                return parsed
+        except (ValueError, TypeError):
+            pass
+    return {}
+
+
 def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
                                 index_offset: int, model: str, human_hint: str
                                 ) -> Dict[int, Dict[str, Any]]:
@@ -868,8 +881,8 @@ def _lookup_prices_single_batch(routes: List[Dict[str, Any]], raw_text: str,
     _log.info("AI lookup batch: %d routes, %d chars of document", len(routes), len(raw_text))
     for _d in described:
         _log.info("  ROUTE: %s", _d)
-    data = ai_extractor._call_claude(PRICE_LOOKUP_SYSTEM_PROMPT, user_content, model,
-                                     max_tokens=8192, input_schema=PRICE_LOOKUP_TOOL_SCHEMA) or {}
+    data = _as_dict(ai_extractor._call_claude(PRICE_LOOKUP_SYSTEM_PROMPT, user_content, model,
+                                              max_tokens=8192, input_schema=PRICE_LOOKUP_TOOL_SCHEMA))
     raw_routes = data.get("routes") or []
     if isinstance(raw_routes, str):
         import json as _json
@@ -1067,10 +1080,9 @@ def _extract_all_tables(raw_text: str, model: str = "claude-sonnet-5",
             progress(chunk_i, len(chunks))
         user_content = f"--- DOCUMENT (part {chunk_i + 1} of {len(chunks)}) ---\n{chunk}"
         try:
-            data = ai_extractor._call_claude(
+            data = _as_dict(ai_extractor._call_claude(
                 DOCUMENT_EXTRACTION_SYSTEM_PROMPT, user_content, model,
-                max_tokens=16384, input_schema=DOCUMENT_EXTRACTION_SCHEMA
-            ) or {}
+                max_tokens=16384, input_schema=DOCUMENT_EXTRACTION_SCHEMA))
             tables = data.get("tables") or []
             if isinstance(tables, str):
                 try:
